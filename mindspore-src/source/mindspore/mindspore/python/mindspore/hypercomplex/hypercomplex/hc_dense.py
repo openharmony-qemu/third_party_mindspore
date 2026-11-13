@@ -96,7 +96,7 @@ class Dense(nn.Cell):
                  bias_init: Union[Tensor, str, Initializer, numbers.Number] = 'zeros',
                  has_bias: bool = True) -> None:
         """Initialize Dense."""
-        super(Dense, self).__init__()
+        super().__init__()
         self.in_channels = Validator.check_positive_int(in_channels, "in_channels", self.cls_name)
         self.out_channels = Validator.check_positive_int(out_channels, "out_channels", self.cls_name)
         self.has_bias = Validator.check_bool(has_bias, "has_bias", self.cls_name)
@@ -104,32 +104,38 @@ class Dense(nn.Cell):
 
         self.weight_x = None
         self.weight_y = None
+        self._set_dtype(weight_init, in_channels, out_channels)
+        self.dense_impl = dense_impl(weight_init, [out_channels, in_channels])
+        self.bias_x = None
+        self.bias_y = None
+        self._set_bias_x_y(bias_init, out_channels)
+
+    def _set_dtype(self, weight_init, in_channels, out_channels):
+        """Set dtype"""
         if isinstance(weight_init, Tensor):
             self.dtype = weight_init.dtype
-            if self.dtype in [mindspore.float16, mindspore.float32] and ( \
-                    weight_init.ndim != 3
-                    or weight_init.shape[0] != 2 \
-                    or weight_init.shape[1] != out_channels \
-                    or weight_init.shape[2] != in_channels):
+            real_shape_error = (weight_init.ndim != 3
+                                or weight_init.shape[0] != 2
+                                or weight_init.shape[1] != out_channels
+                                or weight_init.shape[2] != in_channels)
+            if self.dtype in [mindspore.float16, mindspore.float32] and real_shape_error:
                 raise ValueError(f"For '{self.cls_name}', weight init shape error. The ndim of 'weight_init' must "
                                  f"be equal to 3, and the first dim must be equal to 2, and the second dim must be "
                                  f"equal to 'out_channels', and the third dim must be equal to 'in_channels'. But got "
                                  f"'weight_init': {weight_init}, 'out_channels': {out_channels}, 'in_channels': "
                                  f"{in_channels}.")
-            if self.dtype == mindspore.complex64 and ( \
-                    weight_init.ndim != 2 \
-                    or weight_init.shape[0] != out_channels \
-                    or weight_init.shape[1] != in_channels):
+            complex_shape_error = (weight_init.ndim != 2
+                                   or weight_init.shape[0] != out_channels
+                                   or weight_init.shape[1] != in_channels)
+            if self.dtype == mindspore.complex64 and complex_shape_error:
                 raise ValueError(f"For '{self.cls_name}', weight init shape error. The ndim of 'weight_init' must "
                                  f"be equal to 2, and the first dim must be equal to 'out_channels', "
                                  f"and the second dim must be equal to 'in_channels'. But got "
                                  f"'weight_init': {weight_init}, 'out_channels': {out_channels}, 'in_channels': "
                                  f"{in_channels}.")
 
-        self.dense_impl = dense_impl(weight_init, [out_channels, in_channels])
-
-        self.bias_x = None
-        self.bias_y = None
+    def _set_bias_x_y(self, bias_init, out_channels):
+        """set self.biax_x self.biax_y"""
         if self.has_bias:
             if isinstance(bias_init, Tensor):
                 if self.dtype is None:
@@ -137,10 +143,10 @@ class Dense(nn.Cell):
                 elif self.dtype != bias_init.dtype:
                     raise TypeError("Data type of weight init tensor and the bias init tensor must be equal, "
                                     f"but got weight_init.dtype={self.dtype} and bias_init.dtype={bias_init.dtype}")
-                if self.dtype in [mindspore.float16, mindspore.float32] and ( \
-                        bias_init.ndim != 2 \
-                        or bias_init.shape[0] != 2 \
-                        or bias_init.shape[1] != out_channels):
+                real_shape_error = (bias_init.ndim != 2
+                                    or bias_init.shape[0] != 2
+                                    or bias_init.shape[1] != out_channels)
+                if self.dtype in [mindspore.float16, mindspore.float32] and real_shape_error:
                     raise ValueError(f"For '{self.cls_name}', bias init shape error. The ndim of 'bias_init' must "
                                      f"be equal to 2, and the second dim must be equal to 'out_channels'. But got "
                                      f"'bias_init': {bias_init}, 'out_channels': {out_channels}.")

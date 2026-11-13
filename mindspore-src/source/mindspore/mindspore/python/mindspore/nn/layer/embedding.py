@@ -16,7 +16,7 @@
 from __future__ import absolute_import
 
 import mindspore.common.dtype as mstype
-import mindspore.ops as ops
+from mindspore import ops
 from mindspore.common.tensor import Tensor
 from mindspore.common.parameter import Parameter
 from mindspore.common.initializer import initializer, Normal
@@ -50,6 +50,13 @@ class Embedding(Cell):
     This module is often used to store word embeddings and retrieve them using
     indices. The input to the module is a list of indices, and the output is
     the corresponding word embeddings.
+
+    .. warning::
+        After version 2.9.0, the constructor signature will be changed to
+        ``Embedding(num_embeddings, embedding_dim, padding_idx=None, max_norm=None, norm_type=2.0,
+        scale_grad_by_freq=False, sparse=False, dtype=None)``.
+        Parameters `vocab_size` and `embedding_size` will be renamed to `num_embeddings` and `embedding_dim`,
+        and `use_one_hot` and `embedding_table` will be removed.
 
     Note:
         When 'use_one_hot' is set to True, the type of the `x` must be mindspore.int32.
@@ -98,7 +105,7 @@ class Embedding(Cell):
     def __init__(self, vocab_size, embedding_size, use_one_hot=False, embedding_table='normal',
                  dtype=mstype.float32, padding_idx=None):
         """Initialize Embedding."""
-        super(Embedding, self).__init__()
+        super().__init__()
         self.vocab_size = Validator.check_value_type(
             'vocab_size', vocab_size, [int], self.cls_name)
         self.embedding_size = Validator.check_value_type(
@@ -166,62 +173,49 @@ class EmbeddingExt(Cell):
     Args:
         num_embeddings (int): Size of the dictionary of embeddings.
         embedding_dim (int): The size of each embedding vector.
-        padding_idx (int, optional): If the value is not None, the corresponding row of embedding vector
-            will not be updated in training. The value of embedding vector at `padding_idx` will default
-            to zeros when the Embedding layer is newly constructed. The value should be in range
-            `[-num_embeddings, num_embeddings)` if it's not ``None``. Default ``None``.
-        max_norm (float, optional): If the value is not None, firstly get the p-norm result of the embedding
-            vector specified by `input` where p is specified by `norm_type`; if the result is larger then `max_norm`,
-            update the embedding vector with :math:`\frac{max\_norm}{result+1e^{-7}}`. Default ``None``.
-        norm_type (float, optional): Indicated the value of p in p-norm. Default ``2.0``.
-        scale_grad_by_freq (bool, optional): If ``True`` the gradients will be scaled by the inverse of frequency
-            of the index in `input`. Default ``False``.
+        padding_idx (int, optional): If specified, the embedding vector at padding_idx is not updated during training.
+            For a newly constructed Embedding, the embedding vector at padding_idx will default to all zeros.
+            The value should be in range `[-num_embeddings, num_embeddings)`. Default: ``None``.
+        max_norm (float, optional): If given, each embedding vector with norm larger than max_norm is renormalized
+            to have norm max_norm. Vector specified by `input` where p is specified by `norm_type`; if the result is
+            larger than `max_norm`, update the embedding vector with :math:`\frac{max\_norm}{result+1e^{-7}}`.
+            Default: ``None``.
+        norm_type (float, optional): Indicates the value of p in p-norm. Default: ``2.0``.
+        scale_grad_by_freq (bool, optional): If ``True``, the gradient will be scaled by the inverse of frequency
+            of the index in `input`. Default: ``False``.
         sparse (bool, optional): If ``True``, gradient w.r.t. `weight` matrix will be a sparse tensor which
             has not been supported. Default: ``False``.
-        _weight (Tensor, optional): Used to initialize the `weight` of Embedding. If ``None``, the weight will be
-            initialized from normal distribution :math:`{N}(\text{sigma=1.0}, \text{mean=0.0})`. Default ``None``.
-        _freeze(bool, optional): If `weight` , the learnable weights of this module, should be freezed.
+        _weight (Tensor, optional): Use to initialize the `weight` of Embedding. If ``None``, the weight will be
+            initialized from normal distribution :math:`{N}(\text{sigma=1.0}, \text{mean=0.0})`. Default: ``None``.
+        _freeze(bool, optional): If `weight`, the learnable weight of this module, should be frozen.
             Default: ``False``.
-        dtype (mindspore.dtype, optional) : Dtype of Embedding's `weight` . It is meaningless when `_weight` is
+        dtype (mindspore.dtype, optional): Dtype of Embedding's `weight`. It is meaningless when `_weight` is
             not None. Default: ``None``.
 
     Variables:
-        - **weight** (Parameter) - The learnable weights of this module of shape (num_embeddings, embedding_dim), which
-          initialized from :math:`{N}(\text{sigma=1.0}, \text{mean=0.0})` or `_weight` .
+        - **weight** (Parameter) - The learnable weights of this module of shape (num_embeddings, embedding_dim),
+          which is initialized from :math:`{N}(\text{sigma=1.0}, \text{mean=0.0})` or `_weight` .
 
     Inputs:
-        - **input** (Tensor) - The indices used to lookup in the embedding vector. The data type must be
-          int32 or int64, and the value should be in range `[0, num_embeddings)`.
+        - **input** (Tensor) - The input tensor containing the indices to extract, which in range `[0, num_embeddings)`.
 
     Outputs:
-        Tensor, has the same data type as weight, the shape is :math:`(*input.shape, embedding\_dim)`.
-
-    Raises:
-        TypeError: If `num_embeddings` is not an int.
-        TypeError: If `embedding_dim` is not an int.
-        ValueError: If `padding_idx` is out of valid range.
-        TypeError: If `max_norm` is not a float.
-        TypeError: If `norm_type` is not a float.
-        TypeError: If `scale_grad_by_freq` is not a bool.
-        ValueError: If `weight.shape` is invalid.
-        TypeError: If `dtype` is not one of mindspore.dtype.
+        Tensor.
 
     Supported Platforms:
         ``Ascend``
 
     Examples:
         >>> import mindspore
-        >>> import numpy as np
-        >>> from mindspore import Tensor, nn
         >>> mindspore.set_seed(0)
-        >>> input = Tensor([[1, 0, 1, 1], [0, 0, 1, 0]])
-        >>> embedding = nn.EmbeddingExt(num_embeddings=10, embedding_dim=3)
+        >>> input = mindspore.tensor([[1, 0, 1, 1], [0, 0, 1, 0]])
+        >>> embedding = mindspore.nn.layer.embedding.EmbeddingExt(num_embeddings=10, embedding_dim=3)
         >>> output = embedding(input)
         >>> print(output)
         [[[ 0.6712398   0.5407775   1.0317237]
           [-0.49091062 -0.42302188 -1.4807187]
           [ 0.6712398   0.5407775   1.0317237]
-          [ 0.0024154   0.5407775   1.0317237]]
+          [ 0.6712398   0.5407775   1.0317237]]
          [[-0.49091062 -0.42302188 -1.4807187]
           [-0.49091062 -0.42302188 -1.4807187]
           [ 0.6712398   0.5407775   1.0317237]
@@ -302,15 +296,18 @@ class EmbeddingLookup(Cell):
     where large-scale embedding layers exist
     when automatic parallelism or semi-automatic parallelism is present.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
-        When 'target' is set to 'CPU', this module will use
-        ops.EmbeddingLookup().set_device('CPU') which
-        specified 'offset = 0' to lookup table.
-        When 'target' is set to 'DEVICE', this module will use ops.Gather() which
-        specified 'axis = 0' to lookup table.
-        In field slice mode, the manual_shapes must be given. It is a tuple ,where
-        the element is vocab[i], vocab[i] is the row numbers for i-th part.
-        This module does not support the PyNative mode.
+        - When `target` is set to 'CPU', this module will use
+          ops.EmbeddingLookup().set_device('CPU') which
+          specified 'offset = 0' to lookup table.
+        - When `target` is set to 'DEVICE', this module will use ops.Gather() which
+          specified 'axis = 0' to lookup table.
+        - In field slice mode, the manual_shapes must be given. It is a tuple ,where
+          the element is vocab[i], vocab[i] is the row numbers for i-th part.
+        - This module does not support the PyNative mode.
 
     Args:
         vocab_size (int): Size of the dictionary of embeddings.
@@ -366,7 +363,7 @@ class EmbeddingLookup(Cell):
         >>> from mindspore import Tensor, nn
         >>> import numpy as np
         >>> input_indices = Tensor(np.array([[1, 0], [3, 2]]), mindspore.int32)
-        >>> result = nn.EmbeddingLookup(4,2)(input_indices)
+        >>> result = nn.EmbeddingLookup(4, 2)(input_indices)
         >>> print(result.shape)
         (2, 2, 2)
     """
@@ -379,7 +376,7 @@ class EmbeddingLookup(Cell):
                  target='CPU', slice_mode='batch_slice', manual_shapes=None,
                  max_norm=None, sparse=True, dtype=mstype.float32):
         """Initialize EmbeddingLookup."""
-        super(EmbeddingLookup, self).__init__()
+        super().__init__()
         Validator.check_value_type('sparse', sparse, [bool], self.cls_name)
         self.vocab_size = Validator.check_positive_int(
             vocab_size, 'vocab_size')
@@ -491,13 +488,16 @@ class MultiFieldEmbeddingLookup(EmbeddingLookup):
     Returns a slice of input tensor based on the specified indices and the field ids. This operation
     supports looking up embeddings using multi hot and one hot fields simultaneously.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         When 'target' is set to 'CPU', this module will use
         ops.EmbeddingLookup().set_device('CPU') which
         specified 'offset = 0' to lookup table.
         When 'target' is set to 'DEVICE', this module will use ops.Gather() which
         specified 'axis = 0' to lookup table.
-        The vectors with the same field_ids  will be combined by the `operator`, such as 'SUM', 'MAX' and
+        The vectors with the same field_ids will be combined by the `operator`, such as 'SUM', 'MAX' and
         'MEAN'. Ensure the input_values of the padded id is zero, so that they can be ignored. The final
         output will be zeros if the sum of absolute weight of the field is zero. This class only
         supports ['table_row_slice', 'batch_slice' and 'table_column_slice']. For the operation 'MAX' on
@@ -525,7 +525,7 @@ class MultiFieldEmbeddingLookup(EmbeddingLookup):
             the corresponding embedding vectors.
 
         feature_num_list (tuple): The accompaniment array in field slice mode. This is unused currently.
-            Default:  ``None`` .
+            Default: ``None`` .
         max_norm (Union[float, None]): A maximum clipping value. The data type must be float16, float32.
             Default: ``None`` .
         sparse (bool): Using sparse mode. When 'target' is set to ``'CPU'`` , 'sparse' has to be true.
@@ -541,7 +541,7 @@ class MultiFieldEmbeddingLookup(EmbeddingLookup):
         - **input_values** (Tensor) - The shape of tensor is :math:`(batch\_size, seq\_length)`.
           Specifies the weights of elements of the input_indices. The lookout vector will multiply with
           the input_values. Type is float32.
-        - **field_ids** (Tensor)  - The shape of tensor is :math:`(batch\_size, seq\_length)`.
+        - **field_ids** (Tensor) - The shape of tensor is :math:`(batch\_size, seq\_length)`.
           Specifies the field id of elements of the input_indices. Type is Int32.
 
     Outputs:
@@ -580,7 +580,7 @@ class MultiFieldEmbeddingLookup(EmbeddingLookup):
                  slice_mode='batch_slice', feature_num_list=None, max_norm=None, sparse=True, operator='SUM',
                  dtype=mstype.float32):
         """Initialize MultiFieldEmbeddingLookup."""
-        super(MultiFieldEmbeddingLookup, self).__init__(vocab_size, embedding_size, param_init, target,
+        super().__init__(vocab_size, embedding_size, param_init, target,
                                                         slice_mode, feature_num_list, max_norm, sparse, dtype=dtype)
         self.field_size = Validator.check_positive_int(
             field_size, 'field_size', self.cls_name)

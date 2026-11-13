@@ -26,23 +26,22 @@
 #include "op_proto/inc/elewise_calculation_ops.h"
 #include "op_proto/inc/save_ops.h"
 #include "op_proto/inc/state_ops.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "include/common/utils/anfalgo.h"
-#include "include/common/utils/config_manager.h"
-#include "include/common/utils/parallel_context.h"
-#include "include/common/utils/utils.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/utils/anfalgo.h"
+#include "utils/config_manager.h"
+#include "include/utils/utils.h"
 #include "backend/ge_backend/graph_ir/utils.h"
 #include "ir/graph_utils.h"
-#include "mindspore/ops/op_def/array_ops.h"
-#include "mindspore/ops/op_def/conv_pool_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/image_ops.h"
-#include "mindspore/ops/op_def/math_op_name.h"
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/lite_ops.h"
+#include "primitive/array_ops.h"
+#include "primitive/conv_pool_ops.h"
+#include "primitive/framework_ops.h"
+#include "primitive/image_ops.h"
+#include "primitive/math_op_name.h"
+#include "primitive/nn_ops.h"
+#include "primitive/other_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/structure_ops.h"
+#include "primitive/lite_ops.h"
 #include "ops/op_def.h"
 #include "plugin/ascend/res_manager/collective/ascend_collective_comm_lib.h"
 #include "plugin/ascend/res_manager/collective/dummy_ascend_collective_comm_lib.h"
@@ -52,7 +51,10 @@
 #include "plugin/ascend/res_manager/op_adapter/op_adapter.h"
 #include "plugin/ascend/res_manager/op_adapter/op_adapter_desc.h"
 #include "plugin/ascend/res_manager/op_adapter/op_adapter_map.h"
+#ifdef ENABLE_D
+#include "include/utils/parallel_context.h"
 #include "backend/ge_backend/graph_ir/storage_format_convertor.h"
+#endif
 #include "utils/check_convert_utils.h"
 #include "utils/log_adapter.h"
 #include "utils/ms_context.h"
@@ -60,15 +62,15 @@
 #include "utils/singleton.h"
 #include "mindspore/ops/infer/ops_func_impl/all_gather_matmul.h"
 #include "mindspore/ops/infer/ops_func_impl/matmul_reduce_scatter.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_e.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_k.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_n.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_e.h"
+#include "primitive/auto_generate/gen_ops_primitive_k.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_n.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
 
 namespace mindspore::backend::ge_backend {
 using ::ge::Operator;
@@ -442,6 +444,7 @@ void SetXDataIndex(const OperatorPtr &op, T idx) {
   op->SetAttr(kTypeIndex, static_cast<int64_t>(idx));
 }
 
+#ifdef ENABLE_D
 bool ParamCompare(const std::string &l, const std::string &r, const mindspore::HashMap<std::string, AnfNodePtr> &params,
                   const NodeUsersMap &node_users) {
   auto lpram_iter = params.find(l);
@@ -462,6 +465,7 @@ bool ParamCompare(const std::string &l, const std::string &r, const mindspore::H
 
   return l.compare(r) < 0;
 }
+#endif
 
 void GetBranchToParentMapFromFuncGraph(const AnfNodePtr &branch_node, ParamIndexMap *branch_to_parent_node_map) {
   MS_EXCEPTION_IF_NULL(branch_node);
@@ -507,6 +511,18 @@ void GetBranchToParentMapFromFuncGraph(const AnfNodePtr &branch_node, ParamIndex
   }
 }
 
+bool IsMonadOrTupleParameter(const AnfNodePtr &node) {
+  MS_EXCEPTION_IF_NULL(node);
+  if (!node->isa<Parameter>()) {
+    return false;
+  }
+  auto abs = node->abstract();
+  MS_EXCEPTION_IF_NULL(abs);
+  if (HasAbstractMonad(node) || abs->isa<abstract::AbstractSequence>()) {
+    return true;
+  }
+  return false;
+}
 }  // namespace
 
 DfGraphPtr GenExampleGraph(const std::string &name) {
@@ -827,6 +843,7 @@ void DfGraphConvertor::InitParamWithData(const TensorOrderMap &tensors) {
   int index = 0;
   std::vector<Operator> init_input;
   MS_EXCEPTION_IF_NULL(graph_manager_);
+#ifdef ENABLE_D
   // The format of Momentum's accum is updated according to format of Momentum's var, so here sort tensors to put
   // Momentum's accum parameter at last
   auto cmp = std::bind(ParamCompare, std::placeholders::_1, std::placeholders::_2, std::cref(params_),
@@ -840,6 +857,10 @@ void DfGraphConvertor::InitParamWithData(const TensorOrderMap &tensors) {
   for (const auto &itor : ordered_tensors) {
     std::string name = itor.first;
     auto &it = itor.second;
+#else
+  for (const auto &it : tensors) {
+    std::string name = it.first;
+#endif
     auto node_itor = params_.find(name);
     // if name not in params_, create a node in graph
     if (node_itor == params_.end()) {
@@ -878,7 +899,13 @@ void DfGraphConvertor::InitParamWithData(const TensorOrderMap &tensors) {
       continue;
     }
     if (as_ref_data) {
+      if (IsMonadOrTupleParameter(node)) {
+        MS_LOG(INFO) << "Tensor input is a monad or tuple/list parameter " << node->ToString();
+        continue;
+      }
+#ifdef ENABLE_D
       StorageFormatConvertor::SetupStorageFormat(anf_graph_, node, desc);
+#endif
       if (name.empty()) {
         name = "RefData_NULL_" + std::to_string(refdata_null_idx++);
       }
@@ -917,7 +944,12 @@ void DfGraphConvertor::InitParamWithData(const TensorOrderMap &tensors) {
       }
       auto param_op = adpt->generate(name + "_data");
       if (it.second->is_init() == 0) {
+#ifdef ENABLE_D
         SetXDataIndex(param_op, it.first);
+#else
+        SetXDataIndex(param_op, index);
+        index++;
+#endif
         ProcessInputData(&init_input, &infer_need_update_parameter_names, param_op, name, desc);
       }
 
@@ -2169,9 +2201,7 @@ void DfGraphConvertor::SetGraphInputs(std::vector<Operator> *inputs, AnfNodeWeak
     OperatorPtr op;
     //  the parameters which has not been converted to var
     if (vars_.find(name) == vars_.end()) {
-      auto abs = it->abstract();
-      MS_EXCEPTION_IF_NULL(abs);
-      if (HasAbstractMonad(it) || abs->isa<abstract::AbstractSequence>()) {
+      if (IsMonadOrTupleParameter(it)) {
         MS_LOG(INFO) << it->DebugString() << " is a monad or tuple/list parameter, skip.";
         continue;
       }
@@ -2300,6 +2330,7 @@ void DfGraphConvertor::SetupInputFormat(const FuncGraphManagerPtr &manager, cons
   if (!node->isa<Parameter>()) {
     return;
   }
+#ifdef ENABLE_D
   auto para = node->cast<ParameterPtr>();
   MS_EXCEPTION_IF_NULL(para);
   std::vector<int64_t> shape;
@@ -2338,6 +2369,7 @@ void DfGraphConvertor::SetupInputFormat(const FuncGraphManagerPtr &manager, cons
   }
   auto desc = device::ascend::TransformUtil::GetGeTensorDesc(shape, type, format);
   StorageFormatConvertor::SetupStorageFormat(anf_graph_, node, desc);
+#endif
 }
 
 void DfGraphConvertor::GenFakeGraphInRefMode() {
@@ -2355,10 +2387,7 @@ void DfGraphConvertor::GenFakeGraphInRefMode() {
   MS_EXCEPTION_IF_NULL(anf_graph_);
   const auto &params = anf_graph_->parameters();
   for (auto &node : params) {
-    MS_EXCEPTION_IF_NULL(node);
-    auto abs = node->abstract();
-    MS_EXCEPTION_IF_NULL(abs);
-    if (HasAbstractMonad(node) || abs->isa<abstract::AbstractSequence>()) {
+    if (IsMonadOrTupleParameter(node)) {
       continue;
     }
     SetupInputFormat(manager, node);
@@ -2588,7 +2617,9 @@ void DfGraphConvertor::UpdateConstOpDesc(const AnfNodePtr &it, const OperatorPtr
   auto tensor = value->cast<std::shared_ptr<tensor::Tensor>>();
   MS_EXCEPTION_IF_NULL(tensor);
   auto const_op_desc = device::ascend::TransformUtil::GetGeTensorDesc(tensor->shape_c(), tensor->data_type(), format);
+#ifdef ENABLE_D
   StorageFormatConvertor::SetupStorageFormat(anf_graph_, it, const_op_desc, format);
+#endif
   if (const_op_desc == nullptr) {
     MS_LOG(WARNING) << "Create parameter " << para->name() << " output descriptor failed!";
     return;
@@ -2635,7 +2666,9 @@ void DfGraphConvertor::UpdateDataOpDesc(const AnfNodePtr &it, const OperatorPtr 
     }
   }
   auto desc = device::ascend::TransformUtil::GetGeTensorDesc(shape, me_type, format);
+#ifdef ENABLE_D
   StorageFormatConvertor::SetupStorageFormat(anf_graph_, it, desc, format);
+#endif
   if (desc == nullptr) {
     MS_LOG(ERROR) << "Update data op descriptor failed! TensorDesc is null.";
   } else {
@@ -2973,9 +3006,9 @@ void DfGraphConvertor::SetNodeControlInput(const AnfNodePtr &node, const AnfNode
   if (IsPrimitiveCNode(node, prim::kPrimTupleGetItem) && input->isa<ValueNode>()) {
     return;
   }
-  if (input->isa<Parameter>() && HasAbstractMonad(input)) {
-    MS_LOG(DEBUG) << "Node input is monad node, do not add control edge. node:" << node->fullname_with_scope()
-                  << ", input: " << input->ToString();
+  if (IsMonadOrTupleParameter(input)) {
+    MS_LOG(DEBUG) << "Node input is monad or tuple/list parameter, do not add control edge. node:"
+                  << node->fullname_with_scope() << ", input: " << input->ToString();
     return;
   }
   auto dst = Convert(node);
@@ -3425,12 +3458,26 @@ void DfGraphConvertor::RemoveIdentity(::ge::GNode identity_node) {
   }
 }
 
+bool DfGraphConvertor::IsIdentityInUpdateGraph(const ::ge::GNode &node) const {
+  MS_EXCEPTION_IF_NULL(anf_graph_);
+  auto node_type = GetGNodeType(node);
+  auto is_identity = (node_type == kTypeIdentityN || node_type == kTypeIdentity);
+  auto is_update_graph_attr = anf_graph_->get_attr("is_update_graph");
+  bool is_update_graph = false;
+  if (is_update_graph_attr != nullptr) {
+    is_update_graph = GetValue<bool>(is_update_graph_attr);
+  }
+  return is_update_graph && is_identity;
+}
+
 void DfGraphConvertor::IdentityOptimization() {
   MS_LOG(INFO) << "Start IdentityOptimization, graph: " << anf_graph_->ToString();
   MS_EXCEPTION_IF_NULL(df_graph_);
   auto all_nodes = df_graph_->GetDirectNode();
   for (const auto &node : all_nodes) {
     if (IsIdentityRedundant(node)) {
+      RemoveIdentity(node);
+    } else if (IsIdentityInUpdateGraph(node)) {
       RemoveIdentity(node);
     }
   }
@@ -3973,6 +4020,7 @@ void DfGraphConvertor::ConvertHcomFusionId(const CNodePtr &node) {
     MS_LOG(INFO) << "cell reuse not support all fusion";
     fusion = 0;
   }
+#ifdef ENABLE_D
   MS_EXCEPTION_IF_NULL(parallel::ParallelContext::GetInstance());
   auto parallel_mode = parallel::ParallelContext::GetInstance()->parallel_mode();
   if (!MsContext::GetInstance()->get_param<bool>(MS_CTX_ENABLE_TASK_OPT) &&
@@ -3980,6 +4028,7 @@ void DfGraphConvertor::ConvertHcomFusionId(const CNodePtr &node) {
     fusion_id = 0;
     fusion = 0;
   }
+#endif
   (void)op->SetAttr("fusion_id", fusion_id);
   (void)op->SetAttr("fusion", fusion);
   AddCommAttrForHcclNode(node, op);

@@ -21,8 +21,9 @@
 #include <memory>
 #include <vector>
 #include <string>
+#include <unordered_set>
 #include "utils/hash_map.h"
-#include "runtime/hardware_abstract/collective/collective_communication_lib.h"
+#include "include/runtime/hardware_abstract/collective/collective_communication_lib.h"
 #include "plugin/ascend/res_manager/collective/ascend_communication_group.h"
 
 #ifndef EXPORT_WRAPPER
@@ -37,7 +38,8 @@ static const std::map<CollectiveOpReduceType, HcclReduceOp> kHcomOpReduceTypeMap
   {device::CollectiveOpReduceType::Reduce_Max, HCCL_REDUCE_MAX},
   {device::CollectiveOpReduceType::Reduce_Min, HCCL_REDUCE_MIN},
   {device::CollectiveOpReduceType::Reduce_Prod, HCCL_REDUCE_PROD},
-  {device::CollectiveOpReduceType::Reduce_Sum, HCCL_REDUCE_SUM}};
+  {device::CollectiveOpReduceType::Reduce_Sum, HCCL_REDUCE_SUM},
+  {device::CollectiveOpReduceType::Reduce_Mean, HCCL_REDUCE_SUM}};
 
 class EXPORT_WRAPPER AscendCollectiveCommLib : public CollectiveCommunicationLib {
  public:
@@ -75,6 +77,9 @@ class EXPORT_WRAPPER AscendCollectiveCommLib : public CollectiveCommunicationLib
 
   std::string CommName(const std::string &group_name) override;
 
+  void SaveDefaultGroupInfo() override;
+  void RestoreDefaultGroupInfo() override;
+
   HcclComm GetHcomByGroup(const std::string &group_name);
 
   bool DestroyHcclComm();
@@ -105,6 +110,9 @@ class EXPORT_WRAPPER AscendCollectiveCommLib : public CollectiveCommunicationLib
   AscendCollectiveCommLib();
   ~AscendCollectiveCommLib() override = default;
   mindspore::HashMap<std::string, HcclComm> group_hccl_comm_map_;
+
+  // Initialized communication with pass in group_name.
+  std::unordered_set<std::string> init_groups_;
 };
 }  // namespace ascend
 }  // namespace device

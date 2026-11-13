@@ -15,14 +15,14 @@
  */
 
 #include "plugin/ascend/res_manager/collective/ascend_collective_comm_lib.h"
-#include "include/common/utils/utils.h"
+#include "include/utils/utils.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/hcom_util.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 #include "utils/convert_utils_base.h"
 #include "utils/ms_context.h"
 #include "utils/ms_utils.h"
-#include "plugin/ascend/res_manager/error_manager/collective_comm_monitor.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 
 constexpr size_t kPathMax = 4096;
 namespace mindspore {
@@ -154,7 +154,13 @@ bool AscendCollectiveCommLib::InitializeHccl() {
 
 bool AscendCollectiveCommLib::Initialize(uint32_t global_rank, uint32_t global_rank_size, uint32_t local_rank_id) {
   if (initialized_) {
-    return true;
+    if (init_groups_.find(global_group_name_) != init_groups_.end()) {
+      MS_LOG(WARNING) << "Ascend collective communication lib for group " << global_group_name_
+                      << " has already been initialized.";
+      return true;
+    }
+
+    MS_LOG(WARNING) << "Re-init Ascend collective communication lib with group name: " << global_group_name_;
   }
   try {
     if (!common::GetEnv(kSimulationLevel).empty()) {
@@ -186,8 +192,16 @@ bool AscendCollectiveCommLib::Initialize(uint32_t global_rank, uint32_t global_r
   global_rank_id_ = global_rank;
   global_rank_size_ = global_rank_size;
   local_rank_id_ = local_rank_id;
+  init_groups_.insert(global_group_name_);
   initialized_ = true;
   finalized_ = false;
+
+  // Record the information of hccl_world_group for restoring the default communication group information after the
+  // subsequent creation of non-default communication groups.
+  if (global_group_name_ == kHCCLGlobalGroupName) {
+    SaveDefaultGroupInfo();
+  }
+
   return true;
 }
 
@@ -203,8 +217,20 @@ bool AscendCollectiveCommLib::Finalize() {
     }
   }
 
+  auto context_ptr = MsContext::GetInstance();
+  MS_EXCEPTION_IF_NULL(context_ptr);
+
+  if (common::GetEnv(kSimulationLevel).empty() &&
+      !device::ascend::AscendCollectiveCommLib::GetInstance().DestroyHcclComm()) {
+    MS_LOG(WARNING) << "Hccl destroy failed.";
+    return false;
+  }
+  MS_LOG(INFO) << "Hccl destroy successful.";
+  context_ptr->set_param<bool>(MS_CTX_ENABLE_HCCL, false);
+
   groups_.clear();
   group_hccl_comm_map_.clear();
+  init_groups_.clear();
   initialized_ = false;
   finalized_ = true;
   return true;
@@ -219,18 +245,11 @@ bool AscendCollectiveCommLib::DestroyHcclComm() {
   }
   group_hccl_comm_map_.clear();
   groups_.clear();
-  bool res = hccl::HcclAdapter::GetInstance().FinalizeHccl();
-  if (!res) {
-    MS_LOG(WARNING) << "Hccl finalize failed";
-    return false;
-  }
   return true;
 }
 
 bool AscendCollectiveCommLib::DestroyDeviceCommunicationGroup(const std::string &group_name) {
   HCCL_GROUP_CHECK_EMPTY(group_name);
-  HCCL_RUN_CHECK(std::string("destroy communicate group"), group_name,
-                 hccl::HcclAdapter::GetInstance().HcclDestroyGroup(group_name));
   return true;
 }
 
@@ -257,12 +276,6 @@ bool AscendCollectiveCommLib::DestroyCommunicationGroup(const std::string &group
 bool AscendCollectiveCommLib::CreateDeviceCommunicationGroup(const std::string &group_name,
                                                              const std::vector<uint32_t> &group_ranks) {
   HCCL_GROUP_CHECK_EMPTY(group_name);
-  auto ms_context = MsContext::GetInstance();
-  MS_EXCEPTION_IF_NULL(ms_context);
-  auto rank_size = group_ranks.size();
-  HCCL_RUN_CHECK(std::string("create communicate group"), group_name,
-                 hccl::HcclAdapter::GetInstance().HcclCreateGroup(group_name, UlongToUint(rank_size),
-                                                                  std::vector<unsigned int>(group_ranks).data()));
   return true;
 }
 
@@ -306,6 +319,7 @@ HcclComm AscendCollectiveCommLib::HcclCommunicator(const std::string &group_name
 HcclComm AscendCollectiveCommLib::GetHcomByGroup(const std::string &group_name) {
   auto iter = group_hccl_comm_map_.find(group_name);
   if (iter == group_hccl_comm_map_.end()) {
+    distributed::collective::CollectiveManager::instance()->WaitCommInitDone(group_name);
     auto comm = HcclCommunicator(group_name);
     group_hccl_comm_map_[group_name] = comm;
     return comm;
@@ -324,6 +338,24 @@ std::string AscendCollectiveCommLib::CommName(const std::string &group_name) {
   return group->inner_comm_name();
 }
 
+void AscendCollectiveCommLib::SaveDefaultGroupInfo() {
+  default_group_name_ = global_group_name_;
+  default_global_rank_ = global_rank_id_;
+  default_global_rank_size_ = global_rank_size_;
+  default_local_rank_id_ = local_rank_id_;
+}
+
+void AscendCollectiveCommLib::RestoreDefaultGroupInfo() {
+  if (default_group_name_ != kHCCLGlobalGroupName) {
+    MS_LOG(INFO) << "hccl_world_group has not been initialized, skipping default group info restoration.";
+    return;
+  }
+  global_rank_id_ = default_global_rank_;
+  global_rank_size_ = default_global_rank_size_;
+  local_rank_id_ = default_local_rank_id_;
+  global_group_name_ = default_group_name_;
+}
+
 uint32_t AscendCollectiveCommLib::GetRankId(const std::string &group_name) {
   uint32_t rank_id = 0;
   EXCEPTION_IF_HCCL_RUN_CHECK_FAIL(std::string("get rank_id"), group_name,
@@ -340,34 +372,19 @@ uint32_t AscendCollectiveCommLib::GetGroupSize(const std::string &group_name) {
 }
 
 uint32_t AscendCollectiveCommLib::GetLocalRankId(const std::string &group_name) {
-  uint32_t rank_id = 0;
-  EXCEPTION_IF_HCCL_RUN_CHECK_FAIL(std::string("get rank_id"), group_name,
-                                   hccl::HcclAdapter::GetInstance().HcclGetLocalRankId(group_name, &rank_id));
-  return rank_id;
+  MS_LOG(EXCEPTION) << "MindSpore does not support ranktable startup, please use msrun to start it.";
 }
 
 uint32_t AscendCollectiveCommLib::GetLocalGroupSize(const std::string &group_name) {
-  EXCEPTION_IF_HCCL_GROUP_CHECK_EMPTY(group_name);
-  uint32_t rank_size = 0;
-  EXCEPTION_IF_HCCL_RUN_CHECK_FAIL(std::string("get rank size"), group_name,
-                                   hccl::HcclAdapter::GetInstance().HcclGetLocalRankSize(group_name, &rank_size));
-  return rank_size;
+  MS_LOG(EXCEPTION) << "MindSpore does not support ranktable startup, please use msrun to start it.";
 }
 
 uint32_t AscendCollectiveCommLib::GetWorldRankFromGroupRank(const std::string &group_name, uint32_t local_rank) {
-  uint32_t world_rank_id = 0;
-  EXCEPTION_IF_HCCL_RUN_CHECK_FAIL(
-    std::string("get world rank id"), group_name,
-    hccl::HcclAdapter::GetInstance().HcclGetWorldRankFromGroupRank(group_name, local_rank, &world_rank_id));
-  return world_rank_id;
+  MS_LOG(EXCEPTION) << "MindSpore does not support ranktable startup, please use msrun to start it.";
 }
 
 uint32_t AscendCollectiveCommLib::GetGroupRankFromWorldRank(uint32_t world_rank, const std::string &group_name) {
-  uint32_t local_rank_id = 0;
-  EXCEPTION_IF_HCCL_RUN_CHECK_FAIL(
-    std::string("get local rank id"), group_name,
-    hccl::HcclAdapter::GetInstance().HcclGetGroupRankFromWorldRank(world_rank, group_name, &local_rank_id));
-  return local_rank_id;
+  MS_LOG(EXCEPTION) << "MindSpore does not support ranktable startup, please use msrun to start it.";
 }
 
 bool AscendCollectiveCommLib::CommSwitchNic(const std::vector<uint32_t> &global_ranks,

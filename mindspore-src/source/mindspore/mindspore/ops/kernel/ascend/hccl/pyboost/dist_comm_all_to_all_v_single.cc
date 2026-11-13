@@ -18,7 +18,7 @@
 
 #include <memory>
 #include <string>
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "kernel/ascend/hccl/hcom_util.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
@@ -99,20 +99,23 @@ std::function<void(const HcclComm &, void *)> CallAllToAll(const std::shared_ptr
 void DistCommAllToAllVSingleAscendCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &other_tensor,
                                             const TensorPtr &input_tensor, const StringImmPtr &group,
                                             const ValueTuplePtr &send_numel_list, const ValueTuplePtr &recv_numel_list,
-                                            const Int64ImmPtr &rank_size, const BoolImmPtr &split_sizes_empty) {
+                                            const Int64ImmPtr &rank_size, const BoolImmPtr &split_sizes_empty,
+                                            const BoolImmPtr &async_op) {
   OpRunner::InferOpOutput(op, other_tensor, input_tensor, group, send_numel_list, recv_numel_list, rank_size,
-                          split_sizes_empty);
+                          split_sizes_empty, async_op);
 
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, other_tensor, input_tensor);
   // PyBoostUtils::PrepareOpOutputs(op->device_context(), kDefaultStreamIndex, op->outputs());
   op->set_outputs({other_tensor});
 
+  const bool is_async_op = GetValue<bool>(async_op);
+
   auto run_func = [op, other_tensor, input_tensor, group, send_numel_list, recv_numel_list, rank_size,
                    split_sizes_empty]() {
     auto device_context = op->device_context();
 
-    PyBoostUtils::MallocOpInputs(device_context, input_tensor);
-    PyBoostUtils::MallocOpOutputs(device_context, {other_tensor});
+    PyBoostUtils::MallocOpInputsWithStream(device_context, kDefaultStreamIndex, input_tensor);
+    PyBoostUtils::MallocOpOutputsWithStream(device_context, kDefaultStreamIndex, {other_tensor});
 
     auto is_split_sizes_empty = GetValue<bool>(split_sizes_empty);
     // Call AlltoAll for better performance when split_sizes is empty.
@@ -122,6 +125,10 @@ void DistCommAllToAllVSingleAscendCustomize(const std::shared_ptr<OpRunner> &op,
     CommonCommAscendFunc(op, input_tensor, group, launch_func, nullptr);
   };
   CommonCommRunTask(run_func);
+
+  if (!is_async_op) {
+    op->comm_handle()->Wait();
+  }
 }
 
 }  // namespace pyboost

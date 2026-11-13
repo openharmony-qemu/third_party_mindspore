@@ -28,11 +28,10 @@
 #include "pynative/forward/pyboost/do_pyboost_cast.h"
 #include "pynative/forward/op_graph/do_infer.h"
 #include "ir/cell.h"
-#include "runtime/pipeline/async_hqueue.h"
-#include "mindspore/ops/view/view_strides_calculator.h"
-#include "runtime/pipeline/async_rqueue.h"
-#include "backend/ms_backend/op_backend.h"
-#include "ir/device_type.h"
+#include "view/view_strides_calculator.h"
+#include "include/runtime/pipeline/async_rqueue.h"
+#include "include/pynative/utils/runtime/op_backend/op_backend.h"
+#include "device_address/device_type.h"
 
 namespace mindspore {
 namespace pynative {
@@ -40,7 +39,7 @@ class GradExecutor;
 using GradExecutorPtr = std::shared_ptr<GradExecutor>;
 using GradExecutorWeakPtr = std::weak_ptr<GradExecutor>;
 
-class PYNATIVE_EXPORT ForwardExecutor {
+class ForwardExecutor {
  public:
   ForwardExecutor()
       : cast_operation_(std::make_shared<CastOperation>()),
@@ -128,8 +127,7 @@ class PYNATIVE_EXPORT ForwardExecutor {
 
   bool ProcessViewOp(const FrontendOpRunInfoPtr &op_run_info, const ops::StridesCalcFunc &func_info,
                      bool is_tuple_output);
-  device::DeviceAddressPtr TensorContiguousCallback(const device::DeviceAddressPtr &device_address,
-                                                    const TensorStorageInfoPtr &storage_info);
+  device::DeviceAddressPtr TensorContiguousCallback(const tensor::TensorPtr &input_tensor);
 
   void CreateViewOutputTensor(const FrontendOpRunInfoPtr &op_run_info, const tensor::TensorPtr &input_tensor,
                               const TensorStorageInfoPtr &storage_info, runtime::KernelTaskType task_type,

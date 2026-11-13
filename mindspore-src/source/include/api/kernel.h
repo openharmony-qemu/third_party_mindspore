@@ -1,5 +1,5 @@
 /**
- * Copyright 2021 Huawei Technologies Co., Ltd
+ * Copyright 2025 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef MINDSPORE_LITE_INCLUDE_KERNEL_H
-#define MINDSPORE_LITE_INCLUDE_KERNEL_H
+#ifndef MINDSPORE_INCLUDE_KERNEL_H
+#define MINDSPORE_INCLUDE_KERNEL_H
 #include <vector>
 #include <string>
 #include <utility>
@@ -68,4 +68,4 @@ class MS_API Kernel : public IKernel<schema::Primitive> {
 };
 }  // namespace mindspore::kernel
 
-#endif  // MINDSPORE_LITE_INCLUDE_KERNEL_H
+#endif  // MINDSPORE_INCLUDE_KERNEL_H

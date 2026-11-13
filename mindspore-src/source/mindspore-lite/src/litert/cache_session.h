@@ -32,6 +32,7 @@ class CacheSession : public LiteSession {
   int Init(const std::shared_ptr<InnerContext> &context) override;
   int CompileGraph(Model *model) override;
   int LoadModelAndCompileByPath(const std::string &model_path, mindspore::ModelType model_type) override;
+  bool CacheRestoreFailed() const { return cache_restore_failed_; }
   static bool IsKirinNPUWithOnlineInference(size_t device_id);
   const char *LoadModelByPath(const std::string &file, mindspore::ModelType model_type, size_t *size,
                               bool use_mmap) override;
@@ -110,7 +111,7 @@ class CacheSession : public LiteSession {
  protected:
   int ScheduleToNNRTKernel();
   Status CreateFullModelKernel();
-  Status InitNNCompilation(OH_NNCompilation *nn_compilation) const;
+  Status InitNNCompilation(OH_NNCompilation *nn_compilation);
   int ConvertInOutTensors(const lite::Model *model);
   int InitExecutor() override;
   std::vector<mindspore::MSTensor> ms_inputs_;
@@ -120,6 +121,7 @@ class CacheSession : public LiteSession {
   NNRtDeviceInfo nnrt_device_info_;
   OH_NNExecutor *nn_executor_{nullptr};
   nnrt::ExtensionOptions extension_options_;
+  bool cache_restore_failed_ = false;
 };
 }  // namespace lite
 }  // namespace mindspore

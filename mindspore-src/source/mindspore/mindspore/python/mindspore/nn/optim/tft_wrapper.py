@@ -27,12 +27,15 @@ class OptTFTWrapper(Optimizer):
     r"""
     Implements TFT optimizer wrapper, this wrapper is used to report status to MindIO TFT before optimizer updating.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
-        This optimizer is depend on MindIO TFT feature. Currently only support ascend graph mode and
+        This optimizer depends on MindIO TFT feature. Currently only supports Ascend graph mode and
         sink_size must be less than 1.
 
     Args:
-        opt (Optimizer): Must be sub-class of Optimizer.
+        opt (Optimizer): Must be a sub-class of Optimizer.
 
     Inputs:
         - **gradients** (tuple[Tensor]) - The gradients of opt's `params`, the shape is the same as opt's `params`.
@@ -41,7 +44,7 @@ class OptTFTWrapper(Optimizer):
         Tensor, result of executing optimizer 'opt'.
 
     Raises:
-        TypeError: If the parameter opt is not an subclass of Optimizer.
+        TypeError: If the parameter opt is not a subclass of Optimizer.
         ValueError: If the platform is not Ascend graph mode, or customer doesn't switch on TFT feature.
 
     Supported Platforms:
@@ -52,7 +55,7 @@ class OptTFTWrapper(Optimizer):
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.SGD(params=net.trainable_params())
@@ -65,7 +68,7 @@ class OptTFTWrapper(Optimizer):
     def __init__(self, opt, **kwargs):
         if not isinstance(opt, Optimizer):
             raise TypeError(f"For 'OptTFTWrapper', the argument 'opt' must be Optimizer type, " f"but got {type(opt)}.")
-        super(OptTFTWrapper, self).__init__(opt.learning_rate, opt._parameters) # pylint: disable=W0212
+        super().__init__(opt.learning_rate, opt._parameters) # pylint: disable=W0212
         tft_env = os.getenv("MS_ENABLE_TFT", "")
         if ("TTP:1" not in tft_env) and ("UCE:1" not in tft_env) and ("ARF:1" not in tft_env):
             raise ValueError("MindIO TFT regitster need custom switch on[MS_ENABLE_TFT='{TTP:1,UCE:1,ARF:1}']!")

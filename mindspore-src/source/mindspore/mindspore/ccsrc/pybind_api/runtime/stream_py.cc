@@ -15,15 +15,15 @@
  */
 #include "pybind_api/runtime/stream_py.h"
 #include <utility>
-#include "runtime/pynative/op_executor.h"
-#include "runtime/pipeline/pipeline.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
-#include "runtime/hardware_abstract/stream/multi_stream_controller.h"
+#include "include/runtime/pipeline/pipeline.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/runtime/hardware_abstract/stream/multi_stream_controller.h"
 #include "utils/ms_context.h"
-#include "include/common/pybind_api/api_register.h"
+
 #include "pybind_api/runtime/utils_py.h"
-#include "utils/stream_guard.h"
+#include "utils/current_state.h"
 #include "utils/ms_exception.h"
+#include "pybind_api/runtime/runtime_api.h"
 
 namespace mindspore {
 namespace hal {
@@ -94,6 +94,14 @@ void *StreamPy::stream() const {
   return device_ctx_->device_res_manager_->GetStream(stream_id_);
 }
 
+uintptr_t StreamPy::stream_ptr() const {
+  MS_LOG(DEBUG) << "stream_id:" << stream_id_;
+  MS_EXCEPTION_IF_NULL(device_ctx_);
+  MS_EXCEPTION_IF_NULL(device_ctx_->device_res_manager_);
+  void *ptr = device_ctx_->device_res_manager_->GetStream(stream_id_);
+  return reinterpret_cast<uintptr_t>(ptr);
+}
+
 bool StreamPy::StreamEqual(const std::shared_ptr<StreamPy> other_stream) {
   MS_EXCEPTION_IF_NULL(other_stream);
 
@@ -106,8 +114,9 @@ bool StreamPy::StreamEqual(const std::shared_ptr<StreamPy> other_stream) {
 
 void SetCurStream(const StreamPyPtr &cur_stream) {
   MS_EXCEPTION_IF_NULL(cur_stream);
-  runtime::Pipeline::Get().WaitForward();
   MS_LOG(DEBUG) << "current_stream_id:" << cur_stream->stream_id();
+  MS_EXCEPTION_IF_NULL(cur_stream->device_ctx());
+  MS_EXCEPTION_IF_NULL(cur_stream->device_ctx()->device_res_manager_);
   cur_stream->device_ctx()->device_res_manager_->SetCurrentStreamId(cur_stream->stream_id());
   CurrentStream::set_id(cur_stream->stream_id());
 }
@@ -124,19 +133,34 @@ void Synchronize() {
 
 StreamPyPtr CurrentStream() {
   auto device_ctx = GetDeviceCtx();
-  auto current_stream_id = device_ctx->device_res_manager_->GetCurrentStreamId();
+  MS_EXCEPTION_IF_NULL(device_ctx);
+  MS_EXCEPTION_IF_NULL(device_ctx->device_res_manager_);
+  auto current_stream_id = mindspore::CurrentStream::id();
   MS_LOG(DEBUG) << "current_stream_id:" << current_stream_id;
   return std::make_shared<StreamPy>(device_ctx, current_stream_id);
 }
 
+size_t CurrentStreamId() {
+  auto device_ctx = GetDeviceCtx();
+  MS_EXCEPTION_IF_NULL(device_ctx);
+  MS_EXCEPTION_IF_NULL(device_ctx->device_res_manager_);
+  auto current_stream_id = mindspore::CurrentStream::id();
+  MS_LOG(DEBUG) << "current_stream_id:" << current_stream_id;
+  return current_stream_id;
+}
+
 StreamPyPtr DefaultStream() {
   auto device_ctx = GetDeviceCtx();
+  MS_EXCEPTION_IF_NULL(device_ctx);
+  MS_EXCEPTION_IF_NULL(device_ctx->device_res_manager_);
   const auto &default_stream_id = device_ctx->device_res_manager_->DefaultStream();
   return std::make_shared<StreamPy>(device_ctx, default_stream_id);
 }
 
 StreamPyPtr CommunicationStream() {
   auto device_ctx = GetDeviceCtx();
+  MS_EXCEPTION_IF_NULL(device_ctx);
+  MS_EXCEPTION_IF_NULL(device_ctx->device_res_manager_);
   const auto &comm_stream_id = device_ctx->device_res_manager_->GetCommunicationStreamID();
   return std::make_shared<StreamPy>(device_ctx, comm_stream_id);
 }
@@ -151,6 +175,7 @@ void RegStream(py::module *m) {
     .def("__repr__", &StreamPy::ToStringRepr)
     .def("__eq__", &StreamPy::StreamEqual)
     .def("device_stream", &StreamPy::stream)
+    .def("stream_ptr", &StreamPy::stream_ptr)
     .def_property_readonly("id", &StreamPy::stream_id)
     .def_property_readonly("device_name", &StreamPy::device_name)
     .def_property_readonly("device_id", &StreamPy::device_id);
@@ -158,6 +183,7 @@ void RegStream(py::module *m) {
   (void)m->def("set_cur_stream", &mindspore::hal::SetCurStream, "Set current stream");
   (void)m->def("synchronize", &mindspore::hal::Synchronize, "Synchronize all stream");
   (void)m->def("current_stream", &mindspore::hal::CurrentStream, "Get current stream");
+  (void)m->def("current_stream_id", &mindspore::hal::CurrentStreamId, "Get current stream id");
   (void)m->def("default_stream", &mindspore::hal::DefaultStream, "Get default stream");
   (void)m->def("communication_stream", &mindspore::hal::CommunicationStream, "Get communication stream");
 }

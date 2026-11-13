@@ -1,5 +1,5 @@
 /**
- * Copyright 2021 Huawei Technologies Co., Ltd
+ * Copyright 2021-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,10 +21,10 @@
 #include "test/ut/tools/optimizer/fusion/fusion_inout_test/fusion_inout_test.h"
 #include "ir/anf.h"
 #include "nnacl_c/matmul_parameter.h"
-#include "include/backend/optimizer/pass.h"
-#include "include/backend/optimizer/optimizer.h"
-#include "include/backend/optimizer/pass_manager.h"
-#include "infer/cxx_api/activation.h"
+#include "tools/converter/ms_depend/pass.h"
+#include "tools/converter/ms_depend/optimizer.h"
+#include "tools/converter/ms_depend/pass_manager.h"
+#include "src/common/ops/primitive/activation.h"
 
 namespace mindspore {
 class MatMulFusionInoutTest : public FusionInoutTest {

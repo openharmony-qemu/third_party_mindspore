@@ -14,6 +14,7 @@
 # ============================================================================
 
 """Inner operators."""
+# pylint: disable=unused-import
 from collections.abc import Iterable
 import weakref
 import numpy as np
@@ -26,15 +27,17 @@ from mindspore.ops import signature as sig
 from mindspore.ops.operations.math_ops import _infer_shape_reduce
 from mindspore.ops.primitive import PrimitiveWithCheck, PrimitiveWithInfer, prim_attr_register, Primitive, \
     _check_contains_variable
+from mindspore._c_expression import GeneratorImpl
 from mindspore._c_expression import TensorPy as Tensor_
 from mindspore._c_expression import typing, HookType
-from mindspore._c_expression import pyboost_generator, pyboost_cell_backward_hook
+from mindspore._c_expression import pyboost_cell_backward_hook
 from mindspore import _checkparam as validator
 from mindspore.common import dtype as mstype
+from mindspore.common._decorator import deprecated
 from mindspore.common.parameter import Parameter
 from mindspore.communication.management import GlobalComm, get_rank, _get_group, get_group_size
-from mindspore.common.api import _pynative_executor
-from ..auto_generate import TensorCopySlices, SiLU, Cummin, TopKRouter, TopPRouter, ExtractImagePatches, \
+from mindspore.graph.api import _pynative_executor
+from mindspore.ops.auto_generate import TensorCopySlices, SiLU, Cummin, TopKRouter, TopPRouter, ExtractImagePatches, \
     ApplyCamePart1, ApplyCamePart2, ApplyCamePart3, ApplyCamePart4
 
 # Bit operation
@@ -68,14 +71,13 @@ class Generator(Primitive):
         - **state** (Tensor): State tensor, can be used to restore current state.
     """
 
-    @prim_attr_register
-    def __init__(self):
+    def __init__(self, seed, offset):
+        super().__init__("Generator")
         self.add_prim_attr("side_effect_mem", True)
+        self._generator_impl = GeneratorImpl(seed, offset)
 
     def __call__(self, cmd, inputs):
-        if cmd == 0:  # step cmd
-            return inputs[0], inputs[1]
-        return pyboost_generator(self, [cmd, inputs])
+        return self._generator_impl(cmd, inputs)
 
 
 class Quant(PrimitiveWithInfer):
@@ -388,6 +390,8 @@ class MatrixDiagPart(PrimitiveWithInfer):
 
 class MatrixSetDiag(PrimitiveWithInfer):
     r"""
+    `mindspore.ops.MatrixSetDiag` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Modifies the batched diagonal part of a batched tensor.
 
     Inputs:
@@ -399,6 +403,9 @@ class MatrixSetDiag(PrimitiveWithInfer):
     Outputs:
         Tensor, data type same as input `x`. The shape same as `x`.
 
+    Supported Platforms:
+        Deprecated
+
     Examples:
         >>> x = Tensor([[[-1, 0], [0, 1]], [[-1, 0], [0, 1]], [[-1, 0], [0, 1]]], mindspore.float32)
         >>> diagonal = Tensor([[-1., 2.], [-1., 1.], [-1., 1.]], mindspore.float32)
@@ -409,6 +416,7 @@ class MatrixSetDiag(PrimitiveWithInfer):
 
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self):
         """Initialize MatrixSetDiag"""
@@ -554,6 +562,9 @@ class ConvertToDynamic(PrimitiveWithCheck):
 
 class GpuConvertToDynamicShape(PrimitiveWithCheck):
     """
+    `ops.GpuConvertToDynamicShape` is deprecated from version 2.8.0 and will
+    be removed in a future version.
+
     This op is used for dynamic shape testing. Its inferred shape will be unknown
     during compile time, so that its output will appear to be dynamically shaped.
     The input will not be altered in any way. Put this operator before the operator
@@ -564,6 +575,9 @@ class GpuConvertToDynamicShape(PrimitiveWithCheck):
 
     Outputs:
         - **output** (Tensor) - Same shape, type and value as `input`.
+
+    Supported Platforms:
+        Deprecated
 
     Examples:
           >>> # make a model, since dynamic shape operators must be in GRAPH_MODE
@@ -592,6 +606,7 @@ class GpuConvertToDynamicShape(PrimitiveWithCheck):
           [[0, 1], [2, 3]
     """
 
+    @deprecated("2.8.0", None, False)
     @prim_attr_register
     def __init__(self):
         self.init_prim_io_names(inputs=["input"], outputs=["output"])
@@ -981,6 +996,8 @@ class StackDestroy(PrimitiveWithInfer):
 
 class DynamicStitch(PrimitiveWithCheck):
     r"""
+    `mindspore.ops.DynamicStitch` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Interleave the values from the data tensors into a single tensor.
 
     Inputs:
@@ -995,7 +1012,7 @@ class DynamicStitch(PrimitiveWithCheck):
         ValueError: If the length of `data` or `indices` is not greater than 1.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         >>> x1 = Tensor([6], mstype.int32)
@@ -1016,6 +1033,7 @@ class DynamicStitch(PrimitiveWithCheck):
          [61 62]]
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self):
         """Initialize DynamicStitch"""
@@ -1048,7 +1066,7 @@ class DynamicStitch(PrimitiveWithCheck):
             data_dim = len(data_shape[i])
             extra = data_dim - indices_dim
             validator.check(f"extra dim of data[{i}]", extra,
-                            f"extra dim of data[0]", base_extra, validator.EQ, self.name)
+                            "extra dim of data[0]", base_extra, validator.EQ, self.name)
             validator.check(f"data[0].shape[{indices_dim0}:]", data_shape[0][indices_dim0:],
                             f"data[{i}].shape[{len(indices_shape[i])}:]",
                             data_shape[i][indices_dim:], validator.EQ, self.name)
@@ -1064,7 +1082,7 @@ class DynamicStitch(PrimitiveWithCheck):
             validator.check_tensor_dtype_valid(f'indices[{i}]', indices_type[i], mstype.int32, self.name)
             validator.check_tensor_dtype_valid(f'data[{i}]', data_type[i],
                                                mstype.number_type + (mstype.bool_,), self.name)
-            validator.check(f"type of data[{i}]", data_type[i], f"type of data[0]",
+            validator.check(f"type of data[{i}]", data_type[i], "type of data[0]",
                             data_type[0], validator.EQ, self.name)
         return data_type[0]
 
@@ -1375,7 +1393,7 @@ class PsROIPooling(PrimitiveWithInfer):
 
         - **features** (Tensor) - The input features, whose shape must be :math:`(N, C, H, W)`.
         - **rois** (Tensor) - The shape is :math:`(rois\_n, 5)`. With data type of float16 or float32.
-          `rois_n` represents the number of RoI. The size of the second dimension must be `5` and the `5` colunms
+          `rois_n` represents the number of RoI. The size of the second dimension must be `5` and the `5` columns
           are :math:`(image\_index, top\_left\_x, top\_left\_y, bottom\_right\_x, bottom\_right\_y)`.
           `image_index` represents the index of image. `top_left_x` and `top_left_y` represent the `x, y`
           coordinates of the top left corner of corresponding RoI, respectively. `bottom_right_x` and `bottom_right_y`
@@ -1495,7 +1513,7 @@ class PartitionedCall(PrimitiveWithInfer):
 
     @prim_attr_register
     def __init__(self, graph, executor_type=""):
-        super(PartitionedCall, self).__init__(self.__class__.__name__)
+        super().__init__(self.__class__.__name__)
         self.add_prim_attr("executor_type", executor_type)
         self.graph = graph
 
@@ -1559,7 +1577,7 @@ class CellBackwardHook(PrimitiveWithInfer):
 
     def __init__(self, cell_id="", cell=None, hook_dict=None):
         """Initialize CellBackwardHook"""
-        super(CellBackwardHook, self).__init__(self.__class__.__name__)
+        super().__init__(self.__class__.__name__)
         self.cell_id = cell_id
         self.cell = cell
         self.hook_dict = weakref.ref(hook_dict)
@@ -1576,7 +1594,7 @@ class CellBackwardHook(PrimitiveWithInfer):
         tensors_idx = []
         tensors = []
         for i, arg in enumerate(args):
-            if isinstance(arg, Tensor):
+            if isinstance(arg, Tensor_):
                 tensors_idx.append(i)
                 tensors.append(arg)
 
@@ -1715,8 +1733,8 @@ class Format(PrimitiveWithInfer):
             return {'dtype': mstype.string, 'shape': [], 'value': None}
 
         str_value = str_['value']
-        kwargs = dict()
-        var_value = list()
+        kwargs = {}
+        var_value = []
 
         for item in var:
             if isinstance(item["dtype"], typing.Keyword):
@@ -1743,7 +1761,7 @@ class KMeansCentroids(PrimitiveWithInfer):
     Outputs:
         - **segment_sum** (Tensor(float32)) - Clustering result w.r.t. each centroid
         - **segment_count** (Tensor(float32)) - Clustering count w.r.t. each centroid
-        - **kmean_total_sum** (Tensor(float32)) - The sum of the distances from all vectors to ther nearest centroid
+        - **kmean_total_sum** (Tensor(float32)) - The sum of the distances from all vectors to their nearest centroid
 
     Supported Platforms:
         ''Ascend''
@@ -1814,6 +1832,9 @@ class KMeansCentroids(PrimitiveWithInfer):
 
 class ClipByNorm(PrimitiveWithInfer):
     r"""
+    `ops.ClipByNorm` is deprecated from version 2.8.0 and will be removed in a future version,
+    please use :func:`mindspore.ops.clip_by_norm` instead.
+
     Clips tensor values to a maximum :math:`L_2`-norm.
 
     Note:
@@ -1843,7 +1864,7 @@ class ClipByNorm(PrimitiveWithInfer):
         TypeError: If dtype of `clip_norm` is neither float16 nor float32.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -1858,6 +1879,7 @@ class ClipByNorm(PrimitiveWithInfer):
         (4, 16)
     """
 
+    @deprecated("2.8.0", "ops.clip_by_norm", False)
     @prim_attr_register
     def __init__(self, axis=None):
         """Initialize ClipByNorm"""
@@ -2014,7 +2036,7 @@ class CheckBprop(PrimitiveWithInfer):
 
     def infer_shape(self, xshapes, yshapes):
         """infer shape"""
-        tips = f"user defined method 'bprop'"
+        tips = "user defined method 'bprop'"
         validator.check_value_type('grads', xshapes, (tuple,), tips)
         validator.check_value_type('params', yshapes, (tuple,), tips)
         if not len(xshapes) == len(yshapes):
@@ -2046,7 +2068,7 @@ class CheckBprop(PrimitiveWithInfer):
 
     def infer_dtype(self, xdtypes, ydtypes):
         """infer dtype"""
-        tips = f"user defined method 'bprop'"
+        tips = "user defined method 'bprop'"
         validator.check_value_type('grads', xdtypes, (tuple,), tips)
         validator.check_value_type('params', ydtypes, (tuple,), tips)
         if not len(xdtypes) == len(ydtypes):
@@ -2241,7 +2263,6 @@ class GetGrad(Primitive):
                 else:
                     nonlocal output
                     output = grads[1]
-                    return
 
         _get_grad(gradients, hash_id)
         if output is None:

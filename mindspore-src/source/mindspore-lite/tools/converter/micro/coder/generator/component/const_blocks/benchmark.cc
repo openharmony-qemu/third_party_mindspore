@@ -77,6 +77,10 @@ uint64_t GetTimeUs() {
 }
 
 void PrintTensorHandle(OH_AI_TensorHandle tensor) {
+  if (tensor == NULL) {
+    printf("input tensor is null");
+    return;
+  }
   printf("name: %s, ", OH_AI_TensorGetName(tensor));
   OH_AI_DataType data_type = OH_AI_TensorGetDataType(tensor);
   printf("DataType: %d, ", data_type);
@@ -90,7 +94,8 @@ void PrintTensorHandle(OH_AI_TensorHandle tensor) {
   }
   printf("], Data: \n");
   void *data = OH_AI_TensorGetMutableData(tensor);
-  element_num = element_num > 10 ? 10 : element_num;
+  const size_t MAX_ELEMENT_NUM = 10;
+  element_num = element_num > MAX_ELEMENT_NUM ? MAX_ELEMENT_NUM : element_num;
   switch (data_type) {
     case OH_AI_DATATYPE_NUMBERTYPE_FLOAT32: {
       for (size_t i = 0; i < element_num; i++) {
@@ -324,41 +329,45 @@ const char benchmark_source_cortex[] = R"RAW(/**
 uint8_t g_WorkSpace[WORK_SPACE_SIZE];
 
 // Print data in tensor
-void PrintTensorHandle(MSTensorHandle tensor) {
-  printf("name: %s, ", MSTensorGetName(tensor));
-  MSDataType data_type = MSTensorGetDataType(tensor);
+void PrintTensorHandle(OH_AI_TensorHandle tensor) {
+  if (tensor == NULL) {
+    printf("input tensor is null");
+    return;
+  }
+  printf("name: %s, ", OH_AI_TensorGetName(tensor));
+  OH_AI_DataType data_type = OH_AI_TensorGetDataType(tensor);
   printf("DataType: %d, ", data_type);
-  size_t element_num = (size_t)(MSTensorGetElementNum(tensor));
+  size_t element_num = (size_t)(OH_AI_TensorGetElementNum(tensor));
   printf("Elements: %zu, ", element_num);
   printf("Shape: [");
   size_t shape_num = 0;
-  const int64_t *dims = MSTensorGetShape(tensor, &shape_num);
+  const int64_t *dims = OH_AI_TensorGetShape(tensor, &shape_num);
   for (size_t i = 0; i < shape_num; i++) {
     printf("%d ", (int)dims[i]);
   }
   printf("], Data: \n");
-  void *data = MSTensorGetMutableData(tensor);
+  void *data = OH_AI_TensorGetMutableData(tensor);
   element_num = element_num > 10 ? 10 : element_num;
   switch (data_type) {
-    case kMSDataTypeNumberTypeFloat32: {
+    case OH_AI_DATATYPE_NUMBERTYPE_FLOAT32: {
       for (size_t i = 0; i < element_num; i++) {
         printf("%.6f, ", ((float *)data)[i]);
       }
       printf("\n");
     } break;
-    case kMSDataTypeNumberTypeInt32: {
+    case OH_AI_DATATYPE_NUMBERTYPE_INT32: {
       for (size_t i = 0; i < element_num; i++) {
         printf("%ld", ((int32_t *)data)[i]);
       }
       printf("\n");
     } break;
-    case kMSDataTypeNumberTypeInt8: {
+    case OH_AI_DATATYPE_NUMBERTYPE_INT8: {
       for (size_t i = 0; i < element_num; i++) {
         printf("%c", ((int8_t *)data)[i]);
       }
       printf("\n");
     } break;
-    case kMSDataTypeNumberTypeUInt8: {
+    case OH_AI_DATATYPE_NUMBERTYPE_UINT8: {
       for (size_t i = 0; i < element_num; i++) {
         printf("%u", ((uint8_t *)data)[i]);
       }
@@ -374,77 +383,77 @@ int benchmark() {
   int ret;
   printf("========run benchmark======\n");
   printf("========Model build========\n");
-  MSModelHandle model_handle = MSModelCreate();
+  OH_AI_ModelHandle model_handle = OH_AI_ModelCreate();
   if (model_handle == NULL) {
-    printf("MSModelCreate failed.\n");
-    return kMSStatusLiteNullptr;
+    printf("OH_AI_ModelCreate failed.\n");
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
-  size_t workspace_size = MSModelCalcWorkspaceSize(model_handle);
+  size_t workspace_size = OH_AI_ModelCalcWorkspaceSize(model_handle);
   if (workspace_size > WORK_SPACE_SIZE) {
     printf("This Model inference requires %ul bytes of memory.\n", workspace_size);
-    return kMSStatusLiteError;
+    return OH_AI_STATUS_LITE_ERROR;
   }
-  MSModelSetWorkspace(model_handle, g_WorkSpace, WORK_SPACE_SIZE);
-  ret = OH_AI_ModelBuild(model_handle, NULL, 0, kMSModelTypeMindIR, NULL);
-  if (ret != kMSStatusSuccess) {
-    printf("MSModelBuildFromFile failed, ret : %d.\n", ret);
-    MSModelDestroy(&model_handle);
+  OH_AI_ModelSetWorkspace(model_handle, g_WorkSpace, WORK_SPACE_SIZE);
+  ret = OH_AI_ModelBuild(model_handle, NULL, 0, OH_AI_MODELTYPE_MINDIR, NULL);
+  if (ret != OH_AI_STATUS_SUCCESS) {
+    printf("OH_AI_ModelBuildFromFile failed, ret : %d.\n", ret);
+    OH_AI_ModelDestroy(&model_handle);
     return ret;
   }
 
   printf("========Load inputs=======\n");
-  MSTensorHandleArray inputs_handle = MSModelGetInputs(model_handle);
+  OH_AI_TensorHandleArray inputs_handle = OH_AI_ModelGetInputs(model_handle);
   if (inputs_handle.handle_list == NULL) {
-    printf("MSModelGetInputs failed.");
-    MSModelDestroy(&model_handle);
-    return kMSStatusLiteError;
+    printf("OH_AI_ModelGetInputs failed.");
+    OH_AI_ModelDestroy(&model_handle);
+    return OH_AI_STATUS_LITE_ERROR;
   }
   ret = SetDataToMSTensor(&inputs_handle, &g_inputs);
-  if (ret != kMSStatusSuccess) {
-    MSModelDestroy(&model_handle);
+  if (ret != OH_AI_STATUS_SUCCESS) {
+    OH_AI_ModelDestroy(&model_handle);
     return ret;
   }
   ret = LoadCalibInputs(&inputs_handle, &g_calib_inputs);
-  if (ret != kMSStatusSuccess) {
-    MSModelDestroy(&model_handle);
+  if (ret != OH_AI_STATUS_SUCCESS) {
+    OH_AI_ModelDestroy(&model_handle);
     return ret;
   }
 
   printf("========Set outputs data pointer=======\n");
-  MSTensorHandleArray outputs_handle = MSModelGetOutputs(model_handle);
+  OH_AI_TensorHandleArray outputs_handle = OH_AI_ModelGetOutputs(model_handle);
   if (outputs_handle.handle_list == NULL) {
-    printf("MSModelGetOutputs failed.");
-    MSModelDestroy(&model_handle);
-    return kMSStatusLiteError;
+    printf("OH_AI_ModelGetOutputs failed.");
+    OH_AI_ModelDestroy(&model_handle);
+    return OH_AI_STATUS_LITE_ERROR;
   }
   ret = SetDataToMSTensor(&outputs_handle, &g_outputs);
-  if (ret != kMSStatusSuccess) {
-    MSModelDestroy(&model_handle);
+  if (ret != OH_AI_STATUS_SUCCESS) {
+    OH_AI_ModelDestroy(&model_handle);
     return ret;
   }
 
   printf("========Infer start=======\n");
   ret = OH_AI_ModelPredict(model_handle, inputs_handle, &outputs_handle, NULL, NULL);
-  if (ret != kMSStatusSuccess) {
-    MSModelDestroy(&model_handle);
+  if (ret != OH_AI_STATUS_SUCCESS) {
+    OH_AI_ModelDestroy(&model_handle);
     return ret;
   }
 
   printf("========Compare outputs=======\n");
   for (size_t i = 0; i < outputs_handle.handle_num; i++) {
-    MSTensorHandle output = outputs_handle.handle_list[i];
+    OH_AI_TensorHandle output = outputs_handle.handle_list[i];
     PrintTensorHandle(output);
   }
 
   ret = CompareOutputs(&outputs_handle, &g_calib_outputs);
-  if (ret != kMSStatusSuccess) {
-    MSModelDestroy(&model_handle);
+  if (ret != OH_AI_STATUS_SUCCESS) {
+    OH_AI_ModelDestroy(&model_handle);
     return ret;
   }
 
   printf("========Calib success=======\n");
-  MSModelDestroy(&model_handle);
-  return kMSStatusSuccess;
+  OH_AI_ModelDestroy(&model_handle);
+  return OH_AI_STATUS_SUCCESS;
 }
 
 )RAW";

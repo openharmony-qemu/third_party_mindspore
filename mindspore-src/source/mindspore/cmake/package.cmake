@@ -55,6 +55,14 @@ install(
     COMPONENT mindspore
 )
 
+if(NOT CMAKE_SYSTEM_NAME MATCHES "Darwin" AND NOT CMAKE_SYSTEM_NAME MATCHES "Windows")
+    install(
+        TARGETS mindspore_meta
+        DESTINATION ${INSTALL_LIB_DIR}
+        COMPONENT mindspore
+    )
+endif()
+
 if(ENABLE_TESTCASES)
     install(
         TARGETS proto_input
@@ -91,8 +99,8 @@ if(ENABLE_GPU)
 endif()
 
 if(USE_GLOG)
-    install(FILES ${glog_LIBPATH}/libmindspore_glog.so.0.4.0
-      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_glog.so.0 COMPONENT mindspore)
+    install(FILES ${glog_LIBPATH}/libglog.so.0.7.1
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libglog.so.2 COMPONENT mindspore)
 endif()
 
 if(ENABLE_MINDDATA)
@@ -142,13 +150,12 @@ if(ENABLE_MINDDATA)
       DESTINATION ${INSTALL_LIB_DIR} RENAME libicudata.so.74 COMPONENT mindspore)
     install(FILES ${icu4c_LIBPATH}/libicui18n.so.74.1
       DESTINATION ${INSTALL_LIB_DIR} RENAME libicui18n.so.74 COMPONENT mindspore)
-    install(FILES ${jemalloc_LIBPATH}/libjemalloc.so.2 DESTINATION ${INSTALL_LIB_DIR} COMPONENT mindspore)
 endif()
 
 if(ENABLE_CPU)
     if(CMAKE_SYSTEM_NAME MATCHES "Linux")
-        install(FILES ${onednn_LIBPATH}/libdnnl.so.2.2
-          DESTINATION ${INSTALL_LIB_DIR} RENAME libdnnl.so.2 COMPONENT mindspore)
+        install(FILES ${onednn_LIBPATH}/libdnnl.so.3.10
+          DESTINATION ${INSTALL_LIB_DIR} RENAME libdnnl.so.3 COMPONENT mindspore)
     elseif(CMAKE_SYSTEM_NAME MATCHES "Darwin")
         file(GLOB_RECURSE DNNL_LIB_LIST ${onednn_LIBPATH}/libdnnl*${CMAKE_SHARED_LIBRARY_SUFFIX}*)
         install(
@@ -287,16 +294,38 @@ if(ENABLE_D OR ENABLE_ACL)
 endif()
 
 if(MS_BUILD_GRPC)
-    install(FILES ${grpc_LIBPATH}/libmindspore_grpc++.so.1.36.1
-      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_grpc++.so.1 COMPONENT mindspore)
-    install(FILES ${grpc_LIBPATH}/libmindspore_grpc.so.15.0.0
-      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_grpc.so.15 COMPONENT mindspore)
-    install(FILES ${grpc_LIBPATH}/libmindspore_gpr.so.15.0.0
-      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_gpr.so.15 COMPONENT mindspore)
-    install(FILES ${grpc_LIBPATH}/libmindspore_upb.so.15.0.0
-      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_upb.so.15 COMPONENT mindspore)
-    install(FILES ${grpc_LIBPATH}/libmindspore_address_sorting.so.15.0.0
-      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_address_sorting.so.15 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libmindspore_grpc++.so.1.73.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_grpc++.so.1.73 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libmindspore_grpc.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_grpc.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libmindspore_gpr.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_gpr.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libmindspore_upb_base_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_upb_base_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libmindspore_address_sorting.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libmindspore_address_sorting.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_json_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_json_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_textformat_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_textformat_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_mini_descriptor_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_mini_descriptor_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_wire_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_wire_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_message_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_message_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_mem_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_mem_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_lex_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_lex_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_hash_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_hash_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_mini_table_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_mini_table_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libupb_reflection_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libupb_reflection_lib.so.48 COMPONENT mindspore)
+    install(FILES ${grpc_LIBPATH}/libutf8_range_lib.so.48.0.0
+      DESTINATION ${INSTALL_LIB_DIR} RENAME libutf8_range_lib.so.48 COMPONENT mindspore)
 endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Windows")
@@ -497,7 +526,7 @@ install(DIRECTORY ${robin_hood_hashing_INC}/include
     DESTINATION ${INSTALL_BASE_DIR}/include/third_party/robin_hood_hashing
     COMPONENT mindspore)
 if (NOT ENABLE_NATIVE_JSON)
-    install(DIRECTORY ${nlohmann_json3101_INC}/nlohmann
+    install(DIRECTORY ${nlohmann_json3120_INC}/nlohmann
         DESTINATION ${INSTALL_BASE_DIR}/include/third_party
         COMPONENT mindspore)
 endif()

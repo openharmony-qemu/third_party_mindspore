@@ -51,7 +51,7 @@ class MAE(Metric):
         0.037499990314245224
     """
     def __init__(self):
-        super(MAE, self).__init__()
+        super().__init__()
         self.clear()
 
     def clear(self):
@@ -62,7 +62,7 @@ class MAE(Metric):
     @rearrange_inputs
     def update(self, *inputs):
         """
-        Updates the internal evaluation result :math:`y_{pred}` and :math:`y`.
+        Updates the internal evaluation result `y_pred` and `y`.
 
         Args:
             inputs: Input `y_pred` and `y` for calculating MAE where the shape of
@@ -102,7 +102,7 @@ class MSE(Metric):
     Measures the mean squared error(MSE).
 
     Creates a criterion that measures the MSE (squared L2 norm) between
-    each element in the prediction and the ground truth: :math:`y\_pred` and: :math:`y`.
+    each element in the prediction and the ground truth: :math:`y\_pred` and :math:`y`.
 
     .. math::
         \text{MSE}(y\_pred,\ y) = \frac{\sum_{i=1}^n({y\_pred}_i - y_i)^2}{n}
@@ -128,7 +128,7 @@ class MSE(Metric):
         0.0031250009778887033
     """
     def __init__(self):
-        super(MSE, self).__init__()
+        super().__init__()
         self.clear()
 
     def clear(self):

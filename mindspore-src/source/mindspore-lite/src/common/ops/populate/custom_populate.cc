@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include <cstddef>
+#include <unordered_map>
+#include <vector>
+#include <string>
 #include "src/common/ops/populate/populate_register.h"
 #include "src/common/log_adapter.h"
 #include "src/tensor.h"
@@ -26,6 +31,7 @@
 #include "nnacl_c/scatter_nd_parameter.h"
 #include "nnacl_c/conv3d_parameter.h"
 #include "nnacl_c/grid_sampler_parameter.h"
+#include "nnacl_c/op_base.h"
 
 using mindspore::schema::PrimitiveType_Custom;
 
@@ -201,8 +207,39 @@ OpParameter *CreateCustomGatherDGradV2Parameter(const schema::Custom *value) {
   return reinterpret_cast<OpParameter *>(param);
 }
 
+OpParameter *CreateNpuOfflineModelParameter(const void *prim) {
+  auto *param = static_cast<CustomParameter *>(malloc(sizeof(CustomParameter)));
+  if (param == nullptr) {
+    MS_LOG(ERROR) << "Malloc NpuOfflineModel Parameter failed.";
+    return nullptr;
+  }
+  memset(param, 0, sizeof(CustomParameter));
+  param->op_parameter_.type_ = PrimType_Inner_ThirdPartyModel;
+  // The offline model only uses the attr_data [0] field, and other fields do not need to be assigned values.
+  param->attr_data[0] = static_cast<char *>(const_cast<void *>(prim));
+  return reinterpret_cast<OpParameter *>(param);
+}
+
+OpParameter *AllocOpParameter(std::string type) {
+  static std::unordered_map<std::string, PrimType> str_to_prim_type_map = {
+    {"ShapeFusion", PrimType_Inner_ShapeFusion},
+    {"ReduceConcatFusion", PrimType_Inner_ReduceConcatFusion},
+    {"EncoderLayer", PrimType_Inner_EncoderLayer},
+    {"DecoderLayer", PrimType_Inner_DecoderLayer},
+    {"UsePastEmbedding", PrimType_Inner_UsePastEmbedding},
+    {"FSEDecode", PrimType_Inner_FseDecode},
+    {"CastGatherReduceFusion", PrimType_Inner_CastGatherReduceFusion},
+  };
+  auto it = str_to_prim_type_map.find(type);
+  if (it != str_to_prim_type_map.end()) {
+    return CreateParam(str_to_prim_type_map[type]);
+  }
+  return nullptr;
+}
+
 OpParameter *PopulateCustomParameter(const void *prim) {
   MS_CHECK_TRUE_RET(prim != nullptr, nullptr);
+  static const std::string prefix_line = "Custom_FT_";
   auto primitive = static_cast<const schema::Primitive *>(prim);
   auto value = primitive->value_as_Custom();
   if (value == nullptr) {
@@ -211,9 +248,7 @@ OpParameter *PopulateCustomParameter(const void *prim) {
   }
   MS_CHECK_TRUE_RET(value->type() != nullptr, nullptr);
   std::string type = value->type()->c_str();
-  if (type == "ShapeFusion") {
-    return CreateParam(PrimType_Inner_ShapeFusion);
-  } else if (type == "GraphKernel") {
+  if (type == "GraphKernel") {
     auto *param = static_cast<CustomParameter *>(malloc(sizeof(CustomParameter)));
     if (param == nullptr) {
       MS_LOG(ERROR) << "malloc CustomParameter failed.";
@@ -226,33 +261,10 @@ OpParameter *PopulateCustomParameter(const void *prim) {
     return reinterpret_cast<OpParameter *>(param);
   } else if (type == "SplitReduceConcatFusion") {
     return PopulateSplitReduceConcatFusionParam(value);
-  } else if (type == "ReduceConcatFusion") {
-    return CreateParam(PrimType_Inner_ReduceConcatFusion);
-  } else if (type == "EncoderLayer") {
-    return CreateParam(PrimType_Inner_EncoderLayer);
-  } else if (type == "DecoderLayer") {
-    return CreateParam(PrimType_Inner_DecoderLayer);
-  } else if (type == "UsePastEmbedding") {
-    return CreateParam(PrimType_Inner_UsePastEmbedding);
-  } else if (type == "FSEDecode") {
-    return CreateParam(PrimType_Inner_FseDecode);
   } else if (type == "CustomGRU") {
     return CreateCustomGruParameter();
-  } else if (type == "CastGatherReduceFusion") {
-    return CreateParam(PrimType_Inner_CastGatherReduceFusion);
   } else if (type == "GatherDGradV2") {
     return CreateCustomGatherDGradV2Parameter(value);
-  } else if (type == "ThirdPartyModel") {
-    auto *param = static_cast<CustomParameter *>(malloc(sizeof(CustomParameter)));
-    if (param == nullptr) {
-      MS_LOG(ERROR) << "malloc CustomParameter failed.";
-      return nullptr;
-    }
-    memset(param, 0, sizeof(CustomParameter));
-    param->op_parameter_.type_ = PrimType_Inner_ThirdPartyModel;
-    // Just use the attr_data pointer to save the prim directly, the inner value is parsed as necessary.
-    param->attr_data[0] = static_cast<char *>(const_cast<void *>(prim));
-    return reinterpret_cast<OpParameter *>(param);
   } else if (type == "MaskedFill") {
     return CreateCustomMaskedFillParameter();
   } else if (type == "TensorScatterMax") {
@@ -263,10 +275,19 @@ OpParameter *PopulateCustomParameter(const void *prim) {
     return CreateCustomConv3DParameter(value);
   } else if (type == "GridSampler") {
     return CreateGridSamplerParameter(value);
+  } else if (type.length() >= prefix_line.length() && type.compare(0, prefix_line.length(), prefix_line) == 0) {
+    return CreateParam(PrimType_Custom);
+  } else if (type == "ThirdPartyModel") {
+    return CreateNpuOfflineModelParameter(prim);
   } else {
-    MS_LOG(WARNING) << "Unsupported custom type: " << type;
+    auto param = AllocOpParameter(type);
+    if (param == nullptr) {
+      MS_LOG(WARNING) << "Unsupported custom type: " << type;
+      return nullptr;
+    } else {
+      return param;
+    }
   }
-  return nullptr;
 }
 
 REG_POPULATE(PrimType_Custom, PopulateCustomParameter, SCHEMA_CUR)

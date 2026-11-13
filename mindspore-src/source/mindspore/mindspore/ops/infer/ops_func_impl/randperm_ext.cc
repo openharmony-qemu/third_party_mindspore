@@ -23,7 +23,7 @@
 #include "utils/shape_utils.h"
 #include "utils/check_convert_utils.h"
 #include "mindspore/ops/ops_utils/op_utils.h"
-#include "mindspore/ops/op_def/op_name.h"
+#include "primitive/op_name.h"
 #include "infer/ops_func_impl/randperm_ext.h"
 
 namespace mindspore::ops {
@@ -80,7 +80,7 @@ ShapeArray RandpermExtFuncImpl::InferShape(const PrimitivePtr &primitive,
   }
 
   int64_t n = n_opt.value();
-  if (n <= 0) {
+  if (n < 0) {
     MS_EXCEPTION(ValueError) << "For '" << prim_name << "', the input 'n' must be >= 0, but got data: " << n << ".";
   }
   auto out_type = static_cast<TypeId>(type_opt.value());

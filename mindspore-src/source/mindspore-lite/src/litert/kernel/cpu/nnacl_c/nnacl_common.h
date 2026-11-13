@@ -67,17 +67,22 @@ static inline size_t DataTypeCSize(TypeIdC type) {
   }
 }
 
-static inline int ComputeStrideCheck(const int *shape, int index, int64_t stride) {
-  if (stride > INT_MAX) {
-    return NNACL_ERRCODE_MUL_OVERFLOW;
-  }
-  if (shape[index] < 0) {
-    return NNACL_ERR;
-  }
-  if (shape[index] != 0 && stride > INT_MAX / shape[index]) {
+static inline int ComputeStrideOverflowCheck(int dim, int64_t stride) {
+  int stride_overflow = stride > INT_MAX || stride < INT_MIN;
+  int dynamic_shape = dim == -1 || stride < 0;
+  int mul_overflow = !dynamic_shape && dim != 0 && stride > INT_MAX / dim;
+  if (stride_overflow || mul_overflow) {
     return NNACL_ERRCODE_MUL_OVERFLOW;
   }
   return NNACL_OK;
+}
+
+static inline int ComputeStrideCheck(const int *shape, int index, int64_t stride) {
+  int dim = shape[index];
+  if (dim < -1) {
+    return NNACL_ERR;
+  }
+  return ComputeStrideOverflowCheck(dim, stride);
 }
 
 static inline int ComputeStrideByIndex(const int *shape, int *strides, int index, int64_t *stride) {
@@ -133,6 +138,7 @@ static const int EXPONENT_BIAS_VALUE_14 = 14;
 static const int EXPONENT_BIAS_VALUE_15 = 15;
 static const int EXPONENT_BIAS_VALUE_30 = 30;
 static const int EXPONENT_BIAS_VALUE_128 = 128;
+static const int BITS_SHIFT_SIZE_7 = 7;
 static const int BITS_SHIFT_SIZE_10 = 10;
 static const int BITS_SHIFT_SIZE_12 = 12;
 static const int BITS_SHIFT_SIZE_13 = 13;
@@ -141,6 +147,7 @@ static const int BITS_SHIFT_SIZE_23 = 23;
 static const int BITS_SHIFT_SIZE_31 = 31;
 float ShortToFloat32(uint16_t src_value);
 uint16_t Float32ToShort(float src_value);
+float Bf16ToFloat32(uint16_t src_value);
 
 #ifdef __cplusplus
 }

@@ -1,3 +1,5 @@
+# Vendored patches contain context whitespace that must remain intact for patch application.
+mindspore-src/source/mindspore/third_party/patch/** -whitespace
 /mindspore-v1.8.1.zip filter=lfs diff=lfs merge=lfs -text
 /mindspore-v2.1.0.zip filter=lfs diff=lfs merge=lfs -text
 /mindspore-v2.3.0.zip filter=lfs diff=lfs merge=lfs -text

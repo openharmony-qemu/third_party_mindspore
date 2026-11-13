@@ -22,6 +22,7 @@ using mindspore::TypeId;
 using mindspore::lite::RET_OK;
 using mindspore::lite::ThirdPartyModelString;
 using mindspore::lite::ThirdPartyParamParser;
+namespace schema = mindspore::schema;
 
 const ThirdPartyModelString kDemoSISOParam = {
   // SISO is short for single-input-single-output.
@@ -173,4 +174,47 @@ TEST(TestThirdPartyParamParser, ParseMismatchedNameAndDtypeSize) {
 
   param_string.input_names = "mimo_in_0;mimo_in_1";  // name size is 2 while dtype size is 3.
   ASSERT_NE(ThirdPartyParamParser::Parse(param_string, &result), RET_OK);
+}
+
+TEST(TestThirdPartyParamParser, DefaultFormatsAreNHWC) {
+  ThirdPartyModelParam result;
+  ASSERT_EQ(ThirdPartyParamParser::Parse(kDemoMIMOParam, &result), RET_OK);
+  EXPECT_EQ(result.input_formats, std::vector<schema::Format>(3, schema::Format_NHWC));
+  EXPECT_EQ(result.output_formats, std::vector<schema::Format>(2, schema::Format_NHWC));
+}
+
+TEST(TestThirdPartyParamParser, ParseExplicitInputAndOutputFormats) {
+  auto param_string = kDemoMIMOParam;
+  param_string.input_formats = "NCHW;NHWC;NC";
+  param_string.output_formats = "NC;NCHW";
+  ThirdPartyModelParam result;
+  ASSERT_EQ(ThirdPartyParamParser::Parse(param_string, &result), RET_OK);
+  const std::vector<schema::Format> input_formats = {schema::Format_NCHW, schema::Format_NHWC, schema::Format_NC};
+  const std::vector<schema::Format> output_formats = {schema::Format_NC, schema::Format_NCHW};
+  EXPECT_EQ(result.input_formats, input_formats);
+  EXPECT_EQ(result.output_formats, output_formats);
+}
+
+TEST(TestThirdPartyParamParser, RejectsMismatchedInputFormatCount) {
+  auto param_string = kDemoMIMOParam;
+  param_string.input_formats = "NCHW;NHWC";
+  ThirdPartyModelParam result;
+  EXPECT_NE(ThirdPartyParamParser::Parse(param_string, &result), RET_OK);
+}
+
+TEST(TestThirdPartyParamParser, RejectsMismatchedOutputFormatCount) {
+  auto param_string = kDemoMIMOParam;
+  param_string.output_formats = "NHWC";
+  ThirdPartyModelParam result;
+  EXPECT_NE(ThirdPartyParamParser::Parse(param_string, &result), RET_OK);
+}
+
+TEST(TestThirdPartyParamParser, RejectsUnknownFormats) {
+  auto param_string = kDemoSISOParam;
+  ThirdPartyModelParam result;
+  param_string.input_formats = "UNKNOWN_FORMAT";
+  EXPECT_NE(ThirdPartyParamParser::Parse(param_string, &result), RET_OK);
+  param_string.input_formats = "NHWC";
+  param_string.output_formats = "UNKNOWN_FORMAT";
+  EXPECT_NE(ThirdPartyParamParser::Parse(param_string, &result), RET_OK);
 }

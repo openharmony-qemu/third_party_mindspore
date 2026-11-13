@@ -41,24 +41,24 @@ class AGNewsDataset(SourceDataset, TextBaseDataset):
     """
     AG News dataset.
 
-    The generated dataset has three columns: :py:obj:`[index, title, description]` ,
-    and the data type of three columns is string type.
+    The generated dataset contains three columns: :py:obj:`[index, title, description]` ,
+    and the data type of all three columns is string type.
 
     Args:
         dataset_dir (str): Path to the root directory that contains the dataset.
         usage (str, optional): Acceptable usages include ``'train'`` , ``'test'`` and ``'all'`` .
-            Default: ``None`` , all samples.
+            Default: ``None`` , all samples will be read.
         num_samples (int, optional): Number of samples (rows) to read. Default: ``None`` ,
             reads the full dataset.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
-        shuffle (Union[bool, Shuffle], optional): Perform reshuffling of the data every epoch.
-            Bool type and Shuffle enum are both supported to pass in.
+        shuffle (Union[bool, Shuffle], optional): Data shuffling mode in each epoch.
+            The bool type or enumeration type can be transferred for specifying.
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False``, no shuffling will be performed.
             If `shuffle` is ``True``, it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL``: Shuffle both the files and samples.
@@ -145,8 +145,8 @@ class AmazonReviewDataset(SourceDataset, TextBaseDataset):
     """
     Amazon Review Polarity and Amazon Review Full datasets.
 
-    The generated dataset has three columns: :py:obj:`[label, title, content]` ,
-    and the data type of three columns is string.
+    The generated dataset contains three columns: :py:obj:`[label, title, content]` ,
+    and the data type of all three columns is string.
 
     Args:
         dataset_dir (str): Path to the root directory that contains the Amazon Review Polarity dataset
@@ -157,18 +157,18 @@ class AmazonReviewDataset(SourceDataset, TextBaseDataset):
             ``'all'`` will read from all 4,000,000 samples.
             For Full dataset, ``'train'`` will read from 3,000,000 train samples,
             ``'test'`` will read from 650,000 test samples,
-            ``'all'`` will read from all 3,650,000 samples. Default: ``None``, all samples.
+            ``'all'`` will read from all 3,650,000 samples. Default: ``None``, all samples will be read.
         num_samples (int, optional): Number of samples (rows) to be read. Default: ``None``,
             reads the full dataset.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
-        shuffle (Union[bool, Shuffle], optional): Perform reshuffling of the data every epoch.
-            Bool type and Shuffle enum are both supported to pass in.
+        shuffle (Union[bool, Shuffle], optional): Data shuffling mode in each epoch.
+            The bool type or enumeration type can be transferred for specifying.
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False``, no shuffling will be performed.
             If `shuffle` is ``True``, it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL``.
+            ``Shuffle.GLOBAL``.
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
@@ -255,19 +255,19 @@ class CLUEDataset(SourceDataset, TextBaseDataset):
     Args:
         dataset_files (Union[str, list[str]]): String or list of files to be read or glob strings to search for
             a pattern of files. The list will be sorted in a lexicographical order.
-        task (str, optional): The kind of task, one of ``'AFQMC'`` , ``'TNEWS'``, ``'IFLYTEK'``, ``'CMNLI'``,
+        task (str, optional): The type of task, one of ``'AFQMC'`` , ``'TNEWS'``, ``'IFLYTEK'``, ``'CMNLI'``,
             ``'WSC'`` and ``'CSL'``. Default: ``'AFQMC'`` .
         usage (str, optional): Specify the ``'train'``, ``'test'`` or ``'eval'`` part of dataset.
             Default: ``'train'``.
         num_samples (int, optional): The number of samples to be included in the dataset.
-            Default: ``None`` , will include all images.
+            Default: ``None`` , will include all samples.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
-        shuffle (Union[bool, Shuffle], optional): Perform reshuffling of the data every epoch.
-            Default: ``Shuffle.GLOBAL`` . Bool type and Shuffle enum are both supported to pass in.
+        shuffle (Union[bool, Shuffle], optional): Data shuffling mode in each epoch.
+            The bool type or enumeration type can be transferred for specifying. Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False``, no shuffling will be performed.
-            If `shuffle` is ``True``, performs global shuffle.
+            If `shuffle` is ``True``, it is equivalent to setting `shuffle` to ``Shuffle.GLOBAL`` .
             There are three levels of shuffling, desired shuffle enum defined by :class:`mindspore.dataset.Shuffle` .
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples, same as setting `shuffle` to ``True``.
@@ -283,7 +283,7 @@ class CLUEDataset(SourceDataset, TextBaseDataset):
             `Single-Node Data Cache <https://www.mindspore.cn/tutorials/en/master/dataset/cache.html>`_ .
             Default: ``None`` , which means no cache is used.
 
-    The generated dataset with different task setting has different output columns:
+    The generated dataset with different task settings has different output columns:
 
     +-------------------------+------------------------------+-----------------------------+
     | `task`                  |   `usage`                    |   Output column             |
@@ -493,7 +493,7 @@ class CLUEDataset(SourceDataset, TextBaseDataset):
 
 class CoNLL2000Dataset(SourceDataset, TextBaseDataset):
     """
-    CoNLL-2000(Conference on Computational Natural Language Learning) chunking dataset.
+    CoNLL-2000 (Conference on Computational Natural Language Learning) chunking dataset.
 
     The generated dataset has three columns: :py:obj:`[word, pos_tag, chunk_tag]` .
     The tensors of column :py:obj:`word` , column :py:obj:`pos_tag` ,
@@ -504,7 +504,7 @@ class CoNLL2000Dataset(SourceDataset, TextBaseDataset):
         usage (str, optional): Usage of dataset, can be ``'train'`` , ``'test'`` , or ``'all'`` .
             For dataset, ``'train'`` will read from 8,936 train samples,
             ``'test'`` will read from 2,012 test samples,
-            ``'all'`` will read from all 1,0948 samples. Default: ``None`` , read all samples.
+            ``'all'`` will read from all 10,948 samples. Default: ``None`` , read all samples.
         num_samples (int, optional): Number of samples (rows) to be read. Default: ``None`` ,
             read the full dataset.
         shuffle (Union[bool, Shuffle], optional): Perform reshuffling of the data every epoch.
@@ -549,7 +549,7 @@ class CoNLL2000Dataset(SourceDataset, TextBaseDataset):
 
     The CoNLL2000 chunking dataset consists of the text from sections 15-20 of the Wall Street Journal corpus.
     Texts are chunked using IOB notation, and the chunk type has NP, VP, PP, ADJP and ADVP.
-    The dataset consist of three columns separated by spaces. The first column contains the current word,
+    The dataset consists of three columns separated by spaces. The first column contains the current word,
     the second is part-of-speech tag as derived by the Brill tagger and the third is chunk tag as derived from
     the WSJ corpus. Text chunking consists of dividing a text in syntactically correlated parts of words.
 
@@ -614,7 +614,7 @@ class DBpediaDataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
@@ -655,11 +655,11 @@ class DBpediaDataset(SourceDataset, TextBaseDataset):
 
     The DBpedia dataset consists of 630,000 text samples in 14 classes, there are 560,000 samples in the train.csv
     and 70,000 samples in the test.csv.
-    The 14 different classes represent Company, EducationaInstitution, Artist, Athlete, OfficeHolder,
+    The 14 different classes represent Company, EducationalInstitution, Artist, Athlete, OfficeHolder,
     MeanOfTransportation, Building, NaturalPlace, Village, Animal, Plant, Album, Film, WrittenWork.
 
     Here is the original DBpedia dataset structure.
-    You can unzip the dataset files into this directory structure and read by Mindspore's API.
+    You can unzip the dataset files into this directory structure and read by MindSpore's API.
 
     .. code-block::
 
@@ -714,14 +714,14 @@ class EnWik9Dataset(SourceDataset, TextBaseDataset):
             Bool type and Shuffle enum are both supported to pass in. Default: ``True``.
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the maximum sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum number of samples per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -749,7 +749,7 @@ class EnWik9Dataset(SourceDataset, TextBaseDataset):
     About EnWik9 dataset:
 
     The data of EnWik9 is UTF-8 encoded XML consisting primarily of English text. It contains 243,426 article titles,
-    of which 85,560 are #REDIRECT to fix broken links, and the rest are regular articles.
+    of which 85,560 are redirect pages to fix broken links, and the rest are regular articles.
 
     The data is UTF-8 clean. All characters are in the range U'0000 to U'10FFFF with valid encodings of 1 to
     4 bytes. The byte values 0xC0, 0xC1, and 0xF5-0xFF never occur. Also, in the Wikipedia dumps,
@@ -800,7 +800,7 @@ class IMDBDataset(MappableDataset, TextBaseDataset):
         dataset_dir (str): Path to the root directory that contains the dataset.
         usage (str, optional): Usage of this dataset, can be ``'train'`` , ``'test'`` or ``'all'`` .
             Default: ``None`` , will read all samples.
-        num_samples (int, optional): The number of images to be included in the dataset.
+        num_samples (int, optional): The number of samples to be included in the dataset.
             Default: ``None`` , will include all samples.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
@@ -811,7 +811,7 @@ class IMDBDataset(MappableDataset, TextBaseDataset):
             Default: ``None`` , expected order behavior shown in the table below.
         num_shards (int, optional): Number of shards that the dataset will be divided
             into. Default: ``None`` . When this argument is specified, `num_samples` reflects
-            the maximum sample number of per shard.
+            the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -834,7 +834,6 @@ class IMDBDataset(MappableDataset, TextBaseDataset):
           <https://www.mindspore.cn/docs/en/master/api_python/samples/dataset/dataset_gallery.html>`_
 
     Note:
-        - The shape of the test column.
         - The parameters `num_samples` , `shuffle` , `num_shards` , `shard_id` can be used to control the sampler
           used in the dataset, and their effects when combined with parameter `sampler` are as follows.
 
@@ -852,8 +851,8 @@ class IMDBDataset(MappableDataset, TextBaseDataset):
 
     About IMDBDataset:
 
-    The IMDB dataset contains 50, 000 highly polarized reviews from the Internet Movie Database (IMDB). The dataset
-    was divided into 25 000 comments for training and 25 000 comments for testing, with both the training set and test
+    The IMDB dataset contains 50,000 highly polarized reviews from the Internet Movie Database (IMDB). The dataset
+    was divided into 25,000 comments for training and 25,000 comments for testing, with both the training set and test
     set containing 50% positive and 50% negative comments. Train labels and test labels are all lists of 0 and 1, where
     0 stands for negative and 1 for positive.
 
@@ -919,8 +918,8 @@ class IWSLT2016Dataset(SourceDataset, TextBaseDataset):
     IWSLT2016(International Workshop on Spoken Language Translation) dataset.
 
     The generated dataset has two columns: :py:obj:`[text, translation]` .
-    The tensor of column :py:obj: `text` is of the string type.
-    The column :py:obj: `translation` is of the string type.
+    The tensor of column :py:obj:`text` is of the string type.
+    The column :py:obj:`translation` is of the string type.
 
     Args:
         dataset_dir (str): Path to the root directory that contains the dataset.
@@ -941,14 +940,14 @@ class IWSLT2016Dataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False``, no shuffling will be performed.
             If `shuffle` is ``True``, it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1057,7 +1056,7 @@ class IWSLT2017Dataset(SourceDataset, TextBaseDataset):
     IWSLT2017(International Workshop on Spoken Language Translation) dataset.
 
     The generated dataset has two columns: :py:obj:`[text, translation]` .
-    The tensor of column :py:obj:`text` and :py:obj:`translation` are of the string type.
+    The tensors of column :py:obj:`text` and :py:obj:`translation` are of the string type.
 
     Args:
         dataset_dir (str): Path to the root directory that contains the dataset.
@@ -1074,14 +1073,14 @@ class IWSLT2017Dataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the max sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1174,24 +1173,25 @@ class Multi30kDataset(SourceDataset, TextBaseDataset):
             Default: ``None`` , will read all samples.
         language_pair (Sequence[str, str], optional): Acceptable language_pair include ``['en', 'de']``,
             ``['de', 'en']``. Default: ``None`` , means ``['en', 'de']``.
-        num_samples (int, optional): The number of images to be included in the dataset.
+        num_samples (int, optional): The number of samples to be included in the dataset.
             Default: ``None`` , will read all samples.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
-        shuffle (Union[bool, Shuffle], optional): Whether to shuffle the dataset. Default: ``None`` ,
-            means ``mindspore.dataset.Shuffle.GLOBAL`` .
-            If ``False`` is provided, no shuffling will be performed.
-            If ``True`` is provided, it is the same as setting to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
-            If Shuffle is provided, the effect is as follows:
+        shuffle (Union[bool, Shuffle], optional): Perform reshuffling of the data every epoch.
+            Bool type and Shuffle enum are both supported to pass in.
+            Default: ``Shuffle.GLOBAL`` .
+            If `shuffle` is ``False`` , no shuffling will be performed.
+            If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
+            ``Shuffle.GLOBAL`` .
+            Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided
             into. Default: ``None`` . When this argument is specified, `num_samples` reflects
-            the max sample number of per shard.
+            the max sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1202,13 +1202,13 @@ class Multi30kDataset(SourceDataset, TextBaseDataset):
 
     Raises:
         RuntimeError: If `dataset_dir` does not contain data files.
-        ValueError: If `usage` is not ``'train'``, ``'test'``, ``'valid'`` or ``'all'``.
-        TypeError: If `language_pair` is not of type Sequence[str, str].
         RuntimeError: If num_samples is less than 0.
         RuntimeError: If `num_parallel_workers` exceeds the max thread numbers.
         RuntimeError: If `num_shards` is specified but `shard_id` is None.
         RuntimeError: If `shard_id` is specified but `num_shards` is None.
         ValueError: If `shard_id` is not in range of [0, `num_shards` ).
+        ValueError: If `usage` is not ``'train'``, ``'test'``, ``'valid'`` or ``'all'``.
+        TypeError: If `language_pair` is not of type Sequence[str, str].
 
     Tutorial Examples:
         - `Load & Process Data With Dataset Pipeline
@@ -1294,14 +1294,14 @@ class PennTreebankDataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the max sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1395,14 +1395,14 @@ class SogouNewsDataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples, same as setting shuffle to True.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the max sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1481,7 +1481,7 @@ class SQuADDataset(SourceDataset, TextBaseDataset):
     :py:obj:`[context, question, text, answer_start]` .
     The tensor of column :py:obj:`context` is of the string type.
     The tensor of column :py:obj:`question` is of the string type.
-    The tensor of column :py:obj:`text` is the answer in the context of the string type.
+    The tensor of column :py:obj:`text` contains the answer in the context of the string type.
     The tensor of column :py:obj:`answer_start` is the start index of answer in context,
     which is of the uint32 type.
 
@@ -1494,18 +1494,19 @@ class SQuADDataset(SourceDataset, TextBaseDataset):
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
-        shuffle (Union[bool, Shuffle], optional): Whether to shuffle the dataset.
+        shuffle (Union[bool, Shuffle], optional): Perform reshuffling of the data every epoch.
+            Bool type and Shuffle enum are both supported to pass in.
             Default: ``Shuffle.GLOBAL`` .
             If ``False`` is provided, no shuffling will be performed.
             If ``True`` is provided, it is the same as setting to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             If Shuffle is provided, the effect is as follows:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the maximum sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1603,7 +1604,7 @@ class SST2Dataset(SourceDataset, TextBaseDataset):
 
     The generated dataset's train.tsv and dev.tsv have two columns :py:obj:`[sentence, label]` .
     The generated dataset's test.tsv has one column :py:obj:`[sentence]` .
-    The tensor of column :py:obj:`sentence` and :py:obj:`label` are of the string type.
+    The tensors of column :py:obj:`sentence` and :py:obj:`label` are of the string type.
 
     Args:
         dataset_dir (str): Path to the root directory that contains the dataset.
@@ -1619,14 +1620,14 @@ class SST2Dataset(SourceDataset, TextBaseDataset):
             Bool type and Shuffle enum are both supported to pass in.
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed;
-            If `shuffle` is ``True`` , the behavior is the same as setting shuffle to be Shuffle.GLOBAL
+            If `shuffle` is ``True`` , the behavior is the same as setting `shuffle` to be ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the maximum sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards`. This argument can only be specified when
@@ -1664,7 +1665,7 @@ class SST2Dataset(SourceDataset, TextBaseDataset):
     annotated by 3 human judges.
 
     Here is the original SST2 dataset structure.
-    You can unzip the dataset files into this directory structure and read by Mindspore's API.
+    You can unzip the dataset files into this directory structure and read by MindSpore's API.
 
     .. code-block::
 
@@ -1715,22 +1716,22 @@ class TextFileDataset(SourceDataset, TextBaseDataset):
         dataset_files (Union[str, list[str]]): String or list of files to be read or glob strings to search for a
             pattern of files. The list will be sorted in a lexicographical order.
         num_samples (int, optional): The number of samples to be included in the dataset.
-            Default: ``None`` , will include all images.
+            Default: ``None`` , will include all samples.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
         shuffle (Union[bool, Shuffle], optional): Perform reshuffling of the data every epoch.
-            Default: ``Shuffle.GLOBAL`` .
             Bool type and Shuffle enum are both supported to pass in.
+            Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , performs global shuffle.
-            There are three levels of shuffling, desired shuffle enum defined by :class:`mindspore.dataset.Shuffle` .
+            There are two levels of shuffling, desired shuffle enum defined by :class:`mindspore.dataset.Shuffle` .
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples, same as setting shuffle to True.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the maximum sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1788,14 +1789,14 @@ class UDPOSDataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the max sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1875,14 +1876,14 @@ class WikiTextDataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the max sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -1973,14 +1974,14 @@ class YahooAnswersDataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the maximum sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -2012,14 +2013,14 @@ class YahooAnswersDataset(SourceDataset, TextBaseDataset):
 
     About YahooAnswers dataset:
 
-    The YahooAnswers dataset consists of 630,000 text samples in 10 classes,
+    The YahooAnswers dataset consists of 630,000 text samples in 10 classes.
     There are 560,000 samples in the train.csv and 70,000 samples in the test.csv.
     The 10 different classes represent Society & Culture, Science & Mathematics, Health, Education & Reference,
     Computers & Internet, Sports, Business & Finance, Entertainment & Music, Family & Relationships,
     Politics & Government.
 
     Here is the original YahooAnswers dataset structure.
-    You can unzip the dataset files into this directory structure and read by Mindspore's API.
+    You can unzip the dataset files into this directory structure and read by MindSpore's API.
 
     .. code-block::
 
@@ -2078,14 +2079,14 @@ class YelpReviewDataset(SourceDataset, TextBaseDataset):
             Default: ``Shuffle.GLOBAL`` .
             If `shuffle` is ``False`` , no shuffling will be performed.
             If `shuffle` is ``True`` , it is equivalent to setting `shuffle` to
-            ``mindspore.dataset.Shuffle.GLOBAL`` .
+            ``Shuffle.GLOBAL`` .
             Set the mode of data shuffling by passing in enumeration variables:
 
             - ``Shuffle.GLOBAL`` : Shuffle both the files and samples.
             - ``Shuffle.FILES`` : Shuffle files only.
 
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the max sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This

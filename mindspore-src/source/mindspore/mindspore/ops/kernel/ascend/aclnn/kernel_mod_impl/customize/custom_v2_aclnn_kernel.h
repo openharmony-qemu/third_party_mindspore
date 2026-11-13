@@ -50,6 +50,7 @@ class CustomV2AclnnKernelMod : public AclnnKernelMod {
   std::vector<float> inputs_float_value_;
   std::vector<char> inputs_bool_value_;
   std::vector<double> inputs_double_value_;
+  std::vector<std::string> inputs_string_value_;
   std::vector<aclDataType> inputs_type_value_;
   CacheTuple GenCustomExecutorForResize(const std::vector<std::vector<KernelTensor *>> &inputs,
                                         const std::vector<std::vector<KernelTensor *>> &outputs);
@@ -66,6 +67,7 @@ class CustomV2AclnnKernelMod : public AclnnKernelMod {
   bool CallGetWorkSpaceSize(const std::vector<std::vector<KernelTensor *>> &inputs,
                             const std::vector<std::vector<KernelTensor *>> &outputs, uint64_t *workspace_size_addr,
                             aclOpExecutor **executor_addr, void *get_workspace_size_func);
+  void ResetAndReserveConvertScalarBuffers(size_t reserve_count);
   std::vector<std::vector<void *>> GetTensorAddress(const std::vector<std::vector<KernelTensor *>> &inputs,
                                                     const std::vector<std::vector<KernelTensor *>> &outputs);
   void UpdateTensorForLaunch(const std::vector<std::vector<KernelTensor *>> &inputs,

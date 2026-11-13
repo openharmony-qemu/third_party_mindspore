@@ -1,5 +1,5 @@
 /**
- * Copyright 2020 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,7 +18,7 @@
 #include <vector>
 #include <memory>
 #include <string>
-#include "infer/cxx_api/pad_fusion.h"
+#include "src/common/ops/primitive/pad_fusion.h"
 #include "nnacl_c/op_base.h"
 
 namespace mindspore {
@@ -38,7 +38,7 @@ PrimitiveCPtr TflitePadParser::Parse(const std::unique_ptr<tflite::OperatorT> &t
     MS_LOG(ERROR) << "opcode is nullptr";
     return nullptr;
   }
-  auto tflite_op_type = opcode->builtin_code;
+  auto tflite_op_type = GetBuiltinCode(opcode);
   if (tflite_op_type == tflite::BuiltinOperator_PAD) {
     MS_CHECK_GE(tflite_op->inputs.size(), kInputSize1, nullptr);
     prim->set_padding_mode(mindspore::PaddingMode::CONSTANT);

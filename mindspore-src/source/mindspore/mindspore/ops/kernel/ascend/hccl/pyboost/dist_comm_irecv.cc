@@ -18,7 +18,7 @@
 
 #include <memory>
 #include <string>
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "kernel/ascend/hccl/hcom_util.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
@@ -35,7 +35,7 @@ void DistCommIrecvAscendCustomize(const std::shared_ptr<OpRunner> &op, const Ten
 
   auto run_func = [op, input_tensor, src, group]() {
     // Malloc for input tensors
-    PyBoostUtils::MallocOpOutputs(op->device_context(), op->outputs());
+    PyBoostUtils::MallocOpOutputsWithStream(op->device_context(), kDefaultStreamIndex, op->outputs());
 
     const auto &output_tensor = op->output(0);
     auto [hccl_count, hccl_data_type] = HcomUtil::GetHcclCountAndTypeFromTensor(op->primitive(), output_tensor);
@@ -54,6 +54,8 @@ void DistCommIrecvAscendCustomize(const std::shared_ptr<OpRunner> &op, const Ten
     auto post_func = [output_tensor, op](const DeviceEventPtr &event, size_t comm_stream_id) {
       runtime::DeviceAddressUtils::ProcessCrossStreamAddressWithEvent(op->primitive()->name(), op->device_context(),
                                                                       comm_stream_id, event, output_tensor);
+      auto comm_handle = op->comm_handle();
+      comm_handle->UpdateMemoryStreamId(output_tensor);
     };
     CommonCommAscendFunc(op, input_tensor, group, launch_func, post_func, src_imm);
   };

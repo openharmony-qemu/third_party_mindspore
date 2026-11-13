@@ -1,4 +1,4 @@
-# Copyright 2020-2024 Huawei Technologies Co., Ltd
+# Copyright 2020-2026 Huawei Technologies Co., Ltd
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,10 +14,12 @@
 # ============================================================================
 """Tensor implementation."""
 
-__all__ = ['Tensor']
+__all__ = ['Tensor', 'tensor', 'swap_tensors']
 
 import abc
+import copyreg
 import numbers
+import weakref
 import numpy as np
 
 from mindspore.communication.management import get_group_size
@@ -26,20 +28,96 @@ from mindspore.common.seed import get_seed
 from mindspore import context
 from mindspore import log as logger
 from mindspore.common import dtype as mstype
+from mindspore.common._decorator import deprecated
 from mindspore.common.hook_handle import _TensorHookHandle
 
 from mindspore.common._register_for_tensor import tensor_operator_registry
 from mindspore._c_expression import TensorPy as TensorPy_
+from mindspore._c_expression import _swap_tensor_impl
 from mindspore._c_expression import _rmod_instance
 from mindspore import _checkparam as validator
 from mindspore._checkparam import is_stub_tensor, check_hook_fn
-from mindspore._check_jit_forbidden_api import jit_forbidden_register
-from mindspore.common.symbol import Symbol
+from mindspore.graph._utils.check_jit_forbidden_api import jit_forbidden_register
+from mindspore.graph.symbol import Symbol
 from mindspore._c_expression import is_reboot_node
 
 np_types = (np.int8, np.int16, np.int32, np.int64,
             np.uint8, np.uint16, np.uint32, np.uint64, np.float16,
             np.float32, np.float64, np.bool_, np.complex64, np.complex128)
+
+
+def _ensure_no_weakrefs(tensor_obj, arg_name):
+    """Reject tensors with Python weak references."""
+    if weakref.getweakrefs(tensor_obj):
+        raise RuntimeError(f"Cannot swap {arg_name} because it has weakref associated with it")
+
+
+def _tensor_slot_names(tensor_obj):
+    """Return slot names declared by the tensor's Python class hierarchy."""
+    return set(copyreg._slotnames(tensor_obj.__class__) or ())  # pylint: disable=protected-access
+
+
+def _check_slot_layout(t1_slots, t2_slots):
+    """Make sure Python slots can be exchanged symmetrically."""
+    if t1_slots == t2_slots:
+        return
+    raise RuntimeError(
+        f"Cannot swap t1 and t2 if they have different slots. "
+        f"t1 slots: {t1_slots}, t2 slots: {t2_slots}"
+    )
+
+
+def _exchange_optional_attr(left, right, attr_name):
+    """Exchange an attribute even when it exists on only one object."""
+    left_has_attr = hasattr(left, attr_name)
+    right_has_attr = hasattr(right, attr_name)
+    if not left_has_attr and not right_has_attr:
+        return
+
+    if left_has_attr:
+        left_value = getattr(left, attr_name)
+    if right_has_attr:
+        right_value = getattr(right, attr_name)
+
+    if right_has_attr:
+        setattr(left, attr_name, right_value)
+    else:
+        delattr(left, attr_name)
+
+    if left_has_attr:
+        setattr(right, attr_name, left_value)
+    else:
+        delattr(right, attr_name)
+
+
+def swap_tensors(t1, t2):
+    """
+    Swap the content of two Tensor objects in place.
+
+    After this call, t1 contains what t2 had, including class, Python state,
+    and underlying TensorImpl; t2 contains what t1 had. Python object
+    identities, id(t1) and id(t2), are preserved.
+
+    Args:
+        t1 (Tensor): First tensor.
+        t2 (Tensor): Second tensor.
+
+    Raises:
+        RuntimeError: If either tensor has weakrefs, or their slots differ.
+    """
+    _ensure_no_weakrefs(t1, "t1")
+    _ensure_no_weakrefs(t2, "t2")
+
+    slots = _tensor_slot_names(t1)
+    _check_slot_layout(slots, _tensor_slot_names(t2))
+
+    t1.__class__, t2.__class__ = t2.__class__, t1.__class__
+    _exchange_optional_attr(t1, t2, "__dict__")
+
+    for slot in slots:
+        _exchange_optional_attr(t1, t2, slot)
+
+    _swap_tensor_impl(t1, t2)
 
 
 def _check_input_data_type(input_data):
@@ -93,7 +171,7 @@ def _set_symbolic_shape(shape):
 
 
 def _convert_numpy_array(input_data):
-    """Convert inpyt to numpy array"""
+    """Convert input to numpy array"""
     if not isinstance(input_data, np_types):
         return input_data
     return np.array(input_data)
@@ -101,8 +179,8 @@ def _convert_numpy_array(input_data):
 
 def _check_device(device):
     """Check device"""
-    if device is not None and device != "CPU":
-        raise ValueError(f"Only 'CPU' is supported for device, but got {device}.")
+    if device is not None and device not in {"CPU", "meta"}:
+        raise ValueError(f"Only {'CPU', 'meta'} is supported for device, but got {device}.")
 
 
 def _set_default_dtype(input_data, dtype):
@@ -138,7 +216,7 @@ def _init(input_data=None, dtype=None, shape=None, init=None, const_arg=False, d
 
     if input_data is None and shape is None and init is None and dtype is not None:
         validator.check_type_name('dtype', dtype, mstype.number_type + (mstype.bool_, mstype.string), "Tensor")
-        logger.warning(f"For 'Tensor', if 'dtype' is not None, 'input_data', 'shape' or 'init' must not be None.")
+        logger.warning("For 'Tensor', if 'dtype' is not None, 'input_data', 'shape' or 'init' must not be None.")
         return {"dtype": dtype, "shape": [-2], "init": init, "const_arg": const_arg, "device": device}
 
     # If input data is numpy number, convert it to np array
@@ -171,9 +249,9 @@ def _init(input_data=None, dtype=None, shape=None, init=None, const_arg=False, d
             "symbolic_shape": symbolic_shape}
 
 
-def tensor(input_data=None, dtype=None, shape=None, init=None, const_arg=False):
+def tensor(input_data=None, dtype=None, shape=None, init=None, const_arg=False, device=None):
     """
-    Create a new Tensor in Cell.construct() or function decorated by @jit.
+    Create a new Tensor in Cell.construct() or a function decorated by @jit.
 
     In graph mode, MindSpore would create a new Tensor object at runtime dynamically,
     based on the `dtype` argument.
@@ -181,13 +259,12 @@ def tensor(input_data=None, dtype=None, shape=None, init=None, const_arg=False):
     Please refer to `Creating and Using Tensor
     <https://www.mindspore.cn/tutorials/en/master/compile/static_graph.html#mindspore-user-defined-data-types>`_ .
 
-    The difference between it and the Tensor class is that it adds
+    The difference from the Tensor class is that it adds an
     `Annotation
     <https://www.mindspore.cn/tutorials/en/master/compile/static_graph.html#annotation-type>`_
-    which can prevent the generation of AnyType compared to the Tensor class.
+    to indicate the type of the created Tensor, which prevents the generation of AnyType.
 
-    The arguments and return values are the same as the Tensor class. Also see: :class:`mindspore.Tensor`.
-    internally to indicate the type of the Tensor currently being created,
+    The arguments and return values are the same as those of the Tensor class. Also see: :class:`mindspore.Tensor`.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -203,7 +280,7 @@ def tensor(input_data=None, dtype=None, shape=None, init=None, const_arg=False):
         >>> print(y)
         [1. 2. 3.]
     """
-    return Tensor(input_data, dtype, shape, init, const_arg)  # @jit.typing: () -> tensor_type[{dtype}]
+    return Tensor(input_data, dtype, shape, init, const_arg, device)  # @jit.typing: () -> tensor_type[{dtype}]
 
 
 class _TensorMeta(abc.ABCMeta, type(TensorPy_)):
@@ -219,8 +296,8 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     Note:
         - If `init` interface is used to initialize `Tensor`, the `Tensor.init_data` API needs to be called to load the
           actual data to `Tensor`.
-        - All modes of CPU and GPU, and Atlas training series with `graph mode (mode=mindspore.GRAPH_MODE)
-          <https://www.mindspore.cn/tutorials/en/master/compile/static_graph.html>`_  do not supported
+        - All modes of CPU and GPU with `graph mode (mode=mindspore.GRAPH_MODE)
+          <https://www.mindspore.cn/tutorials/en/master/compile/static_graph.html>`_  are not supported
           in-place operations yet.
 
     Warning:
@@ -238,11 +315,11 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             a tensor of dynamic shape is created, `input_data` doesn't need to be set; if only integers exist in
             `shape`, a tensor of static shape is created, `input_data` or `init` must be set. Default: ``None`` .
         init (Initializer): The information of init data.
-            `init` is used for delayed initialization in parallel mode, when using init, `dtype` and `shape` must be
+            `init` is used for delayed initialization in parallel mode. When using init, `dtype` and `shape` must be
             set. Default: ``None`` .
         const_arg (bool): Whether the tensor is a constant when it is used for the argument of a network.
             Default: ``False`` .
-        device(str): This parameter is reserved and does not need to be configured.
+        device (str): This parameter is reserved and does not need to be configured.
             Default: ``None`` .
 
     Outputs:
@@ -251,7 +328,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     Note:
         The default value ``None`` of `input_data` works as a placeholder,
         it does not mean that we can create a NoneType Tensor.
-        Tensor with `shape` contains 0 is not fully tested and supported.
+        Tensor with `shape` containing 0 is not fully tested and supported.
 
     Examples:
         >>> import numpy as np
@@ -331,7 +408,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def __eq__(self, other):
         if not isinstance(other, (int, float, Tensor)):
             return False
-        return tensor_operator_registry.get('__eq__')(self, other)
+        return self.eq(other)
 
     def __ne__(self, other):
         if not isinstance(other, (int, float, Tensor)):
@@ -375,8 +452,8 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         try:
             data = self._item()
             return float(data)
-        except ValueError:
-            raise ValueError("Only one element tensors can be converted to Python scalars")
+        except ValueError as e:
+            raise ValueError("Only one element tensors can be converted to Python scalars") from e
 
     def __index__(self):
         try:
@@ -396,11 +473,11 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def __rsub__(self, other):
         return tensor_operator_registry.get('__sub__')(other, self)
 
-    def __mul__(self, other):
-        return tensor_operator_registry.get('__mul__')(self, other)
-
     def __rmul__(self, other):
-        return self.__mul__(other)
+        return self.mul(other)
+
+    def __req__(self, other):
+        return self.eq(other)
 
     def __matmul__(self, other):
         return tensor_operator_registry.get('__matmul__')(self, other)
@@ -408,11 +485,8 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def __rmatmul__(self, other):
         return tensor_operator_registry.get('__matmul__')(other, self)
 
-    def __truediv__(self, other):
-        return tensor_operator_registry.get('__truediv__')(self, other)
-
     def __rtruediv__(self, other):
-        return tensor_operator_registry.get('__truediv__')(other, self)
+        return self.reciprocal() * other
 
     def __rmod__(self, other):
         return _rmod_instance(other, self)
@@ -469,7 +543,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         TensorPy_.__setstate__(self, value)
 
     def __array__(self, dtype=None):
-        """support create numpy array from tensor."""
+        """support creating numpy array from tensor."""
         if dtype is None:
             return self.asnumpy()
         return self.asnumpy().astype(dtype, copy=False)
@@ -508,6 +582,13 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def _setitem(self, index, value):
         """__setitem__ process, called by TensorPy::TensorSetItem"""
         return tensor_operator_registry.get('_tensor_setitem')(self, index, value)
+
+    def __iter__(self):
+        if self.ndim == 0:
+            raise TypeError("iteration over a 0-d tensor")
+        dims = self.shape[0]
+        for i in range(dims):
+            yield self[i]
 
     @property
     def _dtensor_info(self):
@@ -585,6 +666,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         For details, please refer to :func:`mindspore.ops.size`.
 
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the current
+            property-style access will be changed to the `size(dim=None)` method form.
+
         Examples:
             >>> from mindspore import Tensor
             >>> import numpy as np
@@ -630,7 +715,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             [2 4]]
         """
         if self.ndim != 2:
-            raise ValueError(f"For tensor.H only support 2-D Tensor, but got {self.ndim}-D.")
+            raise ValueError(f"For tensor.H, only 2-D Tensor is supported, but got {self.ndim}-D.")
         output = self.swapaxes(0, 1)
         if self.dtype in (mstype.complex64, mstype.complex128):
             return output.conj()
@@ -640,6 +725,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def has_init(self):
         """
         Whether tensor is initialized.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
 
         Examples:
             >>> from mindspore import Tensor
@@ -670,6 +758,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def strides(self):
         """
         Return the tuple of bytes to step in each dimension when traversing a tensor.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
 
         Examples:
             >>> from mindspore import Tensor
@@ -711,22 +802,28 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             [[1 3]
             [2 4]]
         """
-        if self.ndim <= 1:
+        rank = self.ndim
+        if rank <= 1:
             return self
-        return self.transpose()
+        dims = list(range(rank - 1, -1, -1))
+        return self.permute(dims)
 
     @staticmethod
     def from_numpy(array):
         """
-        Convert numpy array to Tensor.
-        If the data is not C contiguous, the data will be copied to C contiguous to construct the tensor.
-        Otherwise, The tensor will be constructed using this numpy array without copy.
+        Convert a NumPy array to Tensor.
+        If the data is not C contiguous, the data will be copied to be C contiguous,
+        and then the tensor is constructed.
+        Otherwise, the tensor will be constructed using this NumPy array without copy.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
 
         Args:
-            array (numpy.array): The input array.
+            array (numpy.ndarray): The input array.
 
         Returns:
-            Tensor, has the same data type as input array.
+            Tensor, which has the same data type as the input array.
 
         Examples:
             >>> import numpy as np
@@ -752,9 +849,15 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         Specify whether the tensor is a constant when it is used for the argument of a network.
 
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         Args:
-            const_arg (bool): Whether the tensor is a constant when it is used for the argument of a network.
+            const_arg (bool, optional): Whether the tensor is a constant when it is used for the argument of a network.
                 Default: ``True`` .
+
+        Note:
+            Only effective for network inputs in JIT and must be set before graph compilation.
 
         Returns:
             Tensor, has been specified whether to be a const network argument.
@@ -784,16 +887,16 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             f(x)= \frac{1}{\pi} \frac{\sigma}{(x-median)^2 +\sigma^2}
 
         .. warning::
-            This is an experimental API that is subject to change or deletion.
+            This interface is deprecated and will be removed after version 2.9.0.
 
         Args:
             median (float, optional): the location parameter, specifying the location
-                of the peak of the distribution. Default: 0.0.
+                of the peak of the distribution. Default: ``0.0``.
             sigma (float, optional): the scale parameter which specifies the half-width
-                at half-maximum. Default: 1.0.
+                at half-maximum. Default: ``1.0``.
 
         Returns:
-            Tensor. A Tensor with the same type and shape of input.
+            Tensor. A Tensor with the same type and shape as input.
 
         Supported Platforms:
             ``Ascend`` ``CPU``
@@ -818,16 +921,16 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         .. math::
             \text{f}(x;1.0,2.0)=\frac{1}{x\delta \sqrt[]{2\pi} }e^{-\frac{(\ln x-\mu )^2}{2\delta ^2} }
 
-        where :math:`\mu`, :math:`\delta` is mean and standard deviation of  lognormal distribution respectively.
+        where :math:`\mu`, :math:`\delta` are mean and standard deviation of lognormal distribution respectively.
 
         .. warning::
-            This is an experimental API that is subject to change or deletion.
+            This interface is deprecated and will be removed after version 2.9.0.
 
         Args:
             mean (float, optional): the mean of normal distribution. With float data type.
-                Default: 1.0.
+                Default: ``1.0``.
             std (float, optional): the std of normal distribution. With float data type.
-                Default: 2.0.
+                Default: ``2.0``.
 
         Returns:
             Tensor. A Tensor with the same type and shape of input.
@@ -850,6 +953,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def assign_value(self, value):
         """
         Assign another tensor value to this tensor.
+
+        .. warning::
+            This interface will be deprecated after version 2.9.0. Please use :func:`mindspore.Tensor.copy_` instead.
 
         Args:
             value (Tensor): Tensor for assignment.
@@ -874,14 +980,14 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def item(self):
         """
-        Return the value of this tensor as standard Python number.
+        Return the value of this tensor as a standard Python number.
         This only works for tensors with one element.
 
         Returns:
-            A scalar, type is defined by the dtype of the Tensor.
+            A scalar, the type is defined by the dtype of the Tensor.
 
         Raises:
-            ValueError: If the count of value in tensor is more than one.
+            ValueError: If the number of values in tensor is more than one.
             TypeError: The type of element in tensor is not supported.
 
         Supported Platforms:
@@ -900,12 +1006,15 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         r"""
         Insert scalar into a tensor (scalar is cast to tensor's dtype, if possible).
 
-        There must be at least 1 argument, and define the last argument as item.
+        There must be at least 1 argument, and the last argument is defined as item.
         Then, tensor.itemset(\*args) is equivalent to :math:`Tensor[args] = item`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
 
         Args:
             args (Union[(numbers.Number), (int/tuple(int), numbers.Number)]): The arguments that
-                specify the index and value. If `args` contain one argument (a scalar),
+                specify the index and value. If `args` contains one argument (a scalar),
                 it is only used in case tensor is of size 1. If `args` contains two
                 arguments, the last argument is the value to be set and must be a
                 scalar, the first argument specifies a single tensor element location.
@@ -959,6 +1068,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         Convert tensor to numpy array. Returns self tensor as a NumPy ndarray. This tensor and the returned ndarray
         share the same underlying storage. Changes to self tensor will be reflected in the ndarray.
 
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the interface name will be changed to `numpy`.
+
         Returns:
             A numpy ndarray which shares the same underlying storage with the tensor.
 
@@ -980,18 +1092,32 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def numpy(self):
         """
         Alias for :func:`mindspore.Tensor.asnumpy`.
+
+        .. warning::
+            After version 2.9.0, an optional keyword-only parameter `force` will be added
+            without affecting existing `numpy()` calls. This is a compatible change, and
+            existing calls will remain supported.
+
         """
         return self.asnumpy()
 
     def slice_scatter(self, src, axis=0, start=None, end=None, step=1):
         """
         For details, please refer to :func:`mindspore.ops.slice_scatter`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('slice_scatter')(self, src, axis, start, end, step)
 
     def select_scatter(self, src, axis, index):
         """
         For details, please refer to :func:`mindspore.ops.select_scatter`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('select_scatter')(self, src, axis, index)
 
@@ -1087,7 +1213,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         Tensor's offset in the underlying storage in terms of the number of storage elements.
 
         Returns:
-            int, tensor's offset in the underlying storage in terms of number of storage elements.
+            int, tensor's offset in the underlying storage in terms of the number of storage elements.
 
         Examples:
             >>> import mindspore as ms
@@ -1111,9 +1237,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
               - The `hook` must satisfy the syntax constraints of the graph mode.
               - It is not supported to delete `hook` inside graph.
-              - It is not supported to register `hook` after the `Tensor` is used before.
+              - It is not supported to register `hook` after the `Tensor` is used previously.
               - It is not supported to register multiple `hooks` for a `Tensor` inside graph.
-              - Register `hook` in the graph will return then `Tensor` it self.
+              - Register `hook` in the graph will return the `Tensor` itself.
 
         Args:
             hook (function): Python function. Tensor backward hook function.
@@ -1158,6 +1284,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         Flush cache data to host if tensor is cache enable.
 
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         Examples:
             >>> from mindspore import Tensor
             >>> import numpy as np
@@ -1171,6 +1300,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def addcmul(self, tensor1, tensor2, value=1):
         r"""
         For details, please refer to :func:`mindspore.ops.addcmul`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter `value` will become keyword-only.
+
         """
         return tensor_operator_registry.get('addcmul')(self, tensor1, tensor2, value)
 
@@ -1186,6 +1319,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def addr(self, vec1, vec2, beta=1, alpha=1):
         r"""
         For details, please refer to :func:`mindspore.ops.addr`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameters `beta` and `alpha` will become keyword-only.
+
         """
         return tensor_operator_registry.get('addr')(self, vec1, vec2, beta=beta, alpha=alpha)
 
@@ -1215,14 +1352,20 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         other = _cast(other, self.dtype)
         return tensor_operator_registry.get('bitwise_right_shift')(self, other)
 
+    @deprecated("2.9.0", None, False)
     def scatter_mul(self, indices, updates):
         """
+        `mindspore.Tensor.scatter_mul` is deprecated from version 2.9.0 and will be removed in a future version.
+
         For details, please refer to :func:`mindspore.ops.scatter_mul`.
         """
         return tensor_operator_registry.get('tensor_scatter_mul')(self, indices, updates)
 
+    @deprecated("2.9.0", None, False)
     def scatter_div(self, indices, updates):
         """
+        `mindspore.Tensor.scatter_div` is deprecated from version 2.9.0 and will be removed in a future version.
+
         For details, please refer to :func:`mindspore.ops.scatter_div`.
         """
         return tensor_operator_registry.get('tensor_scatter_div')(self, indices, updates)
@@ -1249,7 +1392,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             :align: center
 
         .. warning::
-            - This is an experimental API that is subject ot change or deletion.
+            This is an experimental API that is subject to change or deletion.
 
         Returns:
             Tensor, with the same type and shape as the `self`.
@@ -1290,19 +1433,33 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def norm(self, ord=None, dim=None, keepdim=False, *, dtype=None):
         """
         For details, please refer to :func:`mindspore.ops.norm`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: ``ord`` will be renamed to ``p``, and the
+            default value will change from ``None`` to ``2``.
+
         """
         return tensor_operator_registry.get('norm')(self, ord, dim, keepdim, dtype=dtype)
 
     def renorm(self, p, axis, maxnorm):
         """
         For details, please refer to :func:`mindspore.ops.renorm`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get("renorm")(self, p, axis, maxnorm)
 
+    @deprecated("2.8.0", "Tensor.isclose", False)
     def approximate_equal(self, other, tolerance=1e-5):
         r"""
-        For details, please refer to :func:`mindspore.ops.approximate_equal`,
-        The parameter `other` of current interface is the same as the parameter `y` of the reference interface.
+        `Tensor.approximate_equal` is deprecated from version 2.8.0 and will be removed after version 2.9.0,
+        please use :func:`mindspore.Tensor.isclose` instead.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         validator.check_isinstance("x", self, Tensor)
         validator.check_isinstance("y", other, Tensor)
@@ -1316,6 +1473,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def logit(self, eps=None):
         r"""
         For details, please refer to :func:`mindspore.ops.logit`.
+
         """
         if eps is None:
             eps = -1.0
@@ -1327,7 +1485,8 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         For details, please refer to :func:`mindspore.ops.logcumsumexp`.
 
         .. warning::
-            This is an experimental API that is subject to change or deletion.
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('logcumsumexp')(self, axis)
 
@@ -1358,18 +1517,33 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def inv(self):
         r"""
         For details, please refer to :func:`mindspore.ops.inv`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the interface name will be changed to `inverse`.
+
         """
         return tensor_operator_registry.get('inv')(self)
 
     def invert(self):
         r"""
         For details, please refer to :func:`mindspore.ops.invert`.
+
+        .. warning::
+            This interface will be deprecated and removed after version 2.9.0.
+            Please use :func:`mindspore.Tensor.bitwise_not` instead.
+
         """
         return tensor_operator_registry.get('invert')(self)
 
     def amin(self, axis=None, keepdims=False, *, initial=None, where=None):
         """
         For details, please refer to :func:`mindspore.ops.amin`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter names
+            `axis`, `keepdims` will be renamed to `dim`, `keepdim`; parameters
+            `initial` and `where` will be removed.
+
         """
         if axis is None:
             axis = ()
@@ -1379,12 +1553,21 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         For details, please refer to :func:`mindspore.ops.flip`.
         The `axis` parameter in `Tensor.reverse` is equivalent to the `dims` parameter in :func:`mindspore.ops.flip`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get('flip')(self, axis)
 
     def amax(self, axis=None, keepdims=False, *, initial=None, where=None):
         """
         For details, please refer to :func:`mindspore.ops.amax`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter names `axis`, `keepdims` will
+            be renamed to `dim`, `keepdim`; parameters `initial` and `where` will be removed.
+
         """
         if axis is None:
             axis = ()
@@ -1393,18 +1576,31 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def aminmax(self, *, axis=0, keepdims=False):
         r"""
         For details, please refer to :func:`mindspore.ops.aminmax`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter names `axis`, `keepdims` will be
+            renamed to `dim`, `keepdim`, and the default value of `axis` will change from `0` to `None`.
+
         """
         return tensor_operator_registry.get('aminmax')(self, axis=axis, keepdims=keepdims)
 
     def reverse_sequence(self, seq_lengths, seq_dim=0, batch_dim=0):
         """
         For details, please refer to :func:`mindspore.ops.reverse_sequence`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get("reverse_sequence")(self, seq_lengths, seq_dim, batch_dim)
 
     def col2im(self, output_size, kernel_size, dilation, padding_value, stride):
         """
         For details, please refer to :func:`mindspore.ops.col2im`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get('col2im')(self, output_size, kernel_size, dilation, padding_value, stride)
 
@@ -1504,6 +1700,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def float_power(self, other):
         r"""
         For details, please refer to :func:`mindspore.ops.float_power`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `other` will be renamed to `exponent`.
+
         """
         return tensor_operator_registry.get('float_power')(self, other)
 
@@ -1515,7 +1715,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def fmin(self, other):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('fmin')(self, other)
 
@@ -1540,6 +1740,11 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def expand_dims(self, axis):
         """
         For details, please refer to :func:`mindspore.ops.expand_dims`.
+
+        .. warning::
+            This interface will be deprecated and removed after version 2.9.0.
+            Please use :func:`mindspore.Tensor.unsqueeze` instead.
+
         """
         validator.check_is_int(axis, 'axis')
         validator.check_int_range(axis, -self.ndim - 1, self.ndim + 1, validator.INC_LEFT, 'axis')
@@ -1548,6 +1753,11 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def astype(self, dtype, copy=True):
         """
         Return a copy of the tensor, cast to a specified type.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: this interface will be
+            deprecated, and its functionality will converge to
+            ``to(dtype, non_blocking=False, copy=False) -> Tensor``.
 
         Args:
             dtype (Union[:class:`mindspore.dtype`, numpy.dtype, str]): Designated tensor dtype, can be in
@@ -1582,10 +1792,14 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         Return the maximum values and their indices along the given axis of the tensor.
 
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: this interface will be removed.
+            Use `Tensor.max` instead.
+
         Args:
             axis (Union[int, None], optional): Specify the axis for computation. If ``None`` , compute all elements in
                 the tensor. Default ``0`` .
-            keep_dims (bool, optional): Whether the output tensor has dim retained. Default ``False`` .
+            keep_dims (bool, optional): Whether the output tensor has dimension retained. Default ``False`` .
 
         Returns:
             Tuple(max, max_indices) of 2 tensors.
@@ -1608,7 +1822,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             (Tensor(shape=[3], dtype=Int64, value= [9, 7, 8]),
              Tensor(shape=[3], dtype=Int64, value= [0, 2, 0]))
             >>>
-            >>> # case 3: If keep_dims=True, the output shape will be same of that of the input.
+            >>> # case 3: If keep_dims=True, the output shape will be same as that of the input.
             >>> x.argmax_with_value(axis=1, keep_dims=True)
             (Tensor(shape=[3, 1], dtype=Int64, value=
              [[9],
@@ -1631,6 +1845,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def argmin_with_value(self, axis=0, keep_dims=False):
         """
         Return the minimum values and their indices along the given axis of the tensor.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: this interface will be removed.
+            Use `Tensor.min` instead.
 
         Args:
             axis (Union[int, None], optional): Specify the axis for computation. If ``None`` , compute all elements in
@@ -1658,7 +1876,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             (Tensor(shape=[3], dtype=Int64, value= [ 1, -7, -4]),
              Tensor(shape=[3], dtype=Int64, value= [2, 1, 1]))
             >>>
-            >>> # case 3: If keep_dims=True, the output shape will be same of that of the input.
+            >>> # case 3: If keep_dims=True, the output shape will be the same as that of the input.
             >>> x.argmin_with_value(axis=1, keep_dims=True)
             (Tensor(shape=[3, 1], dtype=Int64, value=
              [[ 1],
@@ -1681,30 +1899,49 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def cummin(self, axis):
         r"""
         For details, please refer to :func:`mindspore.ops.cummin`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('cummin')(self, axis)
 
     def cummax(self, axis):
         r"""
         For details, please refer to :func:`mindspore.ops.cummax`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('cummax')(self, axis)
 
     def index_fill(self, axis, index, value):
         """
         For details, please refer to :func:`mindspore.ops.index_fill`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('index_fill')(self, axis, index, value)
 
     def inplace_update(self, v, indices):
         """
         For details, please refer to :func:`mindspore.ops.inplace_update`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get('inplace_update')(self, v, indices)
 
     def copy(self):
         """
         Return a copy of the tensor.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the interface name will be changed to `clone`.
 
         Note:
             The current implementation does not support `order` argument.
@@ -1731,10 +1968,17 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         x = self
         logical_not_op = tensor_operator_registry.get('logical_not')
         if origin_dtype == mstype.bool_:
-            return logical_not_op(logical_not_op(x))
-        if origin_dtype != mstype.float64:
-            x = x.astype("float32")
-        x = x / 1.0
+            x = logical_not_op(logical_not_op(x))
+        elif origin_dtype in (mstype.int32, mstype.int64, mstype.uint32, mstype.uint64):
+            tensor_move_op = tensor_operator_registry.get('_tensor_move')
+            x = tensor_move_op(x)
+        elif origin_dtype in mstype.complex_type:
+            x = x + 0.0
+        else:
+            if origin_dtype != mstype.float64:
+                x = x.astype("float32")
+            x = x / 1.0
+
         x = x.astype(origin_dtype)
         return x
 
@@ -1814,20 +2058,29 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         return tensor_operator_registry.get("inplace_scatter_add")(self, dim, index, src)
 
+    @deprecated("2.9.0", None, False)
     def scatter_sub(self, indices, updates):
         """
+        `mindspore.Tensor.scatter_sub` is deprecated from version 2.9.0 and will be removed in a future version.
+
         For details, please refer to :func:`mindspore.ops.tensor_scatter_sub`.
         """
         return tensor_operator_registry.get('tensor_scatter_sub')(self, indices, updates)
 
+    @deprecated("2.9.0", None, False)
     def scatter_min(self, indices, updates):
         """
+        `mindspore.Tensor.scatter_min` is deprecated from version 2.9.0 and will be removed in a future version.
+
         For details, please refer to :func:`mindspore.ops.scatter_min`.
         """
         return tensor_operator_registry.get('tensor_scatter_min')(self, indices, updates)
 
+    @deprecated("2.9.0", None, False)
     def scatter_max(self, indices, updates):
         """
+        `mindspore.Tensor.scatter_max` is deprecated from version 2.9.0 and will be removed in a future version.
+
         For details, please refer to :func:`mindspore.ops.scatter_max`.
         """
         return tensor_operator_registry.get('tensor_scatter_max')(self, indices, updates)
@@ -1835,6 +2088,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def softmax(self, axis, dtype=None):
         """
         For details, please refer to :func:`mindspore.ops.softmax`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('softmax')(self, axis, dtype=dtype)
 
@@ -1863,12 +2120,13 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         when the dimension of input is greater than 2.
 
         .. warning::
-            This is an experimental API that is subject to change or deletion.
+            This interface will be deprecated and removed after version 2.9.0.
+            Please use :func:`mindspore.Tensor.fill_diagonal_` instead.
 
         Args:
             fill_value (float): The value to fill with the diagonal of `self`.
             wrap (bool, optional): Controls whether the diagonal elements continue onto the
-                remaining rows in case of a tall matrix(a matrix has more rows than columns). Default: ``False``.
+                remaining rows in case of a tall matrix (a matrix has more rows than columns). Default: ``False``.
 
         Returns:
             - **y** (Tensor) - Tensor, has the same shape and data type as `self`.
@@ -1897,18 +2155,24 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         return tensor_operator_registry.get('fill_diagonal')(fill_value, wrap)(self)
 
+    @deprecated("2.8.0", "Tensor.max() - Tensor.min()", False)
     def ptp(self, axis=None, keepdims=False):
         """
         The name of the function comes from the acronym for "peak to peak". Calculate the difference between the
         maximum value and the minimum value along the axis.
 
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+            please use `Tensor.max() - Tensor.min()` instead.
+
         Note:
             Numpy argument `out` is not supported.
 
         Args:
-            axis (Union[None, int, tuple(int)]): Axis or axes along which the range is computed.
-                The default is to compute the variance of the flattened tensor. Default: ``None`` .
-            keepdims (bool): If this is set to ``True`` , the axes which are reduced are left in the result as
+            axis (Union[None, int, tuple(int)], optional): Axis or axes along which the range is computed.
+                The default is to compute the difference between
+                the maximum value and the minimum value of the flattened tensor. Default: ``None`` .
+            keepdims (bool, optional): If this is set to ``True`` , the axes which are reduced are left in the result as
                 dimensions with size one. With this option, the result will broadcast correctly against the tensor.
                 Default is ``False`` .
 
@@ -1919,7 +2183,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             TypeError: If `self` is not a tensor, or `axis` and `keepdims` have types not specified above.
 
         Supported Platforms:
-            ``Ascend`` ``GPU`` ``CPU``
+            Deprecated
 
         Examples:
             >>> from mindspore import Tensor
@@ -1953,16 +2217,19 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         Get the tensor format data of this Tensor.
 
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         Note:
             The init_data function can be called once for the same tensor.
 
         Args:
             slice_index (int): Slice index of a parameter's slices.
-                It is used when initialize a slice of a parameter, it guarantees that devices
+                It is used when initializing a slice of a parameter, it guarantees that devices
                 using the same slice can generate the same tensor. Default: ``None``.
-            shape (list[int]): Shape of the slice, it is used when initialize a slice of the parameter.
+            shape (list[int]): Shape of the slice, it is used when initializing a slice of the parameter.
                 Default: ``None``.
-            opt_shard_group(str): Optimizer shard group which is used in auto or semi auto parallel mode
+            opt_shard_group(str): Optimizer shard group which is used in auto or semi-auto parallel mode
                 to get one shard of a parameter's slice. For more information about optimizer parallel, please refer to:
                 `Optimizer Parallel
                 <https://www.mindspore.cn/tutorials/en/master/parallel/optimizer_parallel.html>`_.
@@ -2053,13 +2320,16 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         with 0. And if the shape of the new tensor is smaller than the shape of the original tensor, the new tensor is
         filled with the elements of the original tensor in order.
 
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `new_shape` will be renamed to `sizes`.
+
         Note:
-            Instead of changing the size of the input tensor and returns nothing as in numpy,
+            Instead of changing the size of the input tensor and returning nothing as in numpy,
             this method returns a new Tensor with the input size.
             Numpy argument `refcheck` is not supported.
 
         Args:
-            new_shape (Union[ints, tuple of ints]): Shape of resized tensor.
+            new_shape (Union[int, tuple(int)]): Shape of resized tensor.
 
         Returns:
             Tensor.
@@ -2103,13 +2373,17 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def det(self):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('det')(self)
 
     def diff(self, n=1, axis=-1, prepend=None, append=None):
         r"""
         For details, please refer to :func:`mindspore.ops.diff`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('diff')(self, n, axis, prepend, append)
 
@@ -2139,7 +2413,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def lgamma(self):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('lgamma')(self)
 
@@ -2148,6 +2422,11 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         For details, please refer to :func:`mindspore.ops.diagonal`.
         The parameter `axis1` of the current interface is the same as the parameter `dim1` of the reference interface,
         the parameter `axis2` of the current interface is the same as the parameter `dim2` of the reference interface.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter names
+            `axis1`, `axis2` will be renamed to `dim1`, `dim2`.
+
         """
         return tensor_operator_registry.get('diagonal')(self, offset, axis1, axis2)
 
@@ -2161,17 +2440,21 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         Return the sum along diagonals of the tensor.
 
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the parameters
+            `offset`, `axis1`, `axis2`, and `dtype` will be removed.
+
         Args:
             offset (int, optional): Offset of the diagonal from the main diagonal.
-                Can be positive or negative. Defaults to main diagonal.
+                Can be positive or negative. Defaults to main diagonal. Default: ``0`` .
             axis1 (int, optional): Axis to be used as the first axis of the 2-D
                 sub-arrays from which the diagonals should be taken. Defaults to
-                first axis (0).
+                first axis (0). Default: ``0`` .
             axis2 (int, optional): Axis to be used as the second axis of the 2-D
                 sub-arrays from which the diagonals should be taken. Defaults to
-                second axis.
-            dtype (:class:`mindspore.dtype`, optional): defaults to None. Overrides the dtype of the
-                output Tensor.
+                second axis. Default: ``1`` .
+            dtype (:class:`mindspore.dtype`, optional): Overrides the dtype of the
+                output Tensor. Default: ``None`` .
 
         Returns:
             Tensor, the sum along diagonals.
@@ -2198,13 +2481,16 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         Construct a tensor from an index tensor and a list of tensors to choose from.
 
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         Args:
             choices (Union[tuple, list, Tensor]): Choice tensors. The input tensor and all of the
                 `choices` must be broadcasted to the same shape. If `choices` is itself a tensor,
                 then its outermost dimension (i.e., the one corresponding to ``choices.shape[0]``)
                 is taken as defining the "sequence".
             mode (str, optional): Specifies how indices outside
-                ``[0, n-1]`` will be treated. Support ``'raise'``, ``'wrap'``, ``'clip'``.
+                ``[0, n-1]`` will be treated. ``'raise'``, ``'wrap'``, and ``'clip'`` are supported.
 
                 - ``raise``: Raises an error;
 
@@ -2275,8 +2561,16 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def searchsorted(self, v, side='left', sorter=None):
         """
         For details, please refer to :func:`mindspore.ops.searchsorted`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
-        if side not in ('left', 'right'):
+        if side == 'right':
+            right = True
+        elif side == 'left':
+            right = False
+        else:
             raise ValueError(f"For 'Tensor.searchsorted', the argument 'side' should be one of in "
                              f"['left', 'right'], but got {side}.")
         if not isinstance(v, Tensor):
@@ -2291,28 +2585,35 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
                 raise ValueError('The size of sorter must be the same as the Tensor')
 
         dtype = mstype.int32
-        right = (side == 'right')
         search_sorted_ = tensor_operator_registry.get('searchsorted')(dtype, right)
         return search_sorted_(self, v, sorter)
 
     def gather_nd(self, indices):
         r"""
         For details, please refer to :func:`mindspore.ops.gather_nd`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         validator.check_value_type('indices', indices, (Tensor, TensorPy_,), 'Tensor.gather_nd')
         return tensor_operator_registry.get('gather_nd')(self, indices)
 
     def uniform(self, from_=0., to=1., generator=None):
         r"""
-        Generates random numbers that follows a uniform distribution within the half-open interval :math:`[from\_, to)`.
+        Generates random numbers that follow a uniform distribution within the half-open interval :math:`[from\_, to)`.
 
         .. math::
-            P(x)= \frac{1}{to - from\_}
+            P(x) = \frac{1}{to - from\_}
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: this interface will be deprecated and removed.
+            Please use :func:`mindspore.Tensor.uniform_` instead.
 
         Args:
-            from\_ (number): The lower bound of the interval.
-            to (number): The upper bound of the interval.
-            generator (Generator, optional): The random seed. Default: None.
+            from\_ (number, optional): The lower bound of the interval. Default: ``0.`` .
+            to (number, optional): The upper bound of the interval. Default: ``1.`` .
+            generator (Generator, optional): The random seed. Default: ``None`` .
 
         Returns:
             Tensor, with the same shape as tensor.
@@ -2340,7 +2641,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         half-open interval :math:`[from\_, to)`.
 
         .. math::
-            P(x)= \frac{1}{to - from\_}
+            P(x) = \frac{1}{to - from\_}
 
         .. warning::
             This is an experimental API that is subject to change or deletion.
@@ -2387,8 +2688,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             f(x) = \lambda \exp(-\lambda x)
 
         .. warning::
-            - It is only supported on Atlas A2 Training Series Products.
-            - This is an experimental API that is subject to change or deletion.
+            This is an experimental API that is subject to change or deletion.
 
         Args:
             lambd (float, optional): Parameters of exponential distribution. Default: ``1``.
@@ -2447,7 +2747,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         pre_axis = []
         if len(size) < x.ndim:
             pre_len = x.ndim - len(size)
-            pre_axis = [axis for axis in range(pre_len)]
+            pre_axis = list(range(pre_len))
         axes = pre_axis
         for i, element in enumerate(size):
             if element != x.shape[i + pre_len] and element == 1:
@@ -2461,12 +2761,23 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def nanmean(self, axis=None, keepdims=False, *, dtype=None):
         r"""
         For details, please refer to :func:`mindspore.ops.nanmean`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter names
+            `axis`, `keepdims` will be renamed to `dim`, `keepdim`.
+
         """
         return tensor_operator_registry.get('nanmean')(self, axis, keepdims, dtype=dtype)
 
     def nanmedian(self, axis=-1, keepdims=False):
         r"""
         For details, please refer to :func:`mindspore.ops.nanmedian`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter names
+            `axis`, `keepdims` will be renamed to `dim`, `keepdim`, and the default
+            value of `axis` will change from `-1` to `None`.
+
         """
         return tensor_operator_registry.get('nanmedian')(self, axis, keepdims)
 
@@ -2513,9 +2824,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             This is an experimental API that is subject to change or deletion.
 
         Args:
-            from\_ (Union[number.Number, Tensor], optional): the lower bound of the generated random number.
+            from\_ (Union[numbers.Number, Tensor], optional): the lower bound of the generated random number.
                 It can be a scalar value or a Tensor of any dimension with only a single element. Default: 0.
-            to (Union[number.Number, Tensor], optional): the upper bound of the generated random number.
+            to (Union[numbers.Number, Tensor], optional): the upper bound of the generated random number.
                 By default it's the upper limit of the input data type.
                 It can be a scalar value or a Tensor of any dimension with only a single element.
                 Default: ``None``.
@@ -2547,6 +2858,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def random_categorical(self, num_sample, seed=0, dtype=mstype.int64):
         r"""
         For details, please refer to :func:`mindspore.ops.random_categorical`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         validator.check_is_int(num_sample, 'num_sample')
         validator.check_is_int(seed, 'seed')
@@ -2555,6 +2870,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def gather_elements(self, dim, index):
         """
         For details, please refer to :func:`mindspore.ops.gather_elements`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the interface name will be changed to `gather`.
+
         """
         validator.check_value_type('index', index, (Tensor, TensorPy_,), 'Tensor.gather_elements')
         return tensor_operator_registry.get('gather_elements')(self, dim, index)
@@ -2566,8 +2885,8 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         Note:
            The rank of `self`.
 
-           - Ascend: its rank can be equal to 0 except GE backend.
-           - CPU/GPU: its rank should be greater than or eaqual to 1.
+           - Ascend: its rank can be equal to 0.
+           - CPU/GPU: its rank should be greater than or equal to 1.
 
         Keyword Args:
             as_tuple (bool, optional): Whether the output is tuple.
@@ -2585,7 +2904,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         Raises:
             TypeError: If `self` is not Tensor.
             TypeError: If `as_tuple` is not bool.
-            RuntimeError: On GPU or CPU or Ascend GE backend, if dim of `input` equals to 0.
+            RuntimeError: On GPU or CPU, if dim of `self` equals to 0.
 
         Supported Platforms:
             ``Ascend`` ``GPU`` ``CPU``
@@ -2621,6 +2940,12 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def svd(self, full_matrices=False, compute_uv=True):
         """
         For details, please refer to :func:`mindspore.ops.svd`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name
+            `full_matrices` will be renamed to `some`, and the default value of
+            `full_matrices` will change from `False` to `True`.
+
         """
         svd_op = tensor_operator_registry.get("svd")
         if compute_uv:
@@ -2663,6 +2988,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         """
         Convert a Tensor to COOTensor.
 
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the interface name will be changed to `to_sparse_coo`.
+
         Note:
             Only 2-D tensor is supported for now.
 
@@ -2695,6 +3023,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def to_csr(self):
         """
         Convert a Tensor to CSRTensor.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: the interface name will be changed to `to_sparse_csr`.
 
         Note:
             Only 2-D tensor is supported for now.
@@ -2751,18 +3082,30 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def unsorted_segment_min(self, segment_ids, num_segments):
         r"""
         For details, please refer to :func:`mindspore.ops.unsorted_segment_min`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get('unsorted_segment_min')(self, segment_ids, num_segments)
 
     def unsorted_segment_max(self, segment_ids, num_segments):
         r"""
         For details, please refer to :func:`mindspore.ops.unsorted_segment_max`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get('unsorted_segment_max')(self, segment_ids, num_segments)
 
     def unsorted_segment_prod(self, segment_ids, num_segments):
         r"""
         For details, please refer to :func:`mindspore.ops.unsorted_segment_prod`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get('unsorted_segment_prod')(self, segment_ids, num_segments)
 
@@ -2780,9 +3123,11 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             return output, counts
         return output
 
+    @deprecated("2.8.0", "ops.unique", False)
     def unique_with_pad(self, pad_num):
         """
-        For details, please refer to :func:`mindspore.ops.unique_with_pad`.
+        `Tensor.unique_with_pad` is deprecated from version 2.8.0 and will be removed after version 2.9.0,
+        please use :func:`mindspore.Tensor.unique` combined with :func:`mindspore.Tensor.pad` instead.
         """
         return tensor_operator_registry.get("unique_with_pad")(self, pad_num)
 
@@ -2795,18 +3140,31 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def xdivy(self, y):
         r"""
         For details, please refer to :func:`mindspore.ops.xdivy`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get("xdivy")(self, y)
 
     def tensor_split(self, indices_or_sections, axis=0):
         """
         For details, please refer to :func:`mindspore.ops.tensor_split`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `axis` will be renamed to `dim`.
+
         """
         return tensor_operator_registry.get('tensor_split')(self, indices_or_sections, axis)
 
     def vsplit(self, indices_or_sections):
         """
         For details, please refer to :func:`mindspore.ops.vsplit`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name
+            `indices_or_sections` will be renamed to `split_size_or_sections`.
+
         """
 
         return tensor_operator_registry.get('vsplit')(self, indices_or_sections)
@@ -2814,12 +3172,22 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def hsplit(self, indices_or_sections):
         """
         For details, please refer to :func:`mindspore.ops.hsplit`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name
+            `indices_or_sections` will be renamed to `split_size_or_sections`.
+
         """
         return tensor_operator_registry.get('hsplit')(self, indices_or_sections)
 
     def dsplit(self, indices_or_sections):
         """
         For details, please refer to :func:`mindspore.ops.dsplit`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name
+            `indices_or_sections` will be renamed to `split_size_or_sections`.
+
         """
         return tensor_operator_registry.get('dsplit')(self, indices_or_sections)
 
@@ -2828,7 +3196,8 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         For details, please refer to :func:`mindspore.ops.eigvals`.
 
         .. warning::
-            This is an experimental API that is subject to change or deletion.
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get("eigvals")()(self)
 
@@ -2843,13 +3212,85 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def bmm(self, mat2):
         r"""
         For details, please refer to :func:`mindspore.ops.bmm`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `mat2` will be renamed to `batch2`.
+
         """
         return tensor_operator_registry.get('bmm')(self, mat2)
 
+    def to_(self, device=None, non_blocking=False):
+        r"""
+        In-place version of :func:`mindspore.Tensor.to`, converts the device of the original tensor to the specified
+        `device` and returns the tensor.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
+        Args:
+            device (str, optional): Specifies the hardware device where the output tensor is located.
+                Default: ``None``.
+            non_blocking (bool, optional): Whether to perform asynchronous data conversion.
+                If ``True``, the data conversion is asynchronous; if ``False``, the data conversion is synchronous.
+                Default: ``False``.
+
+        Returns:
+            Tensor, the modified `self` itself, which is stored on the specified `device`.
+
+        Examples:
+            >>> import mindspore as ms
+            >>> x = ms.Tensor([1, 2, 3, 4])
+            >>> x.to_(device="Ascend", non_blocking=True)
+            >>> print(x.device)
+            "Ascend:0"
+        """
+        if not isinstance(non_blocking, bool):
+            raise ValueError(f"The type of 'non_blocking' must be bool, but got {non_blocking}")
+        if device not in ("Ascend", "CPU"):
+            raise ValueError(f"The value of 'to' must be one of ['Ascend', 'CPU'], but got {device}")
+        copy_data = self.to(device=device, non_blocking=non_blocking, copy=True)
+        self.data.delete_(non_blocking)  # pylint: disable=E0203
+        self.data = copy_data
+        return self
+
+    def delete_(self, non_blocking=False):
+        r"""
+        Actively releases the memory of the tensor on the `device` or `host`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
+        Args:
+            non_blocking (bool, optional): Whether to release memory asynchronously.
+                If ``True``, the memory is released asynchronously; if ``False``, the memory is released synchronously.
+                Default: ``False``.
+
+        Returns:
+            Tensor, the modified `self` itself, with its data memory already released.
+
+        Examples:
+            >>> import mindspore as ms
+            >>> x = ms.Tensor([1, 2, 3, 4])
+            >>> y = x.to(device="Ascend", non_blocking=True)
+            >>> x.delete_(non_blocking=True)
+            Tensor(shape=[4], dtype=Int64, value= [0, 0, 0, 0])
+            >>> x.data = y
+            >>> print(x.device)
+            "Ascend:0"
+        """
+        if not isinstance(non_blocking, bool):
+            raise ValueError(f"The type of 'non_blocking' must be bool, but got {non_blocking}")
+        sync = not non_blocking
+        return tensor_operator_registry.get('delete_')()(self, sync)
 
     def type(self, dtype=None):
         r"""
         Change the dtype of the Tensor to the `dtype` . Return the type if `dtype` is ``None`` .
+
+        .. warning::
+            After version 2.9.0, the signature will change to
+            ``type(dtype=None, non_blocking=False, **kwargs) -> str or Tensor``.
+            This is a compatible change, and existing calls will remain supported.
 
         Args:
             dtype (mindspore.dtype, optional): The specified dtype of output tensor. Default: ``None``.
@@ -2877,7 +3318,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def type_as(self, other):
         r"""
-        Returns self tensor cast to the type of the with the input other tensor.
+        Returns self tensor cast to the type of the input other tensor.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `other` will be renamed to `tensor`.
 
         Note:
             When converting complex numbers to boolean type, the imaginary part of the complex number is not
@@ -3113,7 +3557,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def cholesky_inverse(self, upper=False):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('cholesky_inverse')(self, upper=upper)
 
@@ -3168,6 +3612,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def fold(self, output_size, kernel_size, dilation=1, padding=0, stride=1):
         r"""
         For details, please refer to :func:`mindspore.ops.fold`.
+
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         """
         return tensor_operator_registry.get('fold')(self, output_size, kernel_size, dilation, padding, stride)
 
@@ -3176,7 +3624,9 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         For details, please refer to :func:`mindspore.ops.unfold`.
 
         .. warning::
-            This is an experimental API that is subject to change or deletion.
+            Non-backward-compatible change after version 2.9.0: parameter names
+            `kernel_size`, `dilation`, `padding` will be renamed to `dimension`,
+            `size`, `step`; the parameter `stride` will be removed.
 
         """
         return tensor_operator_registry.get('unfold')(self, kernel_size, dilation, padding, stride)
@@ -3185,6 +3635,10 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         r"""
         For details, please refer to :func:`mindspore.ops.broadcast_to`.
         The parameter `size` of the current interface is the same as the parameter `shape` of the reference interface.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `size` will be renamed to `sizes`.
+
         """
         return self.broadcast_to(*size)
 
@@ -3220,7 +3674,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             \begin{array}{ll}
             self[index[i],\ :,\ :]\ +=\ alpha * src[i,\ :,\ :]  \qquad \#if\ dim == 0 \\
             self[:,\ \ index[i],\ :]\ +=\ alpha * src[:,\ \ i,\ :]  \qquad \#if\ dim == 1 \\
-            self[:,\ :,\ \ index[i]]\ +=\ alpha * src[:,\ :,\ \ i]  \qquad\#if\ dim == 2 \\
+            self[:,\ :,\ \ index[i]]\ +=\ alpha * src[:,\ :,\ \ i]  \qquad \#if\ dim == 2 \\
             \end{array}
 
         .. warning::
@@ -3315,7 +3769,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def lstsq(self, A):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('lstsq')(self, A)
 
@@ -3368,12 +3822,19 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def multinomial(self, num_samples, replacement=True, seed=None):
         r"""
         For details, please refer to :func:`mindspore.ops.multinomial`.
+
+        .. warning::
+            Non-backward-compatible change after version 2.9.0: parameter name `seed`
+            will be renamed to `generator`, the default value of `replacement` will
+            change from `True` to `False`, and parameter `generator` will become
+            keyword-only.
+
         """
         return tensor_operator_registry.get('multinomial')(self, num_samples, replacement, seed)
 
     def matrix_power(self, n):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('matrix_power')(self, n)
 
@@ -3430,13 +3891,13 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def quantile(self, q, axis=None, keepdims=False):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('quantile')(self, q, axis, keepdims)
 
     def nanquantile(self, q, axis=None, keepdims=False):
         """
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         return tensor_operator_registry.get('nanquantile')(self, q, axis, keepdims)
 
@@ -3463,7 +3924,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
 
     def qr(self, some=True):
         r"""
-        This interface is deprecated from version 2.4 and will be removed in a future version.
+        This interface is deprecated from version 2.4 and will be removed after version 2.9.0.
         """
         validator.check_value_type('some', some, bool, 'Tensor.qr')
         return tensor_operator_registry.get('qr')(self, 'reduced' if some else 'complete')
@@ -3478,7 +3939,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def index_put(self, indices, values, accumulate=False):
         r"""
         Based on the indices in `indices`, replace the corresponding elements in Tensor `self`
-        with the values in `values`. Outplace version of  :func:`mindspore.Tensor.index_put_` 。
+        with the values in `values`. Out-of-place version of :func:`mindspore.Tensor.index_put_` .
 
         .. warning::
             The behavior is unpredictable in the following scenario:
@@ -3490,7 +3951,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
                 The rank of tensors in indices should be 1-D, size of indices should <= `self.rank`
                 and the tensors in indices should be broadcastable.
             values (Tensor): 1-D Tensor with the same type as `self`. `values` should be broadcastable with size 1.
-            accumulate (bool, optional): If `accumulate` is `True`, the elements in `values` will be added to `self`,
+            accumulate (bool, optional): If `accumulate` is ``True``, the elements in `values` will be added to `self`,
                 otherwise the elements in `values` will replace the corresponding elements in the `self`.
                 Default: ``False``.
 
@@ -3508,7 +3969,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
                 rank(`self`) == size(`indices`).
             ValueError: If size(`values`) is not 1 or `self`.shape[-1] when rank(`self`) > size(`indices`).
             ValueError: If the rank of tensors in `indices` is not 1-D.
-            ValueError: If the tensors in `indices` is not be broadcastable.
+            ValueError: If the tensors in `indices` are not be broadcastable.
             ValueError: If size(`indices`) > rank(`self`).
 
         Supported Platforms:
@@ -3543,8 +4004,8 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             - If `accumulate` is `False` and `indices` contains duplicate elements.
 
         Args:
-            indices (tuple[Tensor], list[Tensor]): the indices of type is bool, uint8, int32 or int64,
-                used to index into the `self`. The size of indices should <=  the rank of `self`
+            indices (tuple[Tensor], list[Tensor]): The type is bool, uint8, int32 or int64,
+                used to index into the `self`. The size of indices should <= the rank of `self`
                 and the tensors in indices should be broadcastable.
             values (Tensor): Tensor with the same type as `self`. If size == 1, it will be broadcastable.
             accumulate (bool, optional): If `accumulate` is `True`, the elements in `values` will be added to `self`,
@@ -3563,7 +4024,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
             ValueError: If size(`values`) is not 1 or max size of the tensors in `indices` when
                 rank(`self`) == size(`indices`).
             ValueError: If size(`values`) is not 1 or `self`.shape[-1] when rank(`self`) > size(`indices`).
-            ValueError: If the tensors in `indices` is not be broadcastable.
+            ValueError: If the tensors in `indices` are not be broadcastable.
             ValueError: If size(`indices`) > rank(`self`).
 
         Supported Platforms:
@@ -3589,13 +4050,16 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         r"""
         Copy Tensor to target device synchronously or asynchronously, default synchronously. only support PyNative mode.
 
+        .. warning::
+            This interface is deprecated and will be removed after version 2.9.0.
+
         Args:
             to (str): a string type value, one of ``"Ascend"``, ``"GPU"``, ``"CPU"``.
-            blocking (bool): a bool type value, using synchronous copy or asynchronous copy.
+            blocking (bool, optional): a bool type value, using synchronous copy or asynchronous copy.
                 Default: ``True`` , synchronous copy.
 
         Returns:
-            New Tensor, storged on target device which with the same type and shape as the "self Tensor".
+            New Tensor, stored on target device with the same type and shape as the "self Tensor".
 
         Raises:
             ValueError: If the type of `blocking` is not bool type.
@@ -3636,7 +4100,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         r"""
         Get the data ptr address of tensor, for CPU is host address, GPU/NPU is device address.
         User should know how to use the data ptr address.
-        Note: this api is an experimental api, users need understatnd it before use.
+        Note: this api is an experimental api, users need understand it before use.
 
         Supported Platforms:
             ``CPU/GPU/Ascend``
@@ -3653,7 +4117,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
         r"""
         Get the data ptr address of tensor, for CPU is host address, GPU/NPU is device address.
         User should know how to use the data ptr address.
-        Note: this api is an experimental api, users need understatnd it before use.
+        Note: this api is an experimental api, users need understand it before use.
 
         Supported Platforms:
             ``CPU/GPU/Ascend``
@@ -3669,7 +4133,7 @@ class Tensor(TensorPy_, metaclass=_TensorMeta):
     def normal_(self, mean=0, std=1, *, generator=None):
         r"""
         Update the `self` tensor in place by generating random numbers sampled from the normal
-        distribution which constructed by the parameters `mean` and `std`.
+        distribution which is constructed by the parameters `mean` and `std`.
 
         .. warning::
             This is an experimental API that is subject to change or deletion.
@@ -3759,7 +4223,8 @@ def _check_tensor_input(input_data=None, dtype=None, shape=None, init=None):
                 _ = np.array(input_data)
             except ValueError as e:
                 if "The requested array has an inhomogeneous shape" in str(e):
-                    raise TypeError(f"For Tensor, the input_data is {input_data} that contain unsupported element.")
+                    raise TypeError(
+                        f"For Tensor, the input_data is {input_data} that contain unsupported element.") from e
                 raise
 
 

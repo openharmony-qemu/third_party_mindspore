@@ -1,10 +1,10 @@
 set(API_HEADER
-        ${TOP_DIR}/mindspore/include/api/data_type.h
-        ${TOP_DIR}/mindspore/include/api/dual_abi_helper.h
-        ${TOP_DIR}/mindspore/include/api/format.h
-        ${TOP_DIR}/mindspore/include/api/status.h
-        ${TOP_DIR}/mindspore/include/api/types.h
-        ${TOP_DIR}/mindspore/include/api/visible.h
+        ${TOP_DIR}/include/api/data_type.h
+        ${TOP_DIR}/include/api/dual_abi_helper.h
+        ${TOP_DIR}/include/api/format.h
+        ${TOP_DIR}/include/api/status.h
+        ${TOP_DIR}/include/api/types.h
+        ${TOP_DIR}/include/api/visible.h
         )
 
 set(ABSTRACT_HEADER
@@ -27,7 +27,6 @@ file(GLOB IR_DTYPE_HEADER ${CORE_INC_DIR}/ir/dtype/*.h)
 set(IR_HEADER
         ${CORE_INC_DIR}/ir/anf.h
         ${CORE_INC_DIR}/ir/device_event.h
-        ${CORE_INC_DIR}/ir/device_address.h
         ${CORE_INC_DIR}/ir/dtype.h
         ${CORE_INC_DIR}/ir/func_graph.h
         ${CORE_INC_DIR}/ir/func_graph_cloner.h

@@ -1,7 +1,7 @@
 /**
  * This is the C++ adaptation and derivative work of Myia (https://github.com/mila-iqia/myia/).
  *
- * Copyright 2019-2024 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -38,7 +38,7 @@ const char FUNC_GRAPH_ATTR_GRAPH_KERNEL[] = "graph_kernel";
 const char FUNC_GRAPH_ATTR_KERNEL_PACKET[] = "kernel_packet_node";
 const char FUNC_GRAPH_ATTR_UNSUPPORT_HIGHER_GRAD_REASON[] = "unsupport_higher_order_grad_reason";
 const char FUNC_GRAPH_FLAG_SPECIALIZE_PARAMETER[] = "spec_param";
-const char FUNC_GRAPH_OUTPUT_NO_RECOMPUTE[] = "output_no_recompute";
+const char FUNC_GRAPH_FLAG_OUTPUT_RECOMPUTE[] = "output_recompute";
 const char FUNC_GRAPH_RECOMPUTE_K_GRAPH[] = "recompute_k_graph";
 const char FUNC_GRAPH_RECOMPUTE_GRAD_GRAPH[] = "recompute_grad_graph";
 const char FUNC_GRAPH_NOT_RECOMPUTE_K_GRAPH[] = "not_recompute_k_graph";
@@ -59,6 +59,20 @@ const char kFuncGraphFlagReAutoMonad[] = "re_auto_monad";
 const char kFuncGraphFlagRecursive[] = "recursive";
 const char kFuncGraphFlagMetaFuncGraphBprop[] = "meta_fg_bprop";
 const char kFuncGraphFlagAddedForwardU[] = "added_forward_u";
+
+// saved tensors hooks flag
+const char FUNC_GRAPH_FLAG_PACK_HOOK[] = "_saved_tensors_pack_hook";
+const char FUNC_GRAPH_FLAG_UNPACK_HOOK[] = "_saved_tensors_unpack_hook";
+
+const char kFuncGraphFlagStreamId[] = "stream_id";
+const char kFuncGraphFlagStreamLimitId[] = "stream_limit_id";
+const char kFuncGraphFlagCubeNum[] = "cube_num";
+const char kFuncGraphFlagVectorNum[] = "vector_num";
+const char kFuncGraphFlagStreamCtxAfter[] = "stream_ctx_after";
+const char kFuncGraphFlagStreamLimitCtxAfter[] = "stream_limit_ctx_after";
+
+// parameter forward hook flag
+const char kFuncGraphFlagNoParameterForwardHook[] = "__no_parameter_forward_hook__";
 }  // namespace mindspore
 
 #endif  // MINDSPORE_CORE_IR_FUNC_GRAPH_FLAG_H_

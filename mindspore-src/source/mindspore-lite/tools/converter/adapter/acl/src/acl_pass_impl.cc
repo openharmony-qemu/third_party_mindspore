@@ -1,5 +1,5 @@
 /**
- * Copyright 2022-2024 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,6 +20,10 @@
 #include <deque>
 #include <set>
 #include <map>
+#include <string>
+#include <memory>
+#include <utility>
+#include <vector>
 #include <unordered_map>
 #include <unordered_set>
 #include "mindspore/ops/op_def/sequence_ops.h"
@@ -47,7 +51,7 @@
 #include "tools/optimizer/common/gllo_utils.h"
 #include "tools/optimizer/graph/specify_graph_input_format.h"
 #include "utils/ms_utils_secure.h"
-#include "mindspore/ccsrc/include/backend/optimizer/graph_optimizer.h"
+#include "tools/converter/ms_depend/graph_optimizer.h"
 #include "tools/optimizer/fusion/conv_biasadd_fusion.h"
 #include "tools/optimizer/fusion/conv_bn_fusion.h"
 #include "tools/optimizer/fusion/conv_scale_fusion.h"
@@ -61,6 +65,7 @@
 #include "tools/optimizer/fusion/flash_attention_fusion.h"
 #include "tools/optimizer/fusion/flash_attention_tik_fusion.h"
 #include "tools/optimizer/fusion/groupnormsilu_fusion.h"
+#include "tools/optimizer/fusion/adjust_reducesum_pass.h"
 #include "tools/converter/quantizer/quantization_optimizer.h"
 #include "tools/converter/quantizer/insert_quant_node_manager.h"
 #include "tools/converter/parser/unify_format.h"
@@ -71,7 +76,6 @@
 #include "tools/converter/adapter/acl/common/acl_types_utils.h"
 #include "tools/optimizer/graph/redundant_op_remove_pass.h"
 #include "src/common/common.h"
-#include "frontend/jit/ps/parse/resolve.h"
 #include "tools/optimizer/graph/scalar_op_pass.h"
 #include "tools/optimizer/graph/make_list_pass.h"
 #include "tools/optimizer/fusion/add_layernorm_fusion.h"
@@ -83,7 +87,7 @@
 #include "tools/optimizer/fusion/ffn_custom_pass.h"
 #include "tools/optimizer/fusion/gnbmm_pass.h"
 #include "plugin/ascend/res_manager/symbol_interface/symbol_utils.h"
-#include "mindspore/ccsrc/include/common/utils/utils.h"
+#include "tools/converter/ms_depend/utils.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
@@ -142,6 +146,7 @@ constexpr auto kCustomOpGNSNZPass = "GNSNZPass";
 constexpr auto kCustomOpGNBMMPass = "GNBMMPass";
 constexpr auto kCustomOpFFNCustomPass = "FFNCustomPass";
 constexpr auto kGraphSplitPass = "GraphSplitPass";
+constexpr auto kAdjustReduceSumPass = "AdjustReduceSumPass";
 constexpr auto kScalarOpPass = "ScalarOpPass";
 constexpr auto kMakeListPass = "MakeListPass";
 constexpr auto kFuncType = "func_type";
@@ -157,7 +162,6 @@ constexpr auto kNameScatterNdMax = "ScatterNdMax";
 const std::set<std::string> kSocVersionForAscendCFA = {
   "Ascend910B1",    "Ascend910B2",    "Ascend910B2C",   "Ascend910B3",    "Ascend910B4",    "Ascend310P3",
   "Ascend910_9391", "Ascend910_9381", "Ascend910_9392", "Ascend910_9382", "Ascend910_9372", "Ascend910_9361"};
-
 STATUS ModifyCNodeFormat(const FuncGraphPtr &func_graph, Format format) {
   CHECK_NULL_RETURN(func_graph);
   auto node_list = TopoSort(func_graph->get_return());
@@ -259,10 +263,6 @@ STATUS PreProcForOnnx(const FuncGraphPtr &func_graph, bool offline) {
   // This modify should do in to format base pass, but many network not work now
   if (ModifyCNodeFormat(func_graph, NCHW) != kSuccess) {
     MS_LOG(ERROR) << "modify cnode format failed.";
-    return lite::RET_ERROR;
-  }
-  if (!lite::RunOptimizerPass(func_graph, {kCustomOpInsertVariableNodePass})) {
-    MS_LOG(ERROR) << "Insert variable node failed!";
     return lite::RET_ERROR;
   }
 
@@ -561,25 +561,6 @@ static void UpdateMakeListAbstracts(const FuncGraphPtr &func_graph) {
     if (abs == nullptr) {
       continue;
     }
-    bool is_interpret_dict = false;
-    // Do not convert the abstract of Interpret node(AbstractDictionary) to AbstractSequence.
-    if (abs->isa<abstract::AbstractDictionary>()) {
-      abstract::AbstractDictionaryPtr abs_dict = abs->cast<abstract::AbstractDictionaryPtr>();
-      auto &dict_elements = abs_dict->elements();
-      for (auto &element : dict_elements) {
-        TypePtr type = element.second->GetTypeTrack();
-        MS_EXCEPTION_IF_NULL(type);
-        auto value = element.second->BuildValue();
-        MS_EXCEPTION_IF_NULL(value);
-        if (type->type_id() == kMetaTypeExternal && value->isa<parse::InterpretedObject>()) {
-          is_interpret_dict = true;
-          break;
-        }
-      }
-    }
-    if (is_interpret_dict) {
-      continue;
-    }
     // Call abstract converter.
     auto new_abs = ConvertToAbstractTuple(abs, 0);
     if (new_abs != nullptr) {
@@ -619,8 +600,6 @@ STATUS AclPassImpl::MakeListToMakeTuple(const FuncGraphPtr &func_graph) {
         add_todo(fg->return_node());
       }
     }
-    TraceGuard trace_guard(MakeTraceInfo<TraceOpt>(node->debug_info()));
-    ScopeGuard scope_guard(node->scope());
     auto new_node = MakeListNodeRewrite(node);
     if (new_node != nullptr) {
       (void)manager->Replace(node, new_node);
@@ -765,6 +744,10 @@ STATUS AclPassImpl::PreProcGraph(const FuncGraphPtr &func_graph) {
   }
   // flash attention fusion after infer shape
   if (param_->provider != "ge") {
+    if (!lite::RunOptimizerPass(func_graph, {kCustomOpInsertVariableNodePass})) {
+      MS_LOG(ERROR) << "Insert variable node failed!";
+      return lite::RET_ERROR;
+    }
     // if provider is ge, it will fusion in anf_transform_for_ge.cc
     STATUS acl_optimizer_result = RunAclOptimizerPass(func_graph);
     if (acl_optimizer_result == lite::RET_ERROR) {
@@ -852,7 +835,8 @@ STATUS AclPassImpl::MapperForOrgMindIR(const FuncGraphPtr &func_graph) {
 
   std::set<std::string> mindir_mapper = {ops::kNameTranspose, ops::kNameStandardNormal, ops::kNameBatchMatMul,
                                          ops::kNameMatMul,    ops::kNameAvgPool,        ops::kNameBatchNorm,
-                                         kNameResizeBilinear, kNameScatterNdMax};
+                                         kNameResizeBilinear, kNameScatterNdMax,        ops::kNameReduceMean,
+                                         ops::kNameReduceMax, ops::kNameReduceMin};
   const std::set<PrimitivePtr> support_ptq_mindir_types = {prim::kPrimQuantDTypeCast, prim::kPrimAddFusion,
                                                            prim::kPrimMulFusion};
   for (auto graph : all_func_graphs) {
@@ -994,7 +978,8 @@ STATUS AclPassImpl::ConvertGraphToOm(const FuncGraphPtr &func_graph, Buffer *om_
   }
   // call interface of cloud
   ModelConverter model_converter;
-  options_->SetConstName(param_->const_names);
+  model_converter.set_update_graph(param_->update_graph);
+  model_converter.set_variable_node_names(param_->variable_node_names);
   model_converter.set_options(options_);
   *om_data = model_converter.LoadMindIR(func_graph);
   if (om_data->Data() == nullptr || om_data->DataSize() == 0) {
@@ -1031,7 +1016,7 @@ STATUS AclPassImpl::SetAclModelOptions(const FuncGraphPtr &func_graph) {
   if (save_path.empty()) {
     return lite::RET_ERROR;
   }
-  options_->SetOmFilePath(user_options_cfg_.om_file_path);
+  options_->SetTilingGeneration(user_options_cfg_.enable_tiling_generation);
   options_->SetDumpModelName(user_options_cfg_.dump_model_name);
   options_->SetAoeMode(user_options_cfg_.aoe_mode);
   options_->SetInitOptionsMap(user_options_cfg_.init_options_map);
@@ -1411,8 +1396,8 @@ bool AclPassImpl::Run(const FuncGraphPtr &func_graph) {
     return false;
   }
 
-  if (!lite::RunOptimizerPass(func_graph, {kAddStreamLabelPass})) {
-    MS_LOG(ERROR) << "add stream label pass failed!";
+  if (!lite::RunOptimizerPass(func_graph, {kAdjustReduceSumPass, kAddStreamLabelPass})) {
+    MS_LOG(ERROR) << "AdjustReduceSumPass or AddStreamLabelPass failed!";
     return lite::RET_ERROR;
   }
 

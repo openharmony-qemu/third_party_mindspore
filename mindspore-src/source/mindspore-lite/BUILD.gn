@@ -13,11 +13,11 @@
 # limitations under the License.
 # ============================================================================
 
-# Here we port mindespore for OHOS from upstream community, by creating gn scripts
-# which translated from the cmake scripts at upstream.
+# Here we port mindespore for OHOS from upstream community, by creating gn
+# scripts which translated from the cmake scripts at upstream.
 #
-# This BUILD.gn is the main build entry of ohos-ms. And it is corresponding to the
-# cmake procedure with following options applied:
+# This BUILD.gn is the main build entry of ohos-ms. And it is corresponding to
+# the cmake procedure with following options applied:
 #
 #   MSLITE_GPU_BACKEND                      = ""
 #   MSLITE_REGISTRY_DEVICE                  = off
@@ -66,14 +66,15 @@
 #   MSLITE_ENABLE_PACKAGE_WHEEL             = off (enable package python wheel)
 #   MSLITE_ENABLE_NNRT                      = off (enable NNRT)
 #
-# We try to keep the options consist with the default ones at upstream, and provide
+# We try to keep the options consist with the default ones at upstream, and
+# provide
 # the reason on the behind of non-consist options.
 
 import("//build/ohos.gni")
 import("//third_party/mindspore/ohos_deps.gni")
 
 declare_args() {
-    mindspore_feature_nnrt_metagraph = false
+  mindspore_feature_nnrt_metagraph = false
 }
 
 ohos_group("mindspore") {
@@ -81,7 +82,7 @@ ohos_group("mindspore") {
     ":mindspore_lib",
     ":mindspore_ndk",
     "mindir:mindir_lib",
-    "src/litert/taihe/ability_delegator:mindspore_taihe"
+    "src/litert/taihe/ability_delegator:mindspore_taihe",
   ]
   if (is_standard_system) {
     deps += [ ":mindspore_train_lib" ]
@@ -97,29 +98,27 @@ cxx_api_sources = [
   "src/litert/cxx_api/cell.cc",
   "src/litert/cxx_api/context.cc",
   "src/litert/cxx_api/converters.cc",
+  "src/litert/cxx_api/graph/graph.cc",
   "src/litert/cxx_api/kernel.cc",
-  "src/litert/cxx_api/serialization.cc",
-  "src/litert/cxx_api/tensor_utils.cc",
-  "src/litert/cxx_api/types.cc",
   "src/litert/cxx_api/model/model.cc",
   "src/litert/cxx_api/model/model_group.cc",
   "src/litert/cxx_api/model/model_group_impl.cc",
   "src/litert/cxx_api/model/model_impl.cc",
-  "src/litert/cxx_api/graph/graph.cc",
+  "src/litert/cxx_api/serialization.cc",
   "src/litert/cxx_api/tensor/tensor_impl.cc",
+  "src/litert/cxx_api/tensor_utils.cc",
+  "src/litert/cxx_api/types.cc",
 ]
 
 c_api_sources = [
   "src/litert/c_api/context_c.cc",
-  "src/litert/c_api/model_c.cc",
-  "src/litert/c_api/tensor_c.cc",
   "src/litert/c_api/llm_c.cc",
   "src/litert/c_api/llm_wrapper.cc",
+  "src/litert/c_api/model_c.cc",
+  "src/litert/c_api/tensor_c.cc",
 ]
 
-api_source = [
-  "../mindspore/mindspore/core/utils/status.cc",
-]
+api_source = [ "../mindspore/mindspore/core/utils/status.cc" ]
 
 control_flow_kernel_sources = [
   "src/control_flow/kernel/entrance_subgraph_kernel.cc",
@@ -127,9 +126,7 @@ control_flow_kernel_sources = [
   "src/control_flow/kernel/identity_kernel.cc",
 ]
 
-auto_parallel_source = [
-  "src/litert/sub_graph_split.cc"
-]
+auto_parallel_source = [ "src/litert/sub_graph_split.cc" ]
 
 custom_registry_sources = [
   "src/registry/kernel_interface_registry.cc",
@@ -138,52 +135,50 @@ custom_registry_sources = [
   "src/registry/register_kernel_interface.cc",
 ]
 
-weight_decode_source = [
-  "src/litert/weight_decoder.cc"
-]
+weight_decode_source = [ "src/litert/weight_decoder.cc" ]
 
 all_lite_sources = [
-  "src/litert/allocator.cc",
-  "src/litert/inner_allocator.cc",
-  "src/litert/runtime_allocator.cc",
-  "src/litert/infer_manager.cc",
-  "src/litert/runtime_shape_fusion_pass.cc",
-  "src/litert/runtime_pass.cc",
-  "src/litert/schema_tensor_wrapper.cc",
-  "src/litert/huffman_decode.cc",
-  "src/tensor.cc",
-  "src/tensorlist.cc",
-  "src/litert/tensor_category.cc",
-  "src/litert/executor.cc",
-  "src/litert/inner_context.cc",
-  "src/litert/lite_model.cc",
-  "src/litert/kernel_registry.cc",
-  "src/litert/lite_kernel.cc",
-  "src/executor/kernel_exec.cc",
-  "src/litert/kernel_exec_util.cc",
-  "src/executor/sub_graph_kernel.cc",
-  "src/litert/scheduler.cc",
-  "src/litert/lite_session.cc",
-  "src/litert/model_manager.cc",
-  "src/errorcode.cc",
-  "src/litert/cpu_info.cc",
-  "src/litert/pack_weight_manager.cc",
   "src/control_flow/control_flow_scheduler.cc",
   "src/control_flow/control_subgraph_creator.cc",
+  "src/errorcode.cc",
+  "src/executor/kernel_exec.cc",
+  "src/executor/sub_graph_kernel.cc",
+  "src/litert/allocator.cc",
+  "src/litert/cpu_info.cc",
+  "src/litert/executor.cc",
+  "src/litert/huffman_decode.cc",
+  "src/litert/infer_manager.cc",
+  "src/litert/inner_allocator.cc",
+  "src/litert/inner_context.cc",
+  "src/litert/kernel_exec_util.cc",
+  "src/litert/kernel_registry.cc",
+  "src/litert/lite_kernel.cc",
+  "src/litert/lite_model.cc",
+  "src/litert/lite_session.cc",
+  "src/litert/model_manager.cc",
+  "src/litert/pack_weight_manager.cc",
+  "src/litert/runtime_allocator.cc",
+  "src/litert/runtime_packed_node_pass.cc",
+  "src/litert/runtime_pass.cc",
+  "src/litert/runtime_shape_fusion_pass.cc",
+  "src/litert/scheduler.cc",
+  "src/litert/schema_tensor_wrapper.cc",
+  "src/litert/tensor_category.cc",
+  "src/litert/thread_pool_reuse_manager.cc",
+  "src/tensor.cc",
+  "src/tensorlist.cc",
   "tools/converter/quantizer/fse_bit_stream.cc",
   "tools/converter/quantizer/fse_decoder.cc",
-  "src/litert/thread_pool_reuse_manager.cc",
-  "src/litert/runtime_packed_node_pass.cc",
 ]
 
 lite_mindrt_sources = [
-  "src/litert/lite_mindrt.cc",
-  "src/litert/parallel_lite_actor.cc",
-  "src/litert/mindrt_executor.cc",
-  "src/control_flow/control_actor_creator.cc",
   "src/control_flow/actor/entrance_actor.cc",
   "src/control_flow/actor/exit_actor.cc",
   "src/control_flow/actor/switch_actor.cc",
+  "src/control_flow/control_actor_creator.cc",
+  "src/litert/lite_mindrt.cc",
+  "src/litert/mindrt_executor.cc",
+  "src/litert/parallel_lite_actor.cc",
 ]
 
 all_lite_sources += cxx_api_sources
@@ -198,8 +193,8 @@ basic_populate_sources = [
   "src/common/ops/populate/activation_grad_populate.cc",
   "src/common/ops/populate/activation_populate.cc",
   "src/common/ops/populate/adam_populate.cc",
-  "src/common/ops/populate/adder_populate.cc",
   "src/common/ops/populate/add_populate.cc",
+  "src/common/ops/populate/adder_populate.cc",
   "src/common/ops/populate/affine_populate.cc",
   "src/common/ops/populate/all_gather.cc",
   "src/common/ops/populate/argmax_populate.cc",
@@ -235,8 +230,8 @@ basic_populate_sources = [
   "src/common/ops/populate/eltwise_populate.cc",
   "src/common/ops/populate/embedding_lookup_populate.cc",
   "src/common/ops/populate/erf_populate.cc",
-  "src/common/ops/populate/expand_dims_populate.cc",
   "src/common/ops/populate/exp_populate.cc",
+  "src/common/ops/populate/expand_dims_populate.cc",
   "src/common/ops/populate/fill_populate.cc",
   "src/common/ops/populate/flatten_populate.cc",
   "src/common/ops/populate/full_connection_populate.cc",
@@ -265,12 +260,12 @@ basic_populate_sources = [
   "src/common/ops/populate/nonzero_populate.cc",
   "src/common/ops/populate/one_hot_populate.cc",
   "src/common/ops/populate/oneslike_populate.cc",
+  "src/common/ops/populate/p_relu_populate.cc",
   "src/common/ops/populate/pad_populate.cc",
   "src/common/ops/populate/partial_populate.cc",
   "src/common/ops/populate/pooling_populate.cc",
   "src/common/ops/populate/populate_register.cc",
   "src/common/ops/populate/power_populate.cc",
-  "src/common/ops/populate/p_relu_populate.cc",
   "src/common/ops/populate/prior_box_populate.cc",
   "src/common/ops/populate/quant_dtype_cast_populate.cc",
   "src/common/ops/populate/ragged_range_populate.cc",
@@ -348,12 +343,11 @@ all_ops_sources += control_populate_sources
 all_sources = all_lite_sources
 all_sources += all_ops_sources
 
-missing_sources = [
-    "src/extendrt/mindir_loader/model_loader.cc",
-]
+missing_sources = [ "src/extendrt/mindir_loader/model_loader.cc" ]
 
 all_sources += missing_sources
 SUPPORT_NNRT = false
+
 # currently, only arm/arm64 real machine support nnrt
 if (is_standard_system) {
   if ((target_cpu == "arm" || target_cpu == "arm64") && !is_emulator) {
@@ -362,7 +356,7 @@ if (is_standard_system) {
 }
 
 config("link_option_lto") {
-  ldflags = ["-Wl,--lto-O0"]
+  ldflags = [ "-Wl,--lto-O0" ]
 }
 
 config("mindspore_lib_include") {
@@ -387,10 +381,10 @@ config("mindspore_lib_include") {
 ohos_shared_library("mindspore_lib") {
   branch_protector_ret = "pac_ret"
   deps = [
-    "src/litert/kernel/cpu/nnacl_c/:nnacl_obj",
     "../mindspore/mindspore/core/mindrt/:mindrt_obj",
-    "src/litert/kernel/cpu/:cpu_kernel_obj",
     "src/common/:lite_common_mid_obj",
+    "src/litert/kernel/cpu/:cpu_kernel_obj",
+    "src/litert/kernel/cpu/nnacl_c/:nnacl_obj",
   ]
 
   sources = all_sources
@@ -420,7 +414,7 @@ ohos_shared_library("mindspore_lib") {
     "PRIMITIVE_WRITEABLE",
     "RUNTIME_PASS_CLIP",
     "ENABLE_MULTI_LAYOUT",
-    "VERSION_STR=\"2.7.0\"",
+    "VERSION_STR=\"2.10.0\"",
   ]
 
   if (is_standard_system) {
@@ -462,14 +456,15 @@ ohos_shared_library("mindspore_lib") {
   external_deps = [
     "bounds_checking_function:libsec_shared",
     "flatbuffers:libflatbuffers_static",
+    "json:nlohmann_json_static",
     ohos_hilog_dep,
   ]
   if (is_standard_system) {
     remove_configs = [ "//build/config/compiler:no_rtti" ]
     external_deps += [
-      "qos_manager:qos",
       "ipc:ipc_single",
       "qos_manager:concurrent_task_client",
+      "qos_manager:qos",
     ]
   }
 
@@ -481,18 +476,18 @@ ohos_shared_library("mindspore_lib") {
     if (mindspore_feature_nnrt_metagraph) {
       defines += [ "SUPPORT_NNRT_METAGRAPH" ]
       sources += [
-        "src/litert/delegate/nnrt/hiai_foundation_wrapper.cc",
         "src/litert/cache_session.cc",
+        "src/litert/delegate/nnrt/hiai_foundation_wrapper.cc",
       ]
       print("enabled feature: mindspore_feature_nnrt_metagraph")
     }
 
     sources += [
       "src/litert/delegate/nnrt/checker/primitive_check.cc",
+      "src/litert/delegate/nnrt/extension_options_parser.cc",
+      "src/litert/delegate/nnrt/nnrt_allocator.cc",
       "src/litert/delegate/nnrt/nnrt_delegate.cc",
       "src/litert/delegate/nnrt/nnrt_model_kernel.cc",
-      "src/litert/delegate/nnrt/nnrt_allocator.cc",
-      "src/litert/delegate/nnrt/extension_options_parser.cc",
       "src/litert/delegate/nnrt/nnrt_utils.cc",
       "src/litert/delegate/nnrt/nnrt_wrapper.cc",
     ]
@@ -504,7 +499,6 @@ ohos_shared_library("mindspore_lib") {
     ]
     deps += [ "mindir:mindir_lib" ]
     defines += [ "SUPPORT_NNRT" ]
-
   }
   defines += [ "MSLITE_ENABLE_EXPERIMENTAL_KERNEL" ]
   defines += [ "SUPPORT_TRAIN" ]
@@ -516,7 +510,7 @@ ohos_shared_library("mindspore_lib") {
     "-Wno-macro-redefined",
     "-Wno-constant-conversion",
     "-Oz",
-    "-flto=thin"
+    "-flto=thin",
   ]
   if (is_small_system) {
     cflags_cc += [ "-fPIC" ]
@@ -556,7 +550,7 @@ ohos_shared_library("mindspore_ndk") {
     "PRIMITIVE_WRITEABLE",
     "RUNTIME_PASS_CLIP",
     "ENABLE_MULTI_LAYOUT",
-    "VERSION_STR=\"2.7.0\"",
+    "VERSION_STR=\"2.10.0\"",
   ]
 
   if (is_standard_system) {
@@ -569,10 +563,7 @@ ohos_shared_library("mindspore_ndk") {
   ]
 
   if (SUPPORT_NNRT) {
-
-    defines += [
-      "SUPPORT_NNRT",
-    ]
+    defines += [ "SUPPORT_NNRT" ]
     if (mindspore_feature_nnrt_metagraph) {
       defines += [ "SUPPORT_NNRT_METAGRAPH" ]
       print("enabled feature: mindspore_feature_nnrt_metagraph")
@@ -592,7 +583,10 @@ ohos_shared_library("mindspore_ndk") {
 
   output_name = "libmindspore_lite_ndk"
   output_extension = "so"
-  innerapi_tags = [ "ndk", "llndk" ]
+  innerapi_tags = [
+    "ndk",
+    "llndk",
+  ]
   cflags_cc = [
     "-Wno-ignored-qualifiers",
     "-Wunused-private-field",
@@ -601,7 +595,7 @@ ohos_shared_library("mindspore_ndk") {
     "-Wno-macro-redefined",
     "-Wno-constant-conversion",
     "-Oz",
-    "-flto=thin"
+    "-flto=thin",
   ]
   if (is_small_system) {
     cflags_cc += [ "-fPIC" ]
@@ -615,41 +609,42 @@ all_train_sources = [
   # ${API_TRAIN_SRC} is empty.
   # ${TRAIN_SRC_WITH_MD} is empty.
   "src/common/quant_utils.cc",
+  "src/common/storage.cc",
   "src/litert/cxx_api/metrics/accuracy.cc",
+  "src/litert/cxx_api/train/converters.cc",
   "src/litert/cxx_api/train/model_build.cc",
   "src/litert/cxx_api/train/model_build_impl.cc",
-  "src/litert/cxx_api/train/converters.cc",
   "src/litert/cxx_api/train/train_support.cc",
-  "src/train/train_populate_parameter.cc",
-  "src/train/train_session.cc",
-  "src/train/graph_fusion.cc",
+  "src/train/accuracy_metrics.cc",
+
+  #  "src/train/accuracy_monitor.cc", # depends on minddata header, not compiled
+  "src/train/classification_train_accuracy_monitor.cc",
   "src/train/graph_dropout.cc",
-  "src/train/transfer_session.cc",
-  "src/train/train_utils.cc",
+  "src/train/graph_fusion.cc",
   "src/train/loss_monitor.cc",
   "src/train/lr_scheduler.cc",
-  "src/train/accuracy_metrics.cc",
-#  "src/train/accuracy_monitor.cc", # depends on minddata header, not compiled
-  "src/train/classification_train_accuracy_monitor.cc",
-  "src/train/train_export.cc",
   "src/train/opt_allocator.cc",
   "src/train/optimizer/common/fusion_utils.cc",
+  "src/train/optimizer/fusion/gru_fusion_pass.cc",
   "src/train/optimizer/fusion/matmul_activation_fusion_pass.cc",
   "src/train/optimizer/fusion/matmul_add_fusion_pass.cc",
   "src/train/optimizer/fusion/matmul_matmul_add_fusion_pass.cc",
   "src/train/optimizer/fusion/remove_redundant_tensor.cc",
   "src/train/optimizer/fusion/reshape_gather_reshape_fusion_pass.cc",
-  "src/train/optimizer/fusion/gru_fusion_pass.cc",
-  "src/common/storage.cc",
-  "tools/converter/optimizer.cc",
-  "tools/converter/legacy_optimizer/fusion/fusion_pass.cc",
-  "tools/converter/legacy_optimizer/fusion/fusion_pattern.cc",
+  "src/train/train_export.cc",
+  "src/train/train_populate_parameter.cc",
+  "src/train/train_session.cc",
+  "src/train/train_utils.cc",
+  "src/train/transfer_session.cc",
   "tools/common/meta_graph_utils.cc",
   "tools/common/statistic_utils.cc",
+  "tools/converter/legacy_optimizer/fusion/fusion_pass.cc",
+  "tools/converter/legacy_optimizer/fusion/fusion_pattern.cc",
   "tools/converter/legacy_optimizer/fusion/matmul_biasadd_fusion_pass.cc",
   "tools/converter/legacy_optimizer/graph/dropout_node_remove_pass.cc",
   "tools/converter/legacy_optimizer/graph/isolated_node_remove_pass.cc",
   "tools/converter/legacy_optimizer/graph/subgraph_node_pass.cc",
+  "tools/converter/optimizer.cc",
 ]
 
 fp16_train_kernel_sources = [
@@ -666,7 +661,6 @@ fp16_train_kernel_sources = [
   "src/litert/kernel/cpu/fp16_grad/pooling_fp16_grad.cc",
   "src/litert/kernel/cpu/fp16_grad/resize_fp16_grad.cc",
   "src/litert/kernel/cpu/fp16_grad/strided_slice_fp16_grad.cc",
-  "src/litert/kernel/cpu/fp16_grad/unsorted_segment_sum_fp16.cc",
 ]
 
 fp32_train_kernel_sources = [
@@ -678,6 +672,8 @@ fp32_train_kernel_sources = [
   "src/litert/kernel/cpu/fp32_grad/arithmetic_self_grad.cc",
   "src/litert/kernel/cpu/fp32_grad/assign.cc",
   "src/litert/kernel/cpu/fp32_grad/bias_grad.cc",
+  "src/litert/kernel/cpu/fp32_grad/binary_cross_entropy.cc",
+  "src/litert/kernel/cpu/fp32_grad/binary_cross_entropy_grad.cc",
   "src/litert/kernel/cpu/fp32_grad/bn_grad.cc",
   "src/litert/kernel/cpu/fp32_grad/convolution.cc",
   "src/litert/kernel/cpu/fp32_grad/convolution_grad_filter.cc",
@@ -704,9 +700,6 @@ fp32_train_kernel_sources = [
   "src/litert/kernel/cpu/fp32_grad/softmax_grad.cc",
   "src/litert/kernel/cpu/fp32_grad/sparse_softmax_cross_entropy_with_logits.cc",
   "src/litert/kernel/cpu/fp32_grad/strided_slice_grad.cc",
-  "src/litert/kernel/cpu/fp32_grad/unsorted_segment_sum.cc",
-  "src/litert/kernel/cpu/fp32_grad/binary_cross_entropy.cc",
-  "src/litert/kernel/cpu/fp32_grad/binary_cross_entropy_grad.cc",
 ]
 
 #all_train_sources += fp16_train_kernel_sources
@@ -714,64 +707,62 @@ not_needed(fp16_train_kernel_sources)
 all_train_sources += fp32_train_kernel_sources
 
 if (is_standard_system) {
-ohos_shared_library("mindspore_train_lib") {
-  branch_protector_ret = "pac_ret"
-  deps = [
-    ":mindspore_lib",
-  ]
+  ohos_shared_library("mindspore_train_lib") {
+    branch_protector_ret = "pac_ret"
+    deps = [ ":mindspore_lib" ]
 
-  sources = all_train_sources
+    sources = all_train_sources
 
-  include_dirs = [
-    "./",
-    "../",
-    "../../",
-    "../core",
-    "src",
-    "src/c_api/",
-    "src/train/",
-    "src/litert/kernel/cpu/",
-    "../mindspore/mindspore/core/mindrt/",
-    "../mindspore/mindspore/core/mindrt/include/",
-    "../../third_party/",
-    "./schema/",
-    "../mindspore/mindspore/core/include/"
-  ]
-
-  defines = [
-    "ENABLE_MINDRT",
-    "MS_COMPILE_OHOS",
-    "PRIMITIVE_WRITEABLE",
-    "VERSION_STR=\"2.7.0\"",
-  ]
-
-  if (target_cpu == "arm") {
-    defines += [
-      "ENABLE_ARM",
-      "ENABLE_ARM32",
-      "ENABLE_NEON",
+    include_dirs = [
+      "./",
+      "../",
+      "../../",
+      "../core",
+      "src",
+      "src/c_api/",
+      "src/train/",
+      "src/litert/kernel/cpu/",
+      "../mindspore/mindspore/core/mindrt/",
+      "../mindspore/mindspore/core/mindrt/include/",
+      "../../third_party/",
+      "./schema/",
+      "../mindspore/mindspore/core/include/",
     ]
-  } else if (target_cpu == "arm64") {
-    defines += [
-      "ENABLE_ARM",
-      "ENABLE_ARM64",
-      "ENABLE_NEON",
-      "ENABLE_FP16",
-      "USE_OPENCL_WRAPPER",
-      "MS_OPENCL_PROFILE=false",
-      "CL_TARGET_OPENCL_VERSION=200",
-      "CL_HPP_TARGET_OPENCL_VERSION=120",
-      "CL_HPP_MINIMUM_OPENCL_VERSION=120",
+
+    defines = [
+      "ENABLE_MINDRT",
+      "MS_COMPILE_OHOS",
+      "PRIMITIVE_WRITEABLE",
+      "VERSION_STR=\"2.10.0\"",
     ]
-  }
-  configs = [
-    ":mindspore_api",
-    ":disable_android",
-    ":train_kernel_option",
-    ":secure_option",
-    ":link_option_lto",
-    ":train_size_optimization",
-  ]
+
+    if (target_cpu == "arm") {
+      defines += [
+        "ENABLE_ARM",
+        "ENABLE_ARM32",
+        "ENABLE_NEON",
+      ]
+    } else if (target_cpu == "arm64") {
+      defines += [
+        "ENABLE_ARM",
+        "ENABLE_ARM64",
+        "ENABLE_NEON",
+        "ENABLE_FP16",
+        "USE_OPENCL_WRAPPER",
+        "MS_OPENCL_PROFILE=false",
+        "CL_TARGET_OPENCL_VERSION=200",
+        "CL_HPP_TARGET_OPENCL_VERSION=120",
+        "CL_HPP_MINIMUM_OPENCL_VERSION=120",
+      ]
+    }
+    configs = [
+      ":mindspore_api",
+      ":disable_android",
+      ":train_kernel_option",
+      ":secure_option",
+      ":link_option_lto",
+      ":train_size_optimization",
+    ]
 
     sanitize = {
       cfi = true
@@ -781,9 +772,9 @@ ohos_shared_library("mindspore_train_lib") {
 
     remove_configs = [ "//build/config/compiler:no_rtti" ]
     external_deps = [
-      "hilog:libhilog",
-      "flatbuffers:libflatbuffers_static",
       "bounds_checking_function:libsec_shared",
+      "flatbuffers:libflatbuffers_static",
+      "hilog:libhilog",
     ]
     innerapi_tags = [ "platformsdk" ]
     output_name = "libmindspore-lite-train"
@@ -797,7 +788,7 @@ ohos_shared_library("mindspore_train_lib") {
       "-Wno-macro-redefined",
       "-Wno-constant-conversion",
       "-Oz",
-      "-flto=thin"
+      "-flto=thin",
     ]
     part_name = "mindspore"
     subsystem_name = "thirdparty"
@@ -810,11 +801,11 @@ config("opencl_option") {
 }
 
 config("mindspore_api") {
-  include_dirs = [ 
-  "../",
-  "../include/",
-  "../include/c_api"
-   ]
+  include_dirs = [
+    "../",
+    "../include/",
+    "../include/c_api",
+  ]
 }
 
 config("disable_android") {
@@ -828,9 +819,7 @@ config("disable_android") {
     "-U__ANDROID__",
     "-U__ANDROID_API__",
   ]
-  ldflags = [
-    "-Wl,--no-as-needed",
-  ]
+  ldflags = [ "-Wl,--no-as-needed" ]
 }
 
 config("secure_option") {
@@ -845,15 +834,12 @@ config("train_kernel_option") {
 }
 
 config("train_size_optimization") {
-  cflags_cc = [
-    "-fno-unwind-tables",
-  ]
-  ldflags = [
-    "-Wl,--strip-all",
-  ]
+  cflags_cc = [ "-fno-unwind-tables" ]
+  ldflags = [ "-Wl,--strip-all" ]
 }
 
-# nnacl 汇编编译选项：board_arch 来自 device config.gni，未设置时默认 armv8.2-a
+# nnacl 汇编编译选项：board_arch 来自 device
+# config.gni，未设置时默认 armv8.2-a
 config("nnacl_asm_config") {
   if (is_small_system && target_cpu == "arm64") {
     if (board_arch == "") {
@@ -861,8 +847,6 @@ config("nnacl_asm_config") {
     } else {
       _arch = board_arch
     }
-    asmflags = [
-      "-march=${_arch}+fp16+dotprod",
-    ]
+    asmflags = [ "-march=${_arch}+fp16+dotprod" ]
   }
 }

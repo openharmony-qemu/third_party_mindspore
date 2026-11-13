@@ -30,7 +30,7 @@
 #include "ir/dtype/type.h"
 #include "ir/primitive.h"
 #include "mindapi/helper.h"
-#include "mindspore/ops/op_def/other_ops.h"
+#include "primitive/other_ops.h"
 #include "mindspore/ops/ops_utils/op_utils.h"
 #include "ops/primitive_c.h"
 #include "utils/check_convert_utils.h"
@@ -141,13 +141,7 @@ class AlltoAllVCInfer : public abstract::OpInferBase {
                               << ".";
     }
     // flag to check different valid types on ascend
-    auto is_ascend = (context_ptr->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kAscendDevice);
-
-    if (!is_ascend) {
-      (void)CheckAndConvertUtils::CheckTypeValid("x", x_type, common_valid_types_with_bool, prim_name);
-    } else {
-      (void)CheckAndConvertUtils::CheckTypeValid("x", x_type, common_valid_types, prim_name);
-    }
+    (void)CheckAndConvertUtils::CheckTypeValid("x", x_type, comm_ops_valid_types_with_bool, prim_name);
     MS_EXCEPTION_IF_NULL(input_args[kIndex1]);
     auto list_type = input_args[kIndex1]->GetType();
     MS_EXCEPTION_IF_NULL(list_type);

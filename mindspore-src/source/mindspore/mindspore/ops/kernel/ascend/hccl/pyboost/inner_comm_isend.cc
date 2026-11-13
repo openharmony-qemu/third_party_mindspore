@@ -18,11 +18,11 @@
 
 #include <memory>
 #include <string>
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "kernel/ascend/hccl/hcom_util.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
-#include "include/backend/distributed/collective/collective_manager.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 
 namespace mindspore {
 namespace kernel {
@@ -32,13 +32,12 @@ void InnerCommIsendAscendCustomize(const std::shared_ptr<OpRunner> &op, const Te
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, input_tensor);
 
   op->set_outputs({input_tensor});
-  op->CreateOutputSimpleInfo();
 
   auto run_func = [op, input_tensor, dst, group]() {
     auto device_context = op->device_context();
 
     // Malloc for input tensors
-    PyBoostUtils::MallocOpInputs(device_context, input_tensor);
+    PyBoostUtils::MallocOpInputsWithStream(device_context, kDefaultStreamIndex, input_tensor);
 
     auto dst_imm = GetValue<int64_t>(dst);
 
@@ -58,6 +57,8 @@ void InnerCommIsendAscendCustomize(const std::shared_ptr<OpRunner> &op, const Te
     auto post_func = [device_context, input_tensor, op](const DeviceEventPtr &event, size_t comm_stream_id) {
       runtime::DeviceAddressUtils::ProcessCrossStreamAddressWithEvent(op->primitive()->name(), device_context,
                                                                       comm_stream_id, event, input_tensor);
+      auto comm_handle = op->comm_handle();
+      comm_handle->UpdateMemoryStreamId(input_tensor);
     };
     CommonCommAscendFunc(op, input_tensor, group, launch_func, post_func, dst_imm);
   };

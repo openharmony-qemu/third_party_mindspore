@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 #include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/kernel_packet/kernel_packet_kernel_mod.h"
-
+#include <utility>
+#include <vector>
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -24,16 +25,15 @@
 #include "ir/anf.h"
 #include "utils/ms_context.h"
 #include "include/runtime/hardware_abstract/kernel_base/common_utils.h"
-#include "include/common/utils/convert_utils.h"
-#include "include/common/utils/anfalgo.h"
-#include "symbolic_shape/utils.h"
+#include "utils/convert_utils.h"
+#include "include/utils/anfalgo.h"
 #include "abstract/abstract_value.h"
 #include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/kernel_packet/kernel_packet_infer_functor.h"
 #include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/kernel_packet/kernel_packet_engine.h"
-#include "runtime/hardware_abstract/device_context/device_context.h"
+#include "include/runtime/hardware_abstract/device_context/device_context.h"
 #include "include/runtime/hardware_abstract/kernel_base/kernel_info.h"
 #include "include/runtime/hardware_abstract/kernel_base/kernel.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 
 namespace mindspore::kernel {
 namespace {
@@ -184,15 +184,8 @@ int KernelPacketKernelMod::Resize(const std::vector<KernelTensor *> &inputs,
       MS_LOG(DEBUG) << "Inner input " << i << " is host value: " << host_value_cache_[i]->ToString()
                     << ". Its shape is " << shape->ToString() << ", the type is " << ori->GetType();
       std::string device_name = MsContext::GetInstance()->get_param<std::string>(MS_CTX_DEVICE_TARGET);
-      uint32_t device_id = MsContext::GetInstance()->get_param<uint32_t>(MS_CTX_DEVICE_ID);
-
-      device::DeviceContextKey host_key = {device::GetDeviceTypeByName(device_name), device_id};
-      device::DeviceContext *host_context =
-        device::DeviceContextManager::GetInstance().GetOrCreateDeviceContext(host_key);
-      MS_EXCEPTION_IF_NULL(host_context);
-      MS_EXCEPTION_IF_NULL(host_context->device_res_manager_);
-      auto device_address = host_context->device_res_manager_->CreateDeviceAddress();
-      inputs_cache_[i] = std::make_shared<KernelTensor>(device_address, shape, ori->GetType(), kValueAny);
+      auto device_address = std::make_shared<device::DeviceAddress>(device::GetDeviceTypeByName(device_name));
+      inputs_cache_[i] = std::make_shared<KernelTensor>(device_address, nullptr, shape, ori->GetType(), kValueAny);
       if (inputs_cache_[i]->user_data() == nullptr) {
         inputs_cache_[i]->set_user_data(std::make_shared<UserData>());
       }
@@ -286,7 +279,7 @@ KernelPacketKernelMod::AddressArgs KernelPacketKernelMod::GetLaunchArgs(const st
       res_inputs[i] = inputs_cache_[i].get();
     }
   }
-  MS_LOG(DEBUG) << "Worspaces size: " << workspaces.size();
+  MS_LOG(DEBUG) << "Workspaces size: " << workspaces.size();
   MS_LOG(DEBUG) << "input_workspace_map_ size: " << input_workspace_map_.size();
   std::vector<KernelTensor *> res_workspace(workspaces.begin() + input_workspace_map_.size(), workspaces.end());
   return {res_inputs, res_workspace};

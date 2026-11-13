@@ -19,7 +19,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "kernel/ascend/hccl/hcom_util.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
@@ -31,17 +31,20 @@ namespace kernel {
 namespace pyboost {
 void DistCommAllGatherAscendCustomize(const std::shared_ptr<OpRunner> &op, const ValueTuplePtr &gather_list,
                                       const TensorPtr &input_tensor, const Int64ImmPtr &rank_size,
-                                      const StringImmPtr &group) {
-  OpRunner::InferOpOutput(op, gather_list, input_tensor, rank_size, group);
+                                      const StringImmPtr &group, const BoolImmPtr &async_op) {
+  OpRunner::InferOpOutput(op, gather_list, input_tensor, rank_size, group, async_op);
 
   std::vector<TensorPtr> gather_tensors = ConvertValueTupleToVector<TensorPtr>(gather_list);
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, gather_tensors, input_tensor);
   PyBoostUtils::PrepareOpOutputs(op->device_context(), kDefaultStreamIndex, op->outputs());
   auto rank_size_imm = GetValue<int64_t>(rank_size);
+
+  const bool is_async_op = GetValue<bool>(async_op);
+
   auto run_func = [op, gather_tensors, input_tensor, group, rank_size_imm]() {
-    PyBoostUtils::MallocOpInputs(op->device_context(), input_tensor);
-    PyBoostUtils::MallocOpOutputs(op->device_context(), gather_tensors);
-    PyBoostUtils::MallocOpOutputs(op->device_context(), op->outputs());
+    PyBoostUtils::MallocOpInputsWithStream(op->device_context(), kDefaultStreamIndex, input_tensor);
+    PyBoostUtils::MallocOpOutputsWithStream(op->device_context(), kDefaultStreamIndex, gather_tensors);
+    PyBoostUtils::MallocOpOutputsWithStream(op->device_context(), kDefaultStreamIndex, op->outputs());
     auto [hccl_count, hccl_data_type] = HcomUtil::GetHcclCountAndTypeFromTensor(op->primitive(), input_tensor);
 
     const auto &op_name = op->primitive()->name();
@@ -119,10 +122,16 @@ void DistCommAllGatherAscendCustomize(const std::shared_ptr<OpRunner> &op, const
       runtime::DeviceAddressUtils::ProcessCrossStreamAddressWithEvent(op->primitive()->name(), op->device_context(),
                                                                       comm_stream_id, event, input_tensor,
                                                                       op->output(0), gather_tensors);
+      auto comm_handle = op->comm_handle();
+      comm_handle->UpdateMemoryStreamId(input_tensor, op->output(0), gather_tensors);
     };
     CommonCommAscendFunc(op, input_tensor, group, launch_func, post_func);
   };
   CommonCommRunTask(run_func);
+
+  if (!is_async_op) {
+    op->comm_handle()->Wait();
+  }
 }
 
 }  // namespace pyboost

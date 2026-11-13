@@ -15,42 +15,23 @@
  */
 
 #include "coder/opcoders/nnacl/fp32/tile_fp32_coder.h"
-#include <string>
-#include <type_traits>
 #include "coder/opcoders/serializers/nnacl_serializer/nnacl_fp32_serializer.h"
 #include "coder/opcoders/file_collector.h"
 
 using mindspore::schema::PrimitiveType_TileFusion;
 
 namespace mindspore::lite::micro::nnacl {
-void TileFP32Coder::ComputeStrides(const int *shape, int *strides, int ndim) const {
-  int stride = 1;
-  for (int i = ndim - 1; i >= 0; i--) {
-    strides[i] = stride;
-    stride *= shape[i];
-  }
-}
 
-int TileFP32Coder::Resize() {
-  for (int i = 0; i < tile_struct_.in_dim_; ++i) {
-    tile_struct_.in_shape_[i] = input_tensor_->shape().at(i);
-    tile_struct_.out_shape_[i] = output_tensor_->shape().at(i);
-  }
-  ComputeStrides(tile_struct_.in_shape_, tile_struct_.in_strides_, tile_struct_.in_dim_);
-  ComputeStrides(tile_struct_.out_shape_, tile_struct_.out_strides_, tile_struct_.in_dim_);
-  return RET_OK;
-}
-
-int TileFP32Coder::Prepare(CoderContext *const context) { return Resize(); }
+int TileFP32Coder::Prepare(CoderContext *const context) { return TileBaseCoder::Resize(); }
 
 int TileFP32Coder::DoCode(CoderContext *const context) {
   // generate code .h .c
   Collect(context,
           {
-            "nnacl_c/fp32/tile.h",
+            "nnacl_c/base/tile_base.h",
           },
           {
-            "nnacl_c/fp32/tile.c",
+            "tile_base.c",
           });
 
   NNaclFp32Serializer code;

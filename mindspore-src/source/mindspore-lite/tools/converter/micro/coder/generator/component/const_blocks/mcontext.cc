@@ -130,11 +130,15 @@ OH_AI_ContextHandle OH_AI_ContextCreate() {
 }
 
 void OH_AI_ContextDestroy(OH_AI_ContextHandle *context) {
+  if (context == NULL) {
+    return;
+  }
   MicroContext *micro_context = (MicroContext *)(*context);
   if (micro_context) {
     free(micro_context);
     micro_context = NULL;
   }
+  *context = NULL;
 }
 
 void OH_AI_ContextSetThreadNum(OH_AI_ContextHandle context, int32_t thread_num) {
@@ -199,6 +203,7 @@ void OH_AI_ContextDestroy(OH_AI_ContextHandle *context) {
     free(micro_context);
     micro_context = NULL;
   }
+  *context = NULL;
 }
 
 void OH_AI_ContextSetThreadNum(OH_AI_ContextHandle context, int32_t thread_num) {

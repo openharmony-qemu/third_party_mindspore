@@ -50,6 +50,18 @@ export MSLITE_OPST_PATH=${cur_path}
 fail_not_return="OFF"
 level=${level:-"level0"}
 
+
+# [mslite_large_model_inference_arm_ascend910B]
+if [[ $backend == "all" || $backend == "mslite_large_model_inference_arm_ascend910B" ]]; then
+  echo "Run model in Atlas 800I A2 .."
+  sh ${cur_path}/scripts/ascend/run_cloud_arm_a2.sh -r ${release_path} -m ${models_path} -e ${backend} -l ${level} -d ${device_id}
+  ascend_status=$?
+  if [[ ${ascend_status} -ne 0 ]]; then
+    echo "Run ${backend} failed"
+    exit 1
+  fi
+fi
+
 if [[ $backend == "all" || $backend == "arm64_cpu" || $backend == "arm64_tflite" || $backend == "arm64_mindir" || \
       $backend == "arm64_tf" || $backend == "arm64_caffe" || $backend == "arm64_onnx" || $backend == "arm64_quant" ]]; then
     sh $cur_path/scripts/run_benchmark_arm64.sh -r $release_path -m $models_path -d $device_id -e $backend -l $level -p $fail_not_return
@@ -189,20 +201,11 @@ if [[ $backend == "all" || $backend == "arm64_cpu_cropping" ]]; then
     fi
 fi
 
-if [[ $backend == "all" || $backend == "x86_gpu" ]]; then
-    sh $cur_path/scripts/run_benchmark_tensorrt.sh -r $release_path -m $models_path -d $device_id -e $backend -l $level
-    tensorrt_status=$?
-    if [[ $tensorrt_status -ne 0 ]]; then
-      echo "Run x86 tensorrt gpu failed"
-      exit 1
-    fi
-fi
-
 if [[ $backend == "all" || $backend =~ "x86_ascend310" || $backend =~ "x86_ascend710" || $backend =~ "arm_ascend310" ||
       $backend =~ "ascend310_ge" ]]; then
     sh $cur_path/scripts/ascend/run_ascend.sh -r $release_path -m $models_path -d $device_id -e $backend -l $level -p $fail_not_return
     ascend_status=$?
-    if [[ ascend_status -ne 0 ]]; then
+    if [[ ${ascend_status} -ne 0 ]]; then
       echo "Run ${backend} failed"
       exit 1
     fi
@@ -213,24 +216,6 @@ if [[ $backend == "all" || $backend == "server_inference_x86" || $backend == "se
     server_inference_status=$?
     if [[ server_inference_status -ne 0 ]]; then
       echo "Run server inference failed"
-      exit 1
-    fi
-fi
-
-if [[ $backend == "all" || $backend == "server_inference_x86_gpu" ]]; then
-    sh $cur_path/scripts/run_benchmark_server_inference_tensorrt.sh -r $release_path -m $models_path -d $device_id -e $backend -l $level
-    server_inference_gpu_status=$?
-    if [[ server_inference_gpu_status -ne 0 ]]; then
-      echo "Run server inference gpu failed"
-      exit 1
-    fi
-fi
-
-if [[ $backend == "all" || $backend == "server_inference_x86_cloud_gpu" ]]; then
-    sh $cur_path/scripts/run_benchmark_server_inference_tensorrt_cloud.sh -r $release_path -m $models_path -d $device_id -e $backend -l $level
-    server_inference_gpu_status=$?
-    if [[ server_inference_gpu_status -ne 0 ]]; then
-      echo "Run server inference gpu failed"
       exit 1
     fi
 fi
@@ -278,37 +263,10 @@ if [[ $backend == "all" || $backend =~ "graph_kernel" ]]; then
     fi
 fi
 
-
-if [[ $backend == "all" || $backend == "mslite_large_model_inference_arm_ascend910B" ]]; then
-  echo "Run large model in ascend910B....."
-  sh $cur_path/scripts/ascend/run_large_models.sh -r $release_path -m $models_path -e $backend -l $level -d $device_id
-  ascend_status=$?
-  if [[ ascend_status -ne 0 ]]; then
-    echo "Run ${backend} failed"
-    exit 1
-  fi
-
-  echo "Run Python ST in ascend910B....."
-  sh $cur_path/scripts/ascend/run_python_api_ascend.sh -r $release_path
-  ascend_status=$?
-  if [[ ascend_status -ne 0 ]]; then
-    echo "Run MSLite Python ST on Arm Ascend failed"
-    exit 1
-  fi
-
-  #echo "Run AKG Cutsom Ops ST in ascend910B....."
-  #sh $cur_path/scripts/ascend/run_akg_custom_ops.sh -r $release_path
-  #ascend_status=$?
-  #if [[ ascend_status -ne 0 ]]; then
-  #  echo "Run AKG Cutsom Ops ST on Arm Ascend failed"
-  #  exit 1
-  #fi
-fi
-
 if [[ $backend == "all" || $backend == "mslite_large_model_cloud_infer" ]]; then
   sh $cur_path/scripts/ascend/run_large_models_cloud_infer.sh -r $release_path -m $models_path -e $backend -l $level
   ascend_status=$?
-  if [[ ascend_status -ne 0 ]]; then
+  if [[ ${ascend_status} -ne 0 ]]; then
     echo "Run ${backend} failed"
     exit 1
   fi

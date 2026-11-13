@@ -218,7 +218,6 @@ std::shared_ptr<AbstractDelegate> Context::get_delegate() const {
   return data_->delegate;
 }
 
-// deprecated
 void Context::SetDelegate(const std::shared_ptr<Delegate> &delegate) {
   if (data_ == nullptr) {
     MS_LOG(ERROR) << "Invalid context.";
@@ -442,20 +441,12 @@ uint32_t GPUDeviceInfo::GetDeviceID() const {
 }
 
 int GPUDeviceInfo::GetRankID() const {
-#ifdef SUPPORT_TENSORRT
-  data_->params[kModelOptionGPURankID] = lite::GetRankID();
-#else
   data_->params[kModelOptionGPURankID] = 0;
-#endif
   return GetValue<int>(data_, kModelOptionGPURankID);
 }
 
 int GPUDeviceInfo::GetGroupSize() const {
-#ifdef SUPPORT_TENSORRT
-  data_->params[kModelOptionGPUGroupSize] = lite::GetGPUGroupSize();
-#else
   data_->params[kModelOptionGPUGroupSize] = 1;
-#endif
   return GetValue<int>(data_, kModelOptionGPUGroupSize);
 }
 
@@ -767,5 +758,21 @@ std::vector<Extension> NNRTDeviceInfo::GetExtensions() const {
     return {};
   }
   return GetValue<std::vector<Extension>>(data_, kModelOptionNNRTExtensions);
+}
+
+void DSPDeviceInfo::SetDeviceID(uint32_t device_id) {
+  if (data_ == nullptr) {
+    MS_LOG(ERROR) << "Invalid context.";
+    return;
+  }
+  data_->params[kModelOptionDeviceID] = device_id;
+}
+
+uint32_t DSPDeviceInfo::GetDeviceID() const {
+  if (data_ == nullptr) {
+    MS_LOG(ERROR) << "Invalid context.";
+    return 0;
+  }
+  return GetValue<uint32_t>(data_, kModelOptionDeviceID);
 }
 }  // namespace mindspore

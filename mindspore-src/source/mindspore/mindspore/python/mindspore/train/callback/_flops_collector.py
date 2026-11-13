@@ -24,7 +24,7 @@ from math import floor
 from mindspore import _checkparam as Validator
 from mindspore import log as logger
 from mindspore.train.callback._callback import Callback
-from mindspore.common.api import flops_collection
+from mindspore.graph.api import flops_collection
 
 from mindspore.communication.management import (create_group, get_group_size,
                                                 get_rank)
@@ -39,7 +39,7 @@ class AllReduceNet(nn.Cell):
     Used to accumulate flops in pipeline parallel.
     """
     def __init__(self, group_name):
-        super(AllReduceNet, self).__init__()
+        super().__init__()
         self.allreduce_sum = P.AllReduce(op=P.ReduceOp.SUM, group=group_name)
         self.add_flags(skip_auto_parallel_compile=True)
 
@@ -57,10 +57,10 @@ class FlopsUtilizationCollector(Callback):
 
     Args:
         data_size (int): How many steps are the intervals between print information each time.
-        computility (int): The peak flops of each compute card. Default: ``1`` .
-        full_flops(bool): Whether to count the full model flops. If set full_flops to False,
+        computility (int, optional): The peak flops of each compute card. Default: ``1`` .
+        full_flops (bool, optional): Whether to count the full model flops. If set full_flops to False,
             FlopsUtilizationCollector would count the shard model flops in each device. Default: ``True`` .
-        enable_ma_collector(bool): Whether to write flops into the log and provide them to tasks
+        enable_ma_collector (bool, optional): Whether to write flops into the log and provide them to tasks
             on the cloud for retrieval. Default: ``False`` .
 
     Raises:
@@ -89,7 +89,7 @@ class FlopsUtilizationCollector(Callback):
         Train per step time: 1.317 ms, mfu:48.59% hfu:48.59%
     """
     def __init__(self, data_size, computility=1, full_flops=True, enable_ma_collector=False):
-        super(FlopsUtilizationCollector, self).__init__()
+        super().__init__()
         self.step_time = time.time()
         self.computility = computility
         self.full_mfu = 0.0
@@ -176,7 +176,7 @@ class FlopsUtilizationCollector(Callback):
             self.shard_hardware_flops, is_dynamic_shape = flops_collection(network.current_phase)
         except Exception as e:
             if self.verbose:
-                raise ValueError("FlopsUtilizationCollector is not supported because {}.".format(e))
+                raise ValueError("FlopsUtilizationCollector is not supported because {}.".format(e)) from e
             logger.info("FlopsUtilizationCollector is not supported because {}.".format(e))
             return False
         if is_dynamic_shape:

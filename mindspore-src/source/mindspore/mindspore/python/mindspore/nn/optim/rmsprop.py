@@ -17,7 +17,7 @@ from __future__ import absolute_import
 
 from mindspore.ops import functional as F, composite as C, operations as P
 from mindspore import _checkparam as validator
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 from mindspore.nn.optim.optimizer import Optimizer
 from mindspore.nn.optim.optimizer import opt_init_args_register
 
@@ -65,7 +65,7 @@ class RMSProp(Optimizer):
         w = w - m_{t+1}
 
     The first equation calculates moving average of the squared gradient for
-    each weight. Then dividing the gradient by :math:`\\sqrt{ms_{t+1} + \\epsilon}`.
+    each weight. Then dividing the gradient by :math:`\\sqrt{s_{t+1} + \\epsilon}`.
 
     If centered is True:
 
@@ -90,6 +90,12 @@ class RMSProp(Optimizer):
     :math:`\\eta` is learning rate, represents `learning_rate`. :math:`\\nabla Q_{i}(w)` is gradients,
     represents `gradients`.
     :math:`t` represents the current step.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `decay`,
+        `learning_rate`, and `epsilon` will be renamed to `alpha`, `lr`, and `eps`,
+        extra parameters will be removed, and the related default values will be
+        adjusted.
 
     Note:
         If parameters are not grouped, the `weight_decay` in optimizer will be applied on the network parameters
@@ -145,7 +151,7 @@ class RMSProp(Optimizer):
             Should be equal to or greater than 0. Default: ``0.0`` .
         epsilon (float, optional): Term added to the denominator to improve numerical stability. Should be greater than
                          0. Default: ``1e-10`` .
-        use_locking (bool, optional):  Whether to enable a lock to protect the updating process of variable tensors.
+        use_locking (bool, optional): Whether to enable a lock to protect the updating process of variable tensors.
             Default: ``False`` .
         centered (bool, optional): If True, gradients are normalized by the estimated variance of the gradient.
             Default: ``False`` .
@@ -173,7 +179,7 @@ class RMSProp(Optimizer):
     Raises:
         TypeError: If `learning_rate` is not one of int, float, Tensor, Iterable, LearningRateSchedule.
         TypeError: If `decay`, `momentum`, `epsilon` or `loss_scale` is not a float.
-        TypeError: If element of `parameters` is neither Parameter nor dict.
+        TypeError: If element of `params` is neither Parameter nor dict.
         TypeError: If `weight_decay` is neither float nor int.
         TypeError: If `use_locking` or `centered` is not a bool.
         ValueError: If `epsilon` is less than or equal to 0.
@@ -187,7 +193,7 @@ class RMSProp(Optimizer):
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.RMSProp(params=net.trainable_params(), learning_rate=0.1)
@@ -212,7 +218,7 @@ class RMSProp(Optimizer):
     @opt_init_args_register
     def __init__(self, params, learning_rate=0.1, decay=0.9, momentum=0.0, epsilon=1e-10,
                  use_locking=False, centered=False, loss_scale=1.0, weight_decay=0.0):
-        super(RMSProp, self).__init__(learning_rate, params, weight_decay, loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale)
         validator.check_value_type("decay", decay, [float], self.cls_name)
         validator.check_non_negative_float(decay, "decay", self.cls_name)
         validator.check_value_type("momentum", momentum, [float], self.cls_name)

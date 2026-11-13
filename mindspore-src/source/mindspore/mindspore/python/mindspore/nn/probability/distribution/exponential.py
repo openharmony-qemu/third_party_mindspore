@@ -146,13 +146,13 @@ class Exponential(Distribution):
         valid_dtype = mstype.float_type
         Validator.check_type_name(
             "dtype", dtype, valid_dtype, type(self).__name__)
-        super(Exponential, self).__init__(seed, dtype, name, param)
+        super().__init__(seed, dtype, name, param)
 
         self._rate = self._add_parameter(rate, 'rate')
         if self.rate is not None:
             check_greater_zero(self.rate, 'rate')
 
-        self.minval = np.finfo(np.float_).tiny
+        self.minval = np.finfo(np.float64).tiny
 
         # ops needed for the class
         self.exp = exp_generic

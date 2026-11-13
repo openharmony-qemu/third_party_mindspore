@@ -20,7 +20,8 @@ from mindspore.ops import composite as C
 from mindspore.ops import functional as F
 from mindspore import _checkparam as validator
 from mindspore.common import Tensor, Parameter, dtype as mstype
-from mindspore.common.api import jit
+from mindspore.common._decorator import deprecated
+from mindspore.graph.api import jit
 from mindspore.nn.optim.optimizer import _grad_scale, Optimizer
 from mindspore.nn.optim.optimizer import opt_init_args_register
 
@@ -52,6 +53,8 @@ def _check_param_value(optimizer, epsilon, coefficient, use_clip, prim_name):
 
 class LARS(Optimizer):
     r"""
+    `mindspore.nn.LARS` is deprecated from version 2.9.0 and will be removed in a future version.
+
     Implements the LARS algorithm.
 
     LARS is an optimization algorithm employing a large batch optimization technique. Refer to paper `LARGE BATCH
@@ -99,14 +102,14 @@ class LARS(Optimizer):
           as same as the `params` in the optimizer.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         >>> import mindspore as ms
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> loss = nn.SoftmaxCrossEntropyWithLogits()
         >>> opt = nn.Momentum(net.trainable_params(), 0.1, 0.9)
@@ -114,10 +117,11 @@ class LARS(Optimizer):
         >>> model = ms.train.Model(net, loss_fn=loss, optimizer=opt_lars, metrics=None)
     """
 
+    @deprecated("2.9.0", None, False)
     @opt_init_args_register
     def __init__(self, optimizer, epsilon=1e-05, coefficient=0.001, use_clip=False,
                  lars_filter=lambda x: 'LayerNorm' not in x.name and 'bias' not in x.name):
-        super(LARS, self).__init__(0.0, [Parameter(Tensor(0.0), name="fake_param")])
+        super().__init__(0.0, [Parameter(Tensor(0.0), name="fake_param")])
         _check_param_value(optimizer, epsilon, coefficient, use_clip, self.cls_name)
         self.opt = optimizer
         self.dynamic_decay_flags = optimizer.dynamic_decay_flags

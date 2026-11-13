@@ -29,19 +29,21 @@ void CodeCMakeNetLibrary(std::ofstream &ofs, const std::unique_ptr<CoderContext>
   for (const std::string &c_file : ctx->c_files()) {
     ofs << "    " << c_file << ".obj\n";
   }
-  for (int i = 0; i <= ctx->GetCurModelIndex(); ++i) {
-    ofs << "    weight" << i << ".c.obj\n"
-        << "    net" << i << ".c.obj\n"
-        << "    model" << i << ".c.obj\n";
+  if (config->target() != kRiscV) {
+    for (int i = 0; i <= ctx->GetCurModelIndex(); ++i) {
+      ofs << "    weight" << i << ".c.o\n"
+          << "    net" << i << ".c.o\n"
+          << "    model" << i << ".c.o\n";
+    }
+    ofs << "    model.c.o\n"
+        << "    context.c.o\n"
+        << "    tensor.c.o\n";
+    if (config->target() != kCortex_M && !config->dynamic_shape()) {
+      ofs << "    allocator.c.o\n";
+    }
   }
-  ofs << "    model.c.obj\n"
-      << "    context.c.obj\n"
-      << "    tensor.c.obj\n";
-  if (config->target() != kCortex_M && !config->dynamic_shape()) {
-    ofs << "    allocator.c.obj\n";
-  }
-  if (config->debug_mode()) {
-    ofs << "    debug_utils.c.obj\n";
+  if (config->target() != kRiscV && config->debug_mode()) {
+    ofs << "    debug_utils.c.o\n";
   }
   if (config->support_parallel()) {
     ofs << "    micro_core_affinity.c.obj\n"

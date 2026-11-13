@@ -23,7 +23,7 @@ import mindspore.nn as nn
 from mindspore import log as logger
 from mindspore._checkparam import check_input_dataset
 from mindspore import _checkparam as Validator
-from mindspore.common.api import _cell_graph_executor as _executor
+from mindspore.graph.api import _cell_graph_executor as _executor
 from mindspore.train.serialization import _calculation_net_size
 from mindspore.dataset.engine.datasets import Dataset
 
@@ -48,22 +48,23 @@ def export(net, *inputs, file_name, input_names=None, output_names=None, export_
         input_names (list, optional): Names to assign to the input nodes of the graph, in order. Default: ``None`` .
         output_names (list, optional): Names to assign to the output nodes of the graph, in order. Default: ``None`` .
         export_params (bool, optional): If false, parameters (weights) will not be exported,
-            parameters will add input nodes as input of the graph. Default: ``True`` .
-        keep_initializers_as_inputs (bool, optional): If True, all the initializers (model parameters/weights) will
-            add as inputs to the graph. This allows modifying any or all weights when running the exported ONNX model.
+            parameters will be added as input nodes to the graph. Default: ``True`` .
+        keep_initializers_as_inputs (bool, optional): If True, all the initializers
+            (model parameters/weights) will be added
+            as inputs to the graph. This allows modifying any or all weights when running the exported ONNX model.
             Default: ``False`` .
-        dynamic_axes (dict[str, dict[int, str]], optional): To specify axes of input tensors as dynamic (at runtime).
+        dynamic_axes (dict[str, dict[int, str]], optional): Specifies axes of input tensors as dynamic (at runtime).
             Default: ``None`` .
 
             - Set a dict with scheme: {input_node_name: {axis_index:axis_name}},
-              for example, {"input1": {0:"batch_size", 1: "seq_len"}, "input2": {{0:"batch_size"}}.
+              for example, {"input1": {0:"batch_size", 1: "seq_len"}, "input2": {0:"batch_size"}}.
             - By default, the shapes of all input tensors in the exported model exactly match those specified in
               `inputs`.
 
     Raises:
         ValueError: If the parameter `net` is not :class:`mindspore.nn.Cell`.
         ValueError: If the parameter `input_names` is not list type.
-        ValueError: If the parameter `output_names` is not list type
+        ValueError: If the parameter `output_names` is not list type.
         ValueError: If the parameter `dynamic_axes` is not dict type.
 
     Examples:
@@ -72,7 +73,7 @@ def export(net, *inputs, file_name, input_names=None, output_names=None, export_
         >>> from mindspore import Tensor
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> input_tensor = Tensor(np.ones([1, 1, 32, 32]).astype(np.float32))
         >>> ms.onnx.export(net, input_tensor, file_name='lenet.onnx', input_names=['input1'], output_names=['output1'])
@@ -89,7 +90,7 @@ def export(net, *inputs, file_name, input_names=None, output_names=None, export_
     Validator.check_isinstance("dynamic_axes", dynamic_axes, dict)
 
     if check_input_dataset(*inputs, dataset_type=Dataset):
-        raise ValueError(f"Can not support dataset as inputs to export ONNX model.")
+        raise ValueError("Can not support dataset as inputs to export ONNX model.")
 
     cell_mode = net.training
     net.set_train(mode=False)

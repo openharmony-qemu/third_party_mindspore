@@ -1,5 +1,5 @@
 /**
- * Copyright 2020 Huawei Technologies Co., Ltd
+ * Copyright 2025 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,7 +25,6 @@
 #include "include/api/types.h"
 #include "include/api/graph.h"
 #include "include/api/context.h"
-#include "include/api/callback/callback.h"
 #include "include/api/cell.h"
 #include "include/api/cfg.h"
 #include "include/api/dual_abi_helper.h"
@@ -51,12 +50,28 @@ class MS_API Model {
   /// \param[in] data_size Define bytes number of model buffer.
   /// \param[in] model_type Define The type of model file. Options: ModelType::kMindIR, ModelType::kMindIR_Lite. Only
   /// ModelType::kMindIR_Lite is valid for Device-side Inference. Cloud-side Inference supports options
-  /// ModelType::kMindIR and ModelType::kMindIR_Lite, but option odelType::kMindIR_Lite will be removed in future
+  /// ModelType::kMindIR and ModelType::kMindIR_Lite, but option ModelType::kMindIR_Lite will be removed in future
   /// iterations. \param[in] model_context Define the context used to store options during execution.
   ///
   /// \return Status. kSuccess: build success, kLiteModelRebuild: build model repeatedly, Other: other types of errors.
   Status Build(const void *model_data, size_t data_size, ModelType model_type,
                const std::shared_ptr<Context> &model_context = nullptr);
+
+  /// \brief Build a model from model buffer so that it can run on a device.
+  ///
+  /// \param[in] model_data Define the buffer read from a model file.
+  /// \param[in] data_size Define bytes number of model buffer.
+  /// \param[in] weight_data Define the buffer read from a weight file.
+  /// \param[in] weight_size Define bytes number of weight buffer.
+  /// \param[in] model_type Define The type of model file. Options: ModelType::kMindIR, ModelType::kMindIR_Lite. Only
+  ///     ModelType::kMindIR_Lite is valid for Device-side Inference. Cloud-side Inference supports options
+  ///     ModelType::kMindIR and ModelType::kMindIR_Lite, but option ModelType::kMindIR_Lite will be removed in future
+  ///     iterations.
+  /// \param[in] model_context Define the context used to store options during execution.
+  ///
+  /// \return Status. kSuccess: build success, kLiteModelRebuild: build model repeatedly, Other: other types of errors.
+  Status Build(const void *model_data, size_t data_size, const void *weight_data, size_t weight_size,
+               ModelType model_type, const std::shared_ptr<Context> &model_context = nullptr);
 
   /// \brief Load and build a model from model buffer so that it can run on a device.
   ///
@@ -69,37 +84,6 @@ class MS_API Model {
   /// \return Status. kSuccess: build success, kLiteModelRebuild: build model repeatedly, Other: other types of errors.
   inline Status Build(const std::string &model_path, ModelType model_type,
                       const std::shared_ptr<Context> &model_context = nullptr);
-  /// \brief Build a model from model buffer so that it can run on a device.
-  ///
-  /// \param[in] model_data Define the buffer read from a model file.
-  /// \param[in] data_size Define bytes number of model buffer.
-  /// \param[in] model_type Define The type of model file. Options: ModelType::kMindIR, ModelType::kMindIR_Lite. Only
-  /// ModelType::kMindIR_Lite is valid for Device-side Inference. Cloud-side Inference supports options
-  /// ModelType::kMindIR and ModelType::kMindIR_Lite, but option odelType::kMindIR_Lite will be removed in future
-  /// iterations. \param[in] model_context Define the context used to store options during execution. \param[in] dec_key
-  /// Define the key used to decrypt the ciphertext model. The key length is 16. \param[in] dec_mode Define the
-  /// decryption mode. Options: AES-GCM. \param[in] cropto_lib_path Define the openssl library path.
-  ///
-  /// \return Status. kSuccess: build success, kLiteModelRebuild: build model repeatedly, Other: other types of errors.
-  inline Status Build(const void *model_data, size_t data_size, ModelType model_type,
-                      const std::shared_ptr<Context> &model_context, const Key &dec_key, const std::string &dec_mode,
-                      const std::string &cropto_lib_path);
-
-  /// \brief Load and build a model from model buffer so that it can run on a device.
-  ///
-  /// \param[in] model_path Define the model path.
-  /// \param[in] model_type Define The type of model file. Options: ModelType::kMindIR, ModelType::kMindIR_Lite. Only
-  /// ModelType::kMindIR_Lite is valid for Device-side Inference. Cloud-side Inference supports options
-  /// ModelType::kMindIR and ModelType::kMindIR_Lite, but option odelType::kMindIR_Lite will be removed in future
-  /// iterations. \param[in] model_context Define the context used to store options during execution. \param[in] dec_key
-  /// Define the key used to decrypt the ciphertext model. The key length is 16. \param[in] dec_mode Define the
-  /// decryption mode. Options: AES-GCM. \param[in] cropto_lib_path Define the openssl library path.
-  ///
-  /// \return Status. kSuccess: build success, kLiteModelRebuild: build model repeatedly, Other: other types of errors.
-  inline Status Build(const std::string &model_path, ModelType model_type,
-                      const std::shared_ptr<Context> &model_context, const Key &dec_key, const std::string &dec_mode,
-                      const std::string &cropto_lib_path);
-
   /// \brief Build a model
   ///
   /// \param[in] graph GraphCell is a derivative of Cell. Cell is not available currently. GraphCell can be constructed
@@ -354,23 +338,6 @@ class MS_API Model {
   /// \return Is Train Mode or not.
   bool GetTrainMode() const;
 
-  /// \brief Performs the training Loop in Train Mode.
-  ///
-  /// \param[in] epochs The number of epoch to run.
-  /// \param[in] ds A smart pointer to MindData Dataset object.
-  /// \param[in] cbs A vector of TrainLoopCallBack objects.
-  ///
-  /// \return Status of operation.
-  Status Train(int epochs, std::shared_ptr<dataset::Dataset> ds, std::vector<TrainCallBack *> cbs);
-
-  /// \brief Performs the training loop over all data in Eval Mode.
-  ///
-  /// \param[in] ds A smart pointer to MindData Dataset object.
-  /// \param[in] cbs A vector of TrainLoopCallBack objects.
-  ///
-  /// \return Status of operation.
-  Status Evaluate(std::shared_ptr<dataset::Dataset> ds, std::vector<TrainCallBack *> cbs);
-
   /// \brief Performs the implication.
   ///
   /// \return the implication of the model.
@@ -399,11 +366,6 @@ class MS_API Model {
   Status UpdateConfig(const std::vector<char> &section, const std::pair<std::vector<char>, std::vector<char>> &config);
   Status Build(const std::vector<char> &model_path, ModelType model_type,
                const std::shared_ptr<Context> &model_context);
-  Status Build(const void *model_data, size_t data_size, ModelType model_type,
-               const std::shared_ptr<Context> &model_context, const Key &dec_key, const std::vector<char> &dec_mode,
-               const std::vector<char> &cropto_lib_path);
-  Status Build(const std::vector<char> &model_path, ModelType model_type, const std::shared_ptr<Context> &model_context,
-               const Key &dec_key, const std::vector<char> &dec_mode, const std::vector<char> &cropto_lib_path);
   std::vector<char> GetModelInfo(const std::vector<char> &key);
   std::shared_ptr<ModelImpl> impl_;
 };
@@ -428,19 +390,6 @@ Status Model::UpdateConfig(const std::string &section, const std::pair<std::stri
   std::pair<std::vector<char>, std::vector<char>> config_pair = {StringToChar(config.first),
                                                                  StringToChar(config.second)};
   return UpdateConfig(StringToChar(section), config_pair);
-}
-
-Status Model::Build(const void *model_data, size_t data_size, ModelType model_type,
-                    const std::shared_ptr<Context> &model_context, const Key &dec_key, const std::string &dec_mode,
-                    const std::string &cropto_lib_path) {
-  return Build(model_data, data_size, model_type, model_context, dec_key, StringToChar(dec_mode),
-               StringToChar(cropto_lib_path));
-}
-
-Status Model::Build(const std::string &model_path, ModelType model_type, const std::shared_ptr<Context> &model_context,
-                    const Key &dec_key, const std::string &dec_mode, const std::string &cropto_lib_path) {
-  return Build(StringToChar(model_path), model_type, model_context, dec_key, StringToChar(dec_mode),
-               StringToChar(cropto_lib_path));
 }
 
 Status Model::Build(const std::string &model_path, ModelType model_type,

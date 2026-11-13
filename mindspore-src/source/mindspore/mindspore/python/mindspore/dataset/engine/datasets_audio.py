@@ -48,8 +48,8 @@ class CMUArcticDataset(MappableDataset, AudioBaseDataset):
             ``'awb'``, ``'axb'``, ``'bdl'``, ``'clb'``, ``'eey'``, ``'fem'``, ``'gka'``, ``'jmk'``,
             ``'ksp'``, ``'ljm'``, ``'lnh'``, ``'rms'``, ``'rxr'``, ``'slp'`` or ``'slt'``.
             Default: ``None``, means ``'aew'``.
-        num_samples (int, optional): The number of audio to be included in the dataset.
-            Default: ``None``, will read all audio.
+        num_samples (int, optional): The number of audio files to be included in the dataset.
+            Default: ``None``, will read all audio files.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None``, will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
@@ -100,9 +100,9 @@ class CMUArcticDataset(MappableDataset, AudioBaseDataset):
 
     About CMUArctic dataset:
 
-    The CMU Arctic databases are designed for the purpose of speech synthesis research.
+    The CMU Arctic databases are designed for speech synthesis research.
     These single speaker speech databases have been carefully recorded under studio conditions
-    and consist of approximately 1200 phonetically balanced English utterances. In addition to wavefiles,
+    and consist of approximately 1200 phonetically balanced English utterances. In addition to wave files,
     the databases provide complete support for the Festival Speech Synthesis System, including pre-built
     voices that may be used as is. The entire package is distributed as free software, without restriction
     on commercial or non-commercial use.
@@ -201,7 +201,7 @@ class GTZANDataset(MappableDataset, AudioBaseDataset):
           <https://www.mindspore.cn/docs/en/master/api_python/samples/dataset/dataset_gallery.html>`_
 
     Note:
-        - Not support :class:`mindspore.dataset.PKSampler` for `sampler` parameter yet.
+        - Does not support :class:`mindspore.dataset.PKSampler` for `sampler` parameter yet.
         - The parameters `num_samples` , `shuffle` , `num_shards` , `shard_id` can be used to control the sampler
           used in the dataset, and their effects when combined with parameter `sampler` are as follows.
 
@@ -288,7 +288,7 @@ class LibriTTSDataset(MappableDataset, AudioBaseDataset):
         usage (str, optional): Part of this dataset, can be ``'dev-clean'``, ``'dev-other'``, ``'test-clean'``,
             ``'test-other'``, ``'train-clean-100'``, ``'train-clean-360'``, ``'train-other-500'``, or ``'all'``.
             Default: ``None`` , means ``'all'``.
-        num_samples (int, optional): The number of images to be included in the dataset.
+        num_samples (int, optional): The number of audio to be included in the dataset.
             Default: ``None`` , will read all audio.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
@@ -298,7 +298,7 @@ class LibriTTSDataset(MappableDataset, AudioBaseDataset):
         sampler (Sampler, optional): Object used to choose samples from the
             dataset. Default: ``None`` , expected order behavior shown in the table below.
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the max sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -321,7 +321,7 @@ class LibriTTSDataset(MappableDataset, AudioBaseDataset):
           <https://www.mindspore.cn/docs/en/master/api_python/samples/dataset/dataset_gallery.html>`_
 
     Note:
-        - Not support :class:`mindspore.dataset.PKSampler` for `sampler` parameter yet.
+        - Does not support :class:`mindspore.dataset.PKSampler` for `sampler` parameter yet.
         - The parameters `num_samples` , `shuffle` , `num_shards` , `shard_id` can be used to control the sampler
           used in the dataset, and their effects when combined with parameter `sampler` are as follows.
 
@@ -416,8 +416,8 @@ class LJSpeechDataset(MappableDataset, AudioBaseDataset):
 
     Args:
         dataset_dir (str): Path to the root directory that contains the dataset.
-        num_samples (int, optional): The number of audios to be included in the dataset.
-            Default: ``None`` , all audios.
+        num_samples (int, optional): The number of audio to be included in the dataset.
+            Default: ``None`` , will read all audio.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
@@ -425,9 +425,9 @@ class LJSpeechDataset(MappableDataset, AudioBaseDataset):
             order behavior shown in the table below.
         sampler (Sampler, optional): Object used to choose samples from the dataset.
             Default: ``None`` , expected order behavior shown in the table below.
-        num_shards (int, optional): Number of shards that the dataset will be divided into.
+        num_shards (int, optional): Number of shards that the dataset will be divided into during distributed training.
             Default: ``None`` . When this argument is specified, `num_samples` reflects
-            the maximum sample number of per shard.
+            the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -540,7 +540,7 @@ class SpeechCommandsDataset(MappableDataset, AudioBaseDataset):
         dataset_dir (str): Path to the root directory that contains the dataset.
         usage (str, optional): Usage of this dataset, can be ``'train'``, ``'test'``, ``'valid'`` or ``'all'``.
             ``'train'`` will read from 84,843 samples, ``'test'`` will read from 11,005 samples, ``'valid'``
-            will read from 9,981 test samples and ``'all'`` will read from all 105,829 samples.
+            will read from 9,981 valid samples and ``'all'`` will read from all 105,829 samples.
             Default: ``None`` , will read all samples.
         num_samples (int, optional): The number of samples to be included in the dataset.
             Default: ``None`` , will read all samples.
@@ -552,7 +552,7 @@ class SpeechCommandsDataset(MappableDataset, AudioBaseDataset):
         sampler (Sampler, optional): Object used to choose samples from the dataset.
             Default: ``None`` , expected order behavior shown in the table below.
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the maximum sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` .
@@ -589,7 +589,7 @@ class SpeechCommandsDataset(MappableDataset, AudioBaseDataset):
 
     About SpeechCommands dataset:
 
-    The SpeechCommands is database for limited_vocabulary speech recognition, containing 105,829 audio samples of
+    The SpeechCommands is a database for limited_vocabulary speech recognition, containing 105,829 audio samples of
     '.wav' format.
 
     Here is the original SpeechCommands dataset structure.
@@ -653,11 +653,12 @@ class TedliumDataset(MappableDataset, AudioBaseDataset):
             ``'test'`` will read from test samples,
             ``'dev'`` will read from dev samples,
             ``'all'`` will read from all samples.
-            For `release3`, can only be ``'all'``, it will read from data samples. Default: ``None`` , all samples.
+            For `release3`, can only be ``'all'``, it will read from data samples. Default: ``None`` ,
+            will read all samples.
         extensions (str, optional): Extensions of the SPH files, only ``'.sph'`` is valid.
             Default: ``None`` , set to ``".sph"``.
         num_samples (int, optional): The number of audio samples to be included in the dataset.
-            Default: ``None`` , all samples.
+            Default: ``None`` , will read all samples.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
@@ -667,7 +668,7 @@ class TedliumDataset(MappableDataset, AudioBaseDataset):
             dataset. Default: ``None`` , expected order behavior shown in the table below.
         num_shards (int, optional): Number of shards that the dataset will be divided
             into. Default: ``None`` . When this argument is specified, `num_samples` reflects
-            the maximum sample number of per shard.
+            the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This
@@ -839,8 +840,8 @@ class YesNoDataset(MappableDataset, AudioBaseDataset):
 
     Args:
         dataset_dir (str): Path to the root directory that contains the dataset.
-        num_samples (int, optional): The number of images to be included in the dataset.
-            Default: ``None`` , will read all images.
+        num_samples (int, optional): The number of audio to be included in the dataset.
+            Default: ``None`` , will read all audio.
         num_parallel_workers (int, optional): Number of worker threads to read the data.
             Default: ``None`` , will use global default workers(8), it can be set
             by :func:`mindspore.dataset.config.set_num_parallel_workers` .
@@ -849,7 +850,7 @@ class YesNoDataset(MappableDataset, AudioBaseDataset):
         sampler (Sampler, optional): Object used to choose samples from the
             dataset. Default: ``None`` , expected order behavior shown in the table below.
         num_shards (int, optional): Number of shards that the dataset will be divided into. Default: ``None`` .
-            When this argument is specified, `num_samples` reflects the maximum sample number of per shard.
+            When this argument is specified, `num_samples` reflects the maximum sample number per shard.
             Used in `data parallel training <https://www.mindspore.cn/tutorials/en/master/
             parallel/data_parallel.html#loading-datasets>`_ .
         shard_id (int, optional): The shard ID within `num_shards` . Default: ``None`` . This argument can only
@@ -884,7 +885,7 @@ class YesNoDataset(MappableDataset, AudioBaseDataset):
         >>> # Read 3 samples from YesNo dataset
         >>> dataset = ds.YesNoDataset(dataset_dir=yes_no_dataset_dir, num_samples=3)
         >>>
-        >>> # Note: In YesNo dataset, each dictionary has keys "waveform", "sample_rate", "label"
+        >>> # Note: In YesNo dataset, each dictionary has keys "waveform", "sample_rate", "labels"
 
     About YesNo dataset:
 
@@ -909,7 +910,7 @@ class YesNoDataset(MappableDataset, AudioBaseDataset):
 
         @NetworkResource{Kaldi_audio_project,
         author    = {anonymous},
-        url       = "http://wwww.openslr.org/1/"
+        url       = "http://www.openslr.org/1/"
         }
     """
 

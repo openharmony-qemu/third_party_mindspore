@@ -12,11 +12,14 @@ remainder:
         remainder(input, other) == input - input.div(other, rounding_mode="floor") * other
 
     .. note::
-        Complex inputs are not supported. At least one input need to be tensor, but not both are bool tensors.
+        Complex inputs are not supported. At least one input needs to be tensor, but not both are bool tensors.
 
         The dividend `self` is a tensor whose data type is
         `number <https://www.mindspore.cn/docs/en/master/api_python/mindspore/mindspore.dtype.html>`_ or
         `bool <https://www.mindspore.cn/docs/en/master/api_python/mindspore/mindspore.dtype.html>`_.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the `remainder(divisor)` overload will be removed, and only `remainder(other)` will be supported. Calls using keyword argument `divisor=` will not be compatible.
 
     Args:
         other (Union[Tensor, numbers.Number, bool]): The divisor is a numbers.Number or

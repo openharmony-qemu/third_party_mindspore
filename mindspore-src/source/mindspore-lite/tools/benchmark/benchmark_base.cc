@@ -16,6 +16,15 @@
 
 #include "tools/benchmark/benchmark_base.h"
 #include <cinttypes>
+#undef __STDC_FORMAT_MACROS
+#include <unordered_map>
+#include <iostream>
+#include <map>
+#include <string>
+#include <vector>
+#include <cstdio>
+#include <sstream>
+#include <iomanip>
 #include <algorithm>
 #include <utility>
 #include <regex>
@@ -42,7 +51,8 @@ constexpr int kThreadNumMin = 1;
 constexpr int kParallelThreadNumMin = 1;
 constexpr int kColumnLen = 4;
 constexpr int kPrintColNum = 5;
-constexpr int kPrintRowLenMax = 100;
+// Precision (digits after decimal point) for cost-time output.
+constexpr int kCostTimePrecision = 6;
 
 constexpr float kInputDataFloatMin = 0.1f;
 constexpr float kInputDataFloatMax = 1.0f;
@@ -61,6 +71,9 @@ constexpr int16_t kInputDataUint8Max = 254;
 #ifdef SUPPORT_NNIE
 constexpr int kNNIEMaxPoolCnt = 2;
 constexpr int kNNIEBlkSize = 768 * 576 * 2;
+#endif
+#ifdef ENABLE_ARM64
+constexpr int kPrintRowLenMax = 100;
 #endif
 
 const std::unordered_map<int, std::string> kTypeIdMap{
@@ -395,35 +408,34 @@ int BenchmarkBase::CheckThreadNumValid() {
   return RET_OK;
 }
 
-int BenchmarkBase::CheckDeviceTypeValid() {
-  if (flags_->device_ != "CPU" && flags_->device_ != "GPU" && flags_->device_ != "NPU" &&
-      flags_->device_ != "Ascend" && flags_->device_ != "NNRT") {
-    MS_LOG(ERROR) << "Device type:" << flags_->device_ << " is not supported.";
-    std::cerr << "Device type:" << flags_->device_ << " is not supported." << std::endl;
-    return RET_ERROR;
+int BenchmarkBase::VerifyDeviceType() {
+  if (flags_->model_type_ == "MindIR") {
+    if (flags_->device_ != "CPU" && flags_->device_ != "Ascend") {
+      MS_LOG(ERROR) << "Device type:" << flags_->device_ << " is not supported.";
+      std::cerr << "Device type:" << flags_->device_ << " is not supported." << std::endl;
+      return RET_ERROR;
+    }
+    return RET_OK;
+  } else if (flags_->model_type_ == "MindIR_Lite") {
+    if (flags_->device_ != "CPU" && flags_->device_ != "GPU" && flags_->device_ != "NPU" && flags_->device_ != "DSP" && flags_->device_ != "NNRT") {
+      MS_LOG(ERROR) << "Device type:" << flags_->device_ << " is not supported.";
+      std::cerr << "Device type:" << flags_->device_ << " is not supported." << std::endl;
+      return RET_ERROR;
+    }
+    return RET_OK;
   }
-  return RET_OK;
+  MS_LOG(ERROR) << "Model type " << flags_->model_type_ << " is not valid.";
+  std::cerr << "Model type " << flags_->model_type_ << " is not valid." << std::endl;
+  return RET_ERROR;
 }
 
-int BenchmarkBase::InitDumpConfigFromJson(const char *path) {
+int BenchmarkBase::ParseDumpJsonConfig(std::ifstream *ifs) {
 #ifndef BENCHMARK_CLIP_JSON
-  auto real_path = RealPath(path);
-  std::ifstream ifs(real_path);
-  if (!ifs.good()) {
-    MS_LOG(ERROR) << "file: " << real_path << " is not exist";
+  dump_cfg_json_ = nlohmann::json::parse(*ifs, nullptr, false);
+  if (dump_cfg_json_.is_discarded()) {
+    MS_LOG(ERROR) << "Parse dump config failed";
     return RET_ERROR;
   }
-  if (!ifs.is_open()) {
-    MS_LOG(ERROR) << "file: " << real_path << " open failed";
-    return RET_ERROR;
-  }
-
-//  try {
-    dump_cfg_json_ = nlohmann::json::parse(ifs);
-//  } catch (const nlohmann::json::parse_error &error) {
-//    MS_LOG(ERROR) << "parse json file failed, please check your file.";
-//    return RET_ERROR;
-//  }
   if (dump_cfg_json_[dump::kSettings] == nullptr) {
     MS_LOG(ERROR) << "\"common_dump_settings\" is required.";
     return RET_ERROR;
@@ -448,6 +460,27 @@ int BenchmarkBase::InitDumpConfigFromJson(const char *path) {
       MS_LOG(ERROR) << R"("dump_mode" should be 1 when "kernels" isn't empty.)";
       return RET_ERROR;
     }
+  }
+#endif
+  return RET_OK;
+}
+
+int BenchmarkBase::InitDumpConfigFromJson(const char *path) {
+#ifndef BENCHMARK_CLIP_JSON
+  auto real_path = RealPath(path);
+  std::ifstream ifs(real_path);
+  if (!ifs.good()) {
+    MS_LOG(ERROR) << "file: " << real_path << " is not exist";
+    return RET_ERROR;
+  }
+  if (!ifs.is_open()) {
+    MS_LOG(ERROR) << "file: " << real_path << " open failed";
+    return RET_ERROR;
+  }
+
+  auto ret = ParseDumpJsonConfig(&ifs);
+  if (ret != RET_OK) {
+    return ret;
   }
 
   auto abs_path = dump_cfg_json_[dump::kSettings][dump::kPath].get<std::string>();
@@ -569,7 +602,7 @@ int BenchmarkBase::Init() {
     return RET_ERROR;
   }
 
-  if (CheckDeviceTypeValid() != RET_OK) {
+  if (VerifyDeviceType() != RET_OK) {
     MS_LOG(ERROR) << "Device type is invalid.";
     return RET_ERROR;
   }
@@ -600,123 +633,160 @@ int BenchmarkBase::Init() {
   return RET_OK;
 }
 
+void BenchmarkBase::CalculateColumnWidths(const std::map<std::string, std::pair<int, float>> &result,
+                                          std::vector<size_t> *columnLenMax,
+                                          std::vector<std::vector<std::string>> *rows) {
+  for (auto &iter : result) {
+    std::vector<std::string> columns;
+    int len = 0;
+    int index = 0;
+    len = static_cast<int>(iter.first.size());
+    if (static_cast<size_t>(len) > columnLenMax->at(index))
+      columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+    columns.push_back(iter.first);
+    index++;
+    {
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(kCostTimePrecision)
+          << iter.second.second / static_cast<float>(flags_->loop_count_);
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
+    }
+    index++;
+    {
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(kCostTimePrecision) << iter.second.second / op_cost_total_;
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
+    }
+    index++;
+    {
+      std::ostringstream oss;
+      oss << iter.second.first;
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
+    }
+    index++;
+    {
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(kCostTimePrecision) << iter.second.second;
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
+    }
+    rows->push_back(columns);
+  }
+}
+
+void BenchmarkBase::PrintResultTable(const std::vector<std::string> &title, std::vector<size_t> &columnLenMax,
+                                     const std::vector<std::vector<std::string>> &rows) {
+  printf("-------------------------------------------------------------------------\n");
+  for (int i = 0; i < kPrintColNum; i++) {
+    auto printBuf = title[i];
+    if (printBuf.size() > columnLenMax.at(i)) {
+      columnLenMax.at(i) = printBuf.size();
+    }
+    printBuf.resize(columnLenMax.at(i), ' ');
+    printf("%s\t", printBuf.c_str());
+  }
+  printf("\n");
+  for (auto &row : rows) {
+    for (int j = 0; j < kPrintColNum; j++) {
+      auto printBuf = row[j];
+      printBuf.resize(columnLenMax.at(j), ' ');
+      printf("%s\t", printBuf.c_str());
+    }
+    printf("\n");
+  }
+}
+
 int BenchmarkBase::PrintResult(const std::vector<std::string> &title,
                                const std::map<std::string, std::pair<int, float>> &result) {
   std::vector<size_t> columnLenMax(kPrintColNum);
   std::vector<std::vector<std::string>> rows;
-
-  for (auto &iter : result) {
-    char stringBuf[kPrintColNum][kPrintRowLenMax] = {};
-    std::vector<std::string> columns;
-    size_t len = 0;
-    int index = 0;
-    len = iter.first.size();
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
-    }
-    columns.push_back(iter.first);
-
-    index++;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%f",
-                   iter.second.second / static_cast<float>(flags_->loop_count_));
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
-    }
-    columns.emplace_back(stringBuf[index]);
-
-    index++;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%f", iter.second.second / op_cost_total_);
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
-    }
-    columns.emplace_back(stringBuf[index]);
-
-    index++;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%d", iter.second.first);
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
-    }
-    columns.emplace_back(stringBuf[index]);
-
-    index++;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%f", iter.second.second);
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
-    }
-    columns.emplace_back(stringBuf[index]);
-
-    rows.push_back(columns);
-  }
-
-  printf("-------------------------------------------------------------------------\n");
-  for (int i = 0; i < kPrintColNum; i++) {
-    auto printBuf = title[i];
-    if (printBuf.size() > columnLenMax.at(i)) {
-      columnLenMax.at(i) = printBuf.size();
-    }
-    printBuf.resize(columnLenMax.at(i), ' ');
-    printf("%s\t", printBuf.c_str());
-  }
-  printf("\n");
-  for (auto &row : rows) {
-    for (int j = 0; j < kPrintColNum; j++) {
-      auto printBuf = row[j];
-      printBuf.resize(columnLenMax.at(j), ' ');
-      printf("%s\t", printBuf.c_str());
-    }
-    printf("\n");
-  }
+  CalculateColumnWidths(result, &columnLenMax, &rows);
+  PrintResultTable(title, columnLenMax, rows);
   return RET_OK;
 }
 
 #ifdef ENABLE_ARM64
-int BenchmarkBase::PrintPerfResult(const std::vector<std::string> &title,
-                                   const std::map<std::string, std::pair<int, struct PerfCount>> &result) {
-  std::vector<size_t> columnLenMax(kPrintColNum);
-  std::vector<std::vector<std::string>> rows;
-
+void BenchmarkBase::CalculatePerfColumnWidths(const std::map<std::string, std::pair<int, struct PerfCount>> &result,
+                                              std::vector<size_t> *columnLenMax,
+                                              std::vector<std::vector<std::string>> *rows) {
+  // Precision for perf ratio / utilization output (ARM64-only perf counters).
+  constexpr int kPerfRatioPrecision = 6;
+  constexpr int kPerfUtilizationPrecision = 2;
   for (auto &iter : result) {
     char stringBuf[kPrintColNum][kPrintRowLenMax] = {};
     std::vector<std::string> columns;
-    size_t len = 0;
+    int len = 0;
     int index = 0;
-    len = iter.first.size();
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
-    }
+    len = static_cast<int>(iter.first.size());
+    if (static_cast<size_t>(len) > columnLenMax->at(index))
+      columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
     columns.push_back(iter.first);
     index++;
-    float tmp = float_t(flags_->num_threads_) * iter.second.second.value[0] / float_t(flags_->loop_count_) / kFloatMSEC;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%.2f", tmp);
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
+    {
+      float tmp =
+        float_t(flags_->num_threads_) * iter.second.second.value[0] / float_t(flags_->loop_count_) / kFloatMSEC;
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(kPerfUtilizationPrecision) << tmp;
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
     }
-    columns.emplace_back(stringBuf[index]);
     index++;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%f", iter.second.second.value[0] / op_cost_total_);
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
+    {
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(kPerfRatioPrecision) << iter.second.second.value[0] / op_cost_total_;
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
     }
-    columns.emplace_back(stringBuf[index]);
-
     index++;
-    tmp = float_t(flags_->num_threads_) * iter.second.second.value[1] / float_t(flags_->loop_count_) / kFloatMSEC;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%.2f", tmp);
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
+    {
+      float tmp =
+        float_t(flags_->num_threads_) * iter.second.second.value[1] / float_t(flags_->loop_count_) / kFloatMSEC;
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(kPerfUtilizationPrecision) << tmp;
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
     }
-    columns.emplace_back(stringBuf[index]);
-
     index++;
-    len = snprintf(stringBuf[index], sizeof(stringBuf[index]), "%f", iter.second.second.value[1] / op_cost2_total_);
-    if (len > columnLenMax.at(index)) {
-      columnLenMax.at(index) = len + kColumnLen;
+    {
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(kPerfRatioPrecision) << iter.second.second.value[1] / op_cost2_total_;
+      std::string str = oss.str();
+      len = static_cast<int>(str.size());
+      if (static_cast<size_t>(len) > columnLenMax->at(index))
+        columnLenMax->at(index) = static_cast<size_t>(len) + kColumnLen;
+      columns.push_back(std::move(str));
     }
     columns.emplace_back(stringBuf[index]);
-
-    rows.push_back(columns);
+    rows->push_back(columns);
   }
+}
 
+void BenchmarkBase::PrintPerfResultTable(const std::vector<std::string> &title, std::vector<size_t> &columnLenMax,
+                                         const std::vector<std::vector<std::string>> &rows) {
   printf("-------------------------------------------------------------------------\n");
   for (int i = 0; i < kPrintColNum; i++) {
     auto printBuf = title[i];
@@ -735,6 +805,14 @@ int BenchmarkBase::PrintPerfResult(const std::vector<std::string> &title,
     }
     printf("\n");
   }
+}
+
+int BenchmarkBase::PrintPerfResult(const std::vector<std::string> &title,
+                                   const std::map<std::string, std::pair<int, struct PerfCount>> &result) {
+  std::vector<size_t> columnLenMax(kPrintColNum);
+  std::vector<std::vector<std::string>> rows;
+  CalculatePerfColumnWidths(result, &columnLenMax, &rows);
+  PrintPerfResultTable(title, columnLenMax, rows);
   return RET_OK;
 }
 #endif

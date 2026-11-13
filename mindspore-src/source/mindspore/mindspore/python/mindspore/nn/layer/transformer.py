@@ -51,9 +51,16 @@ class MultiheadAttention(Cell):
         MultiHeadAttention(query, key, value) = Concat(head_1, \dots, head_h)W^O
 
     where :math:`head_i = Attention(QW_i^Q, KW_i^K, VW_i^V)`, and :math:`W^O` , :math:`W_i^Q` , :math:`W_i^K` ,
-    :math:`W_i^V` are weight matrices. The default input / output projection layers is with a bias.
+    :math:`W_i^V` are weight matrices. The default input / output projection layers are with a bias.
 
-    if query, key and value tensor is same, then it will be self attention.
+    If query, key and value tensor is same, then it will be self attention.
+
+    .. warning::
+        Starting after version 2.9.0, the constructor signature will change to
+        ``MultiheadAttention(embed_dim, num_heads, dropout=0.0, bias=True, add_bias_kv=False,
+        add_zero_attn=False, kdim=None, vdim=None, batch_first=False, dtype=None)``.
+        The parameter `has_bias` will be renamed to `bias`, and the default `dtype` will change
+        from ``mstype.float32`` to ``None``.
 
     Args:
         embed_dim (int): Total dimension of MultiheadAttention.
@@ -73,7 +80,7 @@ class MultiheadAttention(Cell):
     Inputs:
         - **query** (Tensor) - The query embeddings. If `query` is unbatched, the shape is :math:`(L, E_q)`,
           otherwise the shape is :math:`(L, N, E_q)` when `batch_first=False` or :math:`(N, L, E_q)` when
-          `batch_first=True` , where :math:`L`is the target sequence length, :math:`N` is the batch size,
+          `batch_first=True` , where :math:`L` is the target sequence length, :math:`N` is the batch size,
           and :math:`E_q` is the query embedding dimension `embed_dim`. Supported types: float16, float32,
           float64. Queries are compared against key-value pairs to produce the output.
         - **key** (Tensor) - The key embeddings. If `key` is unbatched, the shape is :math:`(S, E_k)`, otherwise
@@ -102,7 +109,7 @@ class MultiheadAttention(Cell):
         - **average_attn_weights** (bool, optional) - If true, indicates that
           the returned `attn_weights` should be averaged
           across heads. Otherwise, `attn_weights` are provided separately per head. Note that this flag only
-          has an effect when `need_weights=True`. Default: ``True`` (i.e. average weights across heads)
+          has an effect when `need_weights=True`. Default: ``True`` (i.e. average weights across heads).
 
     Outputs:
         Tuple, a tuple contains(`attn_output`, `attn_output_weights`)
@@ -257,6 +264,10 @@ class TransformerEncoderLayer(Cell):
     .. image:: ../images/TransformerEncoderLayer.png
         :align: center
 
+    .. warning::
+        Starting after version 2.9.0, a `bias` parameter will be added, and the default `dtype` will change
+        from ``mstype.float32`` to ``None``.
+
     Args:
         d_model (int): The number of features in the input tensor.
         nhead (int): The number of heads in the MultiheadAttention modules.
@@ -270,8 +281,8 @@ class TransformerEncoderLayer(Cell):
         batch_first (bool): If `batch_first=True` , then the shape of input and output tensors is
             :math:`(batch, seq, feature)` , otherwise the shape is :math:`(seq, batch, feature)` .
             Default: ``False``.
-        norm_first (bool): If `norm_first = True`, layer norm is located prior to attention and feedforward
-            operations; if `norm_first = False`, layer norm is located after the attention and feedforward
+        norm_first (bool): If `norm_first = True`, layer normalization is located prior to attention and feedforward
+            operations; if `norm_first = False`, layer normalization is located after the attention and feedforward
             operations. Default: ``False``.
         dtype (:class:`mindspore.dtype`): Data type of Parameter. Default: ``mstype.float32`` .
 
@@ -288,7 +299,7 @@ class TransformerEncoderLayer(Cell):
           float64, bool. Default: ``None``.
 
     Outputs:
-        Tensor. The shape and dtype of Tensor is the same with `src` .
+        Tensor. The shape and dtype of Tensor are the same as `src` .
 
     Raises:
         ValueError: If the init argument `activation` is not str, callable or Cell instance.
@@ -404,7 +415,11 @@ class TransformerEncoderLayer(Cell):
 class TransformerDecoderLayer(Cell):
     r"""
     Transformer Decoder Layer. This is an implementation of the single layer of the transformer
-    decoder layer, including self-attention, cross attention and feedward layer.
+    decoder layer, including self-attention, cross attention and feedforward layer.
+
+    .. warning::
+        Starting after version 2.9.0, a `bias` parameter will be added, and the default `dtype` will change
+        from ``mstype.float32`` to ``None``.
 
     Args:
         d_model (int): The number of expected features in the input tensor.
@@ -419,8 +434,8 @@ class TransformerDecoderLayer(Cell):
         batch_first (bool): If `batch_first=True` , then the shape of input and output tensors is
             :math:`(batch, seq, feature)` , otherwise the shape is :math:`(seq, batch, feature)`.
             Default: ``False``.
-        norm_first (bool): If `norm_first = True`, layer norm is located prior to attention and feedforward
-            operations; if `norm_first = False`, layer norm is located after the attention and feedforward
+        norm_first (bool): If `norm_first = True`, layer normalization is located prior to attention and feedforward
+            operations; if `norm_first = False`, layer normalization is located after the attention and feedforward
             operations. Default: ``False``.
         dtype (:class:`mindspore.dtype`): Data type of Parameter. Default: ``mstype.float32`` .
 
@@ -443,7 +458,7 @@ class TransformerDecoderLayer(Cell):
           float64, bool. Default: ``None``.
 
     Outputs:
-        Tensor. The shape and dtype of Tensor is the same with `tgt` .
+        Tensor. The shape and dtype of Tensor are the same as `tgt` .
 
     Raises:
         ValueError: If the init argument `activation` is not str, callable or Cell instance.
@@ -575,8 +590,15 @@ class TransformerEncoder(Cell):
     including multihead attention and feedforward layer. Users can build the
     BERT(https://arxiv.org/abs/1810.04805) model with corresponding parameters.
 
+    .. warning::
+        Starting after version 2.9.0, optional parameters `enable_nested_tensor` and `mask_check`
+        will be added. The signature will change to
+        ``mindspore.nn.TransformerEncoder(encoder_layer, num_layers, norm=None,
+        enable_nested_tensor=True, mask_check=True)``.
+        This change is backward-compatible; behavior is unchanged when the new parameters are not specified.
+
     Args:
-        encoder_layer (Cell): An instance of the :class:`mindspore.nn.TransformerEncoderLayer` class.
+        encoder_layer (Cell): An instance of the :class:`mindspore.nn.TransformerEncoderLayer`.
         num_layers (int): The number of encoder-layers in the encoder.
         norm (Cell, optional): The layer normalization module. Default: ``None``.
 
@@ -587,14 +609,14 @@ class TransformerEncoder(Cell):
           where :math:`(S)` is the source sequence length, :math:`(N)` is the batch number and :math:`(E)` is
           the feature number. Supported types: float16, float32, float64.
         - **src_mask** (Tensor, optional) - The mask of the src sequence. The shape is :math:`(S, S)`
-          or :math:`(N*nhead, S, S)` , where `nhead` is the arguent in :class:`mindspore.nn.TransformerEncoderLayer`.
+          or :math:`(N*nhead, S, S)` , where `nhead` is the argument in :class:`mindspore.nn.TransformerEncoderLayer`.
           Supported types: float16, float32, float64, bool. Default: ``None``.
         - **src_key_padding_mask** (Tensor, optional) - the mask of the src keys per batch. The shape is
           :math:`(S)` for unbatched input, otherwise :math:`(N, S)` . Supported types: float16, float32,
           float64, bool.  Default: ``None``.
 
     Outputs:
-        Tensor. The shape and dtype of Tensor is the same with `src` .
+        Tensor. The shape and dtype of Tensor are the same as `src` .
 
     Raises:
         AssertionError: If the input argument `src_key_padding_mask` is not bool or floating types.
@@ -614,7 +636,7 @@ class TransformerEncoder(Cell):
     """
 
     def __init__(self, encoder_layer, num_layers, norm=None):
-        super(TransformerEncoder, self).__init__()
+        super().__init__()
         layers = TransformerEncoderLayer(encoder_layer.d_model, encoder_layer.nhead, encoder_layer.dim_feedforward,
                                          encoder_layer.dropout_num, encoder_layer.activation1,
                                          encoder_layer.layernorm_eps, encoder_layer.batch_first,
@@ -659,7 +681,7 @@ class TransformerDecoder(Cell):
         - **memory** (Tensor) - The sequence from the last layer of the encoder. Supported types: float16,
           float32, float64.
         - **tgt_mask** (Tensor, optional) - the mask of the tgt sequence. The shape is :math:`(T, T)`
-          or :math:`(N*nhead, T, T)` , where `nhead` is the arguent in :class:`mindspore.nn.TransformerDecoderLayer`.
+          or :math:`(N*nhead, T, T)` , where `nhead` is the argument in :class:`mindspore.nn.TransformerDecoderLayer`.
           Supported types: float16, float32, float64, bool. Default: ``None``.
         - **memory_mask** (Tensor, optional) - the mask of the memory sequence. The shape is
           :math:`(T, S)` . Supported types: float16, float32, float64, bool. Default: ``None``.
@@ -671,7 +693,7 @@ class TransformerDecoder(Cell):
           float64, bool. Default: ``None``.
 
     Outputs:
-        Tensor. The shape and dtype of Tensor is the same with `tgt` .
+        Tensor. The shape and dtype of Tensor is the same as `tgt` .
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -689,7 +711,7 @@ class TransformerDecoder(Cell):
     """
 
     def __init__(self, decoder_layer, num_layers, norm=None):
-        super(TransformerDecoder, self).__init__()
+        super().__init__()
         layers = TransformerDecoderLayer(decoder_layer.d_model, decoder_layer.nhead, decoder_layer.dim_feedforward,
                                          decoder_layer.dropout_num, decoder_layer.activation1,
                                          decoder_layer.layernorm_eps, decoder_layer.batch_first,
@@ -718,9 +740,13 @@ class TransformerDecoder(Cell):
 
 class Transformer(Cell):
     r"""
-    Transformer module including encoder and decoder. The difference with the original implements is the module use
+    Transformer module including encoder and decoder. The difference with the original implementation is the module uses
     the residual addition before the layer normalization. And the default hidden activation is `gelu`.
     The details can be found in `Attention is all you need <https://arxiv.org/pdf/1706.03762v5.pdf>`_.
+
+    .. warning::
+        Starting after version 2.9.0, a `bias` parameter will be added, and the default `dtype` will change
+        from ``mstype.float32`` to ``None``.
 
     Args:
         d_model (int): The number of expected features in the inputs tensor for Encoder and Decoder. Default: ``512``.
@@ -735,12 +761,12 @@ class Transformer(Cell):
             :func:`mindspore.ops.gelu` ). Default: ``"relu"``.
         custom_encoder (Cell): Custom encoder. Default: ``None``.
         custom_decoder (Cell): Custom decoder. Default: ``None``.
-        layer_norm_eps (float): the epsilion value in layer normalization module. Default: ``1e-5``.
+        layer_norm_eps (float): the epsilon value in layer normalization module. Default: ``1e-5``.
         batch_first (bool): If `batch_first=True`, then the shape of input and output tensors is
             :math:`(batch, seq, feature)` , otherwise the shape is :math:`(seq, batch, feature)` .
             Default: ``False``.
-        norm_first (bool): If `norm_first = True`, layer norm is located prior to attention and feedforward
-            operations; if `norm_first = False`, layer norm is located after the attention and feedforward
+        norm_first (bool): If `norm_first = True`, layer normalization is located prior to attention and feedforward
+            operations; if `norm_first = False`, layer normalization is located after the attention and feedforward
             operations. Default: ``False``.
         dtype (:class:`mindspore.dtype`): Data type of Parameter. Default: ``mstype.float32`` .
 
@@ -797,7 +823,7 @@ class Transformer(Cell):
                  activation: Union[str, Cell, callable] = 'relu', custom_encoder: Optional[Cell] = None,
                  custom_decoder: Optional[Cell] = None, layer_norm_eps: float = 1e-5,
                  batch_first: bool = False, norm_first: bool = False, dtype=mstype.float32):
-        super(Transformer, self).__init__()
+        super().__init__()
 
         if custom_encoder is not None:
             self.encoder = custom_encoder

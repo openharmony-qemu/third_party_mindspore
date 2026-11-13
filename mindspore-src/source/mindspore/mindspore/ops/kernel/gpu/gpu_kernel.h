@@ -41,8 +41,8 @@
 #include "include/runtime/hardware_abstract/kernel_base/common_utils.h"
 #include "kernel/gpu/cuda_impl/cuda_ops/cuda_common.h"
 #include "utils/ms_context.h"
-#include "runtime/hardware_abstract/device_context/device_context.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/runtime/hardware_abstract/device_context/device_context.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 #include "runtime/hardware_abstract/utils.h"
 
 // The max_limit of tensor shape size: 2 Giga-elements(2^31, the largest number in 32 bits).
@@ -77,7 +77,7 @@ static std::map<int, int> kNHWCToNCHWAxisMap = {
   {3, 1},
 };
 
-static auto Anyone = [](auto &&k, auto &&... args) { return ((args == k) || ...); };
+static auto Anyone = [](auto &&k, auto &&...args) { return ((args == k) || ...); };
 
 inline int CeilDivide(int m, int n) { return (m + n - 1) / n; }
 
@@ -216,7 +216,7 @@ T GetDimValue(const std::vector<KernelTensor *> &inputs, const int index, const 
               const TypeId &dim_type) {
   size_t size = abstract::TypeIdSize(dim_type);
   auto dim_gpu_addr =
-    std::make_shared<device::DeviceAddress>(inputs[index]->device_ptr(), size, kOpFormat_DEFAULT, dim_type, kGPUDevice);
+    std::make_shared<device::DeviceAddress>(inputs[index]->device_ptr(), size, device::DeviceType::kGPU);
   int res = 0;
   device::DeviceContextKey host_key = {device::DeviceType::kGPU, dim_gpu_addr->device_id()};
   device::DeviceContext *host_context = device::DeviceContextManager::GetInstance().GetOrCreateDeviceContext(host_key);

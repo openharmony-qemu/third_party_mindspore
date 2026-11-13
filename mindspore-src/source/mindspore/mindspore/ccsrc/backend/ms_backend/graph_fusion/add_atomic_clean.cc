@@ -29,17 +29,17 @@
 #include "ir/dtype/tensor_type.h"
 #include "backend/ms_backend/graph_fusion/core/graph_kernel_utils.h"
 #include "backend/ms_backend/graph_fusion/graph_kernel_helper.h"
-#include "include/backend/kernel_graph.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "include/common/utils/parallel_context.h"
-#include "include/common/utils/utils.h"
+#include "include/backend/common/kernel_graph/kernel_graph.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/utils/parallel_context.h"
+#include "include/utils/utils.h"
 #include "include/runtime/hardware_abstract/kernel_base/kernel.h"
 #include "utils/log_adapter.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
-#include "mindspore/ops/op_def/math_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "primitive/math_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
 #include "ir/graph_utils.h"
 
 namespace mindspore::graphkernel {
@@ -97,7 +97,7 @@ bool HaveReduceInPredecessors(const AnfNodePtr &node) {
 }  // namespace
 
 std::shared_ptr<AtomicAddChecker> AtomicAddChecker::Init() {
-  auto processor = kernel::GetProcessorFromContext();
+  auto processor = GetProcessorFromContext();
   if (processor == kernel::Processor::AICORE) {
     return std::make_shared<AtomicAddCheckerAscend>();
   } else if (processor == kernel::Processor::CUDA) {

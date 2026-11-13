@@ -21,26 +21,28 @@
 #include <set>
 #include <utility>
 #include <vector>
+#include <string>
 
-#include "mindspore/ops/op_def/sequence_ops.h"
+#include "primitive/sequence_ops.h"
 #include "ir/func_graph.h"
-#include "include/common/utils/utils.h"
+#include "include/utils/utils.h"
 #include "utils/anf_utils.h"
 #include "utils/ordered_set.h"
 #include "utils/trace_info.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_callback.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_callback.h"
 #include "backend/ms_backend/graph_fusion/core/graph_kernel_utils.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
 #include "ir/func_graph_cloner.h"
 #include "backend/ms_backend/graph_fusion/core/value_depend_op_utils.h"
-#include "include/backend/anf_runtime_algorithm.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
 #include "include/runtime/hardware_abstract/kernel_base/common_utils.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/framework_ops.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 #ifdef ENABLE_AKG
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_builder.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_builder.h"
 #endif
 #include "ir/func_graph_flag.h"
 
@@ -174,9 +176,15 @@ bool ConvertTensorToParameter(const FuncGraphPtr &fg, AnfNodePtrList *inputs_ptr
       }
       auto type_id = tensor->data_type();
       // data is nullptr means uninitialized.
-      if (tensor->unsafe_data() == nullptr || tensor->DataSize() > 1 || !IsFiniteScalar(tensor->data_c(), type_id) ||
-          (type_id == kNumberTypeBool && GraphKernelFlags::GetInstance().kernel_generator == "DVM")) {
+      if (tensor->unsafe_data() == nullptr || tensor->DataSize() != 1 || !IsFiniteScalar(tensor->data_c(), type_id)) {
         (void)value_nodes.insert(tnode);
+      } else if (GraphKernelFlags::GetInstance().kernel_generator == "DVM") {
+        // DVM requires 'grouplist' in GroupedMatMul to be a runtime tensor, not a Python list or constant.
+        bool is_group_list =
+          (IsPrimitiveCNode(cnode, prim::kPrimGroupedMatmul) && type_id == kNumberTypeInt64 && i == kIndex8);
+        if (type_id == kNumberTypeBool || is_group_list) {
+          (void)value_nodes.insert(tnode);
+        }
       }
     }
   }

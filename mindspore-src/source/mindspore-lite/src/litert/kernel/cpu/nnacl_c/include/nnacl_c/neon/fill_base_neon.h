@@ -49,4 +49,3 @@ static inline int FillInt32NEON(int index, int *output, int size, int data) {
 }
 #endif
 #endif
-

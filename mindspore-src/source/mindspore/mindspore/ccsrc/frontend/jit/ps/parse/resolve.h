@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2025 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,7 +24,7 @@
 
 #include "ir/anf.h"
 #include "ir/manager.h"
-#include "include/common/utils/python_adapter.h"
+#include "include/utils/python_adapter.h"
 #include "frontend/jit/ps/parse/parse_base.h"
 #include "abstract/abstract_value.h"
 #include "utils/log_adapter.h"
@@ -199,7 +199,8 @@ class Resolver {
   explicit Resolver(const FuncGraphPtr &top_func_graph) : top_func_graph_(top_func_graph) {}
   virtual ~Resolver() = default;
 
-  AnfNodePtr ResolveParameterObj(const FuncGraphPtr &func_graph, const py::object &obj);
+  AnfNodePtr ResolveParameterObj(const FuncGraphPtr &func_graph, const py::object &obj,
+                                 const AnfNodePtr &origin_node = nullptr);
   bool ResolveObjectToNode(const AnfNodePtr &origin_node, const py::object &obj, AnfNodePtr *const node,
                            bool is_element_obj = false);
   // Resolve symbol in namespace.
@@ -247,7 +248,7 @@ bool ResolveAll(const FuncGraphManagerPtr &manager);
 TensorHookMapPtr ResolveTensorHooks(const pipeline::ResourceBasePtr &resource, const tensor::TensorPtr &tensor);
 FuncGraphPtr ResolveCellHook(const py::object &obj, const std::string &hook_dict_name,
                              const std::string &hook_func_name);
-
+FuncGraphPtr ResolveSaveTensorHook(const py::object &obj, const std::string &hook_name);
 py::object GetSymbolObject(const NameSpacePtr &name_space, const SymbolPtr &symbol, const AnfNodePtr &node);
 ValuePtr GetParameterValue(const py::object &param_obj);
 

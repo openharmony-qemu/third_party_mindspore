@@ -23,20 +23,20 @@
 
 #include "frontend/optimizer/optimizer_caller.h"
 #include "frontend/optimizer/utils.h"
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_z.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/structure_ops.h"
+#include "primitive/other_ops.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_z.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/framework_ops.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
 #include "frontend/optimizer/pattern_matcher.h"
 #include "frontend/optimizer/anf_visitor.h"
 #include "frontend/operator/ops.h"
 #include "frontend/optimizer/irpass.h"
 #include "frontend/optimizer/irpass/prim_eliminate.h"
-#include "frontend/optimizer/optimizer.h"
-#include "include/common/utils/comm_manager.h"
+#include "include/frontend/optimizer/optimizer.h"
+#include "include/utils/comm_manager.h"
 #include "frontend/parallel/step_parallel_utils.h"
 #include "frontend/jit/ps/parse/resolve.h"
 #include "frontend/parallel/graph_util/graph_utils.h"
@@ -272,7 +272,7 @@ AnfNodePtr ResetDeferInline::operator()(const OptimizerPtr &, const AnfNodePtr &
     if (RecomputeBeforeInline()) {
       fg->erase_flag(FUNC_GRAPH_RECOMPUTE_K_GRAPH);
       fg->erase_flag(FUNC_GRAPH_NOT_RECOMPUTE_K_GRAPH);
-      fg->erase_flag(FUNC_GRAPH_OUTPUT_NO_RECOMPUTE);
+      fg->erase_flag(FUNC_GRAPH_FLAG_OUTPUT_RECOMPUTE);
     }
   }
   return nullptr;
@@ -357,6 +357,9 @@ bool DependValueElim::IsUsedByOther(const AnfNodePtr &node, const AnfNodePtr &us
 // {prim:getattr, {prim::resolve, SymbolStr, zeros_like}, Xy} ->Tensor(0, shape(Xy))
 // {{prim::resolve, CommonOPS, getitem}, (tensor0, tensor1,...), 0} -> tensor0
 bool PynativeEliminater::CheckNameSpaceVNode(const AnfNodePtr &node, const std::string &str_value) const {
+  if (node == nullptr) {
+    return false;
+  }
   ValueNodePtr value_node = node->cast<ValueNodePtr>();
   if (value_node == nullptr) {
     return false;
@@ -368,6 +371,9 @@ bool PynativeEliminater::CheckNameSpaceVNode(const AnfNodePtr &node, const std::
 }
 
 bool PynativeEliminater::CheckSymbolVNode(const AnfNodePtr &node, const std::string &str_value) const {
+  if (node == nullptr) {
+    return false;
+  }
   ValueNodePtr value_node = node->cast<ValueNodePtr>();
   if (value_node == nullptr) {
     return false;
@@ -377,6 +383,9 @@ bool PynativeEliminater::CheckSymbolVNode(const AnfNodePtr &node, const std::str
   return symbol->symbol() == str_value;
 }
 bool PynativeEliminater::CheckStrVNode(const AnfNodePtr &node, const std::string &str_value) const {
+  if (node == nullptr) {
+    return false;
+  }
   ValueNodePtr value_node = node->cast<ValueNodePtr>();
   if (value_node == nullptr) {
     return false;

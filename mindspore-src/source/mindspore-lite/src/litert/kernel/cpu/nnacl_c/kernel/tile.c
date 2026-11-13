@@ -88,7 +88,9 @@ int TileFillOneDimTileParam(TileStruct *tile) {
   tile->one_dim_tile_ = large_one_multiple_count == 1;
   if (tile->one_dim_tile_) {
     tile->fast_multiple_ = (size_t)multiple;
-    NNACL_CHECK_INT_MUL_NOT_OVERFLOW(tile->in_shape_[mul_index], tile->in_strides_[mul_index], NNACL_ERR);
+    if (INT_MUL_OVERFLOW(tile->in_shape_[mul_index], tile->in_strides_[mul_index])) {
+      return NNACL_ERR;
+    }
     tile->fast_stride_ = (size_t)(tile->in_shape_[mul_index] * tile->in_strides_[mul_index]);
     NNACL_CHECK_FALSE(tile->fast_stride_ < 1, NNACL_TILE_INPUT_SHAPE_INVALID);
     tile->fast_outer_size_ = (size_t)NNACLGetElementNum(tile->base_.in_[FIRST_INPUT]) / tile->fast_stride_;
@@ -108,11 +110,30 @@ static int TileCopyShapeInfo(TileStruct *tile, const TensorC *input, const Tenso
   return NNACL_OK;
 }
 
+static int TileCheckShapeValue(const TileStruct *tile) {
+  for (int i = 0; i < tile->in_dim_; i++) {
+    if (tile->in_shape_[i] < -1 || tile->out_shape_[i] < -1) {
+      return NNACL_TILE_INPUT_SHAPE_INVALID;
+    }
+    if (tile->in_shape_[i] == -1 || tile->out_shape_[i] == -1) {
+      return NNACL_INFER_INVALID;
+    }
+    if (tile->in_shape_[i] == 0 || tile->out_shape_[i] == 0) {
+      return NNACL_TILE_INPUT_SHAPE_INVALID;
+    }
+  }
+  return NNACL_OK;
+}
+
 static int TileCheckShapeInfo(TileStruct *tile) {
   if (tile->dims_size_ == 0 || tile->dims_size_ > (size_t)tile->in_dim_) {
     return NNACL_TILE_INPUT_SHAPE_INVALID;
   }
-  int ret = ComputeStrides(tile->in_shape_, tile->in_strides_, tile->in_dim_);
+  int ret = TileCheckShapeValue(tile);
+  if (ret != NNACL_OK) {
+    return ret;
+  }
+  ret = ComputeStrides(tile->in_shape_, tile->in_strides_, tile->in_dim_);
   if (ret != NNACL_OK) {
     return ret;
   }
@@ -121,12 +142,16 @@ static int TileCheckShapeInfo(TileStruct *tile) {
     return ret;
   }
   for (int i = 0; i < tile->in_dim_; i++) {
-    if (tile->multiples_[i] <= 0 || tile->in_shape_[i] <= 0 || tile->out_shape_[i] <= 0) {
+    if (tile->multiples_[i] <= 0) {
       return NNACL_TILE_INPUT_SHAPE_INVALID;
     }
-    NNACL_CHECK_INT_MUL_NOT_OVERFLOW(tile->multiples_[i], tile->in_shape_[i], NNACL_ERRCODE_MUL_OVERFLOW);
+    if (INT_MUL_OVERFLOW(tile->multiples_[i], tile->in_shape_[i])) {
+      return NNACL_ERRCODE_MUL_OVERFLOW;
+    }
     int ele_num = tile->multiples_[i] * tile->in_shape_[i] - 1;
-    NNACL_CHECK_INT_MUL_NOT_OVERFLOW(tile->out_strides_[i], ele_num, NNACL_ERRCODE_MUL_OVERFLOW);
+    if (INT_MUL_OVERFLOW(tile->out_strides_[i], ele_num)) {
+      return NNACL_ERRCODE_MUL_OVERFLOW;
+    }
   }
   return NNACL_OK;
 }
@@ -156,6 +181,10 @@ int TileResize(struct KernelBase *self) {
   int ret = TileCopyShapeInfo(tile, input, output);
   NNACL_CHECK_FALSE(ret != NNACL_OK, ret);
   ret = TileCheckShapeInfo(tile);
+  if (ret == NNACL_INFER_INVALID) {
+    tile->one_dim_tile_ = false;
+    return NNACL_OK;
+  }
   NNACL_CHECK_FALSE(ret != NNACL_OK, ret);
   ret = TileFillOneDimTileParam(tile);
   NNACL_CHECK_FALSE(ret != NNACL_OK, ret);
@@ -207,3 +236,4 @@ REG_KERNEL_CREATOR(PrimType_TileFusion, kNumberTypeFloat32, CreateTile)
 REG_KERNEL_CREATOR(PrimType_TileFusion, kNumberTypeFloat16, CreateTile)
 REG_KERNEL_CREATOR(PrimType_TileFusion, kNumberTypeBool, CreateTile)
 REG_KERNEL_CREATOR(PrimType_TileFusion, kNumberTypeUInt8, CreateTile)
+REG_KERNEL_CREATOR(PrimType_TileFusion, kNumberTypeInt8, CreateTile)

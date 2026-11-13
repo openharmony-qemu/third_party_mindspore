@@ -1,5 +1,5 @@
 /**
- * Copyright 2022 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,19 +19,14 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "include/backend/optimizer/pattern_engine.h"
+#include "tools/converter/ms_depend/pattern_engine.h"
 #include "tools/optimizer/common/node_pass_extends.h"
 
 namespace mindspore {
 namespace opt {
 class LitePatternProcessPass : public LiteNodePass {
  public:
-  explicit LitePatternProcessPass(const std::string &name = "", bool multigraph = true)
-      : LiteNodePass(name),
-        multigraph_(multigraph),
-        pattern_engine_(PatternEngine(std::make_shared<Visitor>())),
-        primitive_vars_(std::make_shared<PrimitiveVarMap>()),
-        equiv_(std::make_shared<Equiv>()) {}
+  explicit LitePatternProcessPass(const std::string &name = "", bool multigraph = true);
   ~LitePatternProcessPass() override = default;
   virtual const AnfNodePtr Process(const FuncGraphPtr &, const AnfNodePtr &, const EquivPtr &) const = 0;
   virtual const BaseRef DefinePattern() const = 0;

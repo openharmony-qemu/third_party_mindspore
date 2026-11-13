@@ -51,7 +51,22 @@ STATUS TriuMapper::Mapper(const CNodePtr &cnode) {
     return RET_ERROR;
   }
 
-  auto diagonal_node = cnode->input(kNumInputIndex2)->cast<ParameterPtr>()->default_param();
+  auto input_node = cnode->input(kNumInputIndex2);
+  if (input_node == nullptr) {
+    MS_LOG(ERROR) << "The second input is nullptr.";
+    return RET_ERROR;
+  }
+  if (!utils::isa<ParameterPtr>(input_node)) {
+    MS_LOG(ERROR) << "The input_node is not a parameter node. But the Triu ops only accepts the second input as a "
+                     "parameter node. Please change the second input to a constant input.";
+    return RET_ERROR;
+  }
+  auto diagonal_param = input_node->cast<ParameterPtr>();
+  if (diagonal_param == nullptr) {
+    MS_LOG(ERROR) << "The input_node does not cast to ParameterPtr.";
+    return RET_ERROR;
+  }
+  auto diagonal_node = diagonal_param->default_param();
   if (diagonal_node == nullptr) {
     MS_LOG(ERROR) << "diagonal_node is nullptr.";
     return RET_ERROR;

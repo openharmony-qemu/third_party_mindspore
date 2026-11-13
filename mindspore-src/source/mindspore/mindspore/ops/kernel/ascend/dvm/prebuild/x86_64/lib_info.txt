@@ -1,3 +1,0 @@
-[lib information]
-git branch: r2.7
-commit  id: 41537ed6b2733144440d6881da4dda6082a02469

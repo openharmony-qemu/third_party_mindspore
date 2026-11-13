@@ -16,6 +16,7 @@
 
 #include "src/extendrt/delegate/ascend_acl/ascend_allocator_plugin.h"
 #include <memory>
+#include "src/common/log_adapter.h"
 #if !defined(_WIN32)
 #include "src/extendrt/cxx_api/dlutils.h"
 #endif
@@ -51,6 +52,21 @@ AscendAllocatorPlugin &AscendAllocatorPlugin::GetInstance() {
   return instance;
 }
 
+bool AscendAllocatorPlugin::CheckRegistered(const void *data) const {
+  if (!is_registered_) {
+    MS_LOG(ERROR) << "AscendAllocatorPlugin is not registered.";
+    return false;
+  }
+  if (data == nullptr) {
+    MS_LOG(INFO) << "device data is nullptr.";
+    return false;
+  }
+  if (ascend_allocator_plugin_impl_ == nullptr) {
+    return false;
+  }
+  return true;
+}
+
 bool AscendAllocatorPlugin::Register() {
 #if !defined(_WIN32)
   std::lock_guard<std::mutex> l(mutex_);
@@ -61,7 +77,7 @@ bool AscendAllocatorPlugin::Register() {
   auto ret = DLSoPath({"libmindspore-lite.so", "_c_lite", "tools/converter/lib", "libmindspore_converter.so"},
                       kAscendkernelPluginSoNmae, &plugin_path_);
   if (ret != kSuccess) {
-    MS_LOG(WARNING) << "get real path of " << kAscendkernelPluginSoNmae << " failed.";
+    MS_LOG(ERROR) << "get real path of " << kAscendkernelPluginSoNmae << " failed.";
     return false;
   }
   MS_LOG(INFO) << "find ascend allocator plugin so path: " << plugin_path_;
@@ -197,15 +213,7 @@ void AscendAllocatorPlugin::FreeHost(void *host_data) {
 Status AscendAllocatorPlugin::CopyDeviceDataToHost(void *device_data, void *host_data, size_t data_size,
                                                    int device_id) {
 #if !defined(_WIN32)
-  if (!is_registered_) {
-    MS_LOG(ERROR) << "AscendAllocatorPlugin is not registered.";
-    return kLiteMemoryFailed;
-  }
-  if (device_data == nullptr) {
-    MS_LOG(INFO) << "device data is nullptr.";
-    return kLiteMemoryFailed;
-  }
-  if (ascend_allocator_plugin_impl_ == nullptr) {
+  if (!CheckRegistered(device_data)) {
     return kLiteMemoryFailed;
   }
   return ascend_allocator_plugin_impl_->CopyDeviceDataToHost(device_data, host_data, data_size, device_id);
@@ -218,18 +226,18 @@ Status AscendAllocatorPlugin::CopyDeviceDataToDevice(void *src_device, void *dst
 #if !defined(_WIN32)
   if (!is_registered_) {
     MS_LOG(ERROR) << "AscendAllocatorPlugin is not registered.";
-    return kLiteMemoryFailed;
+    return Status(kLiteAclInitFailed, "AscendAllocatorPlugin is not registered.");
   }
   if (src_device_id < -1 || dst_device_id < -1) {
     MS_LOG(ERROR) << "device id is wrong, src device id: " << src_device_id << ", dst device id: " << dst_device_id;
-    return kLiteError;
+    return Status(kLiteInputParamInvalid, "device id is wrong.");
   }
   if (dst_device == nullptr || src_device == nullptr) {
     MS_LOG(INFO) << "device data is nullptr.";
-    return kLiteMemoryFailed;
+    return Status(kLiteDeviceDataError, "device data is nullptr.");
   }
   if (ascend_allocator_plugin_impl_ == nullptr) {
-    return kLiteMemoryFailed;
+    return Status(kLiteNullptr, "ascend_allocator_plugin_impl_ is nullptr.");
   }
   return ascend_allocator_plugin_impl_->CopyDeviceDataToDevice(src_device, dst_device, src_data_size, dst_data_size,
                                                                src_device_id, dst_device_id);
@@ -239,15 +247,7 @@ Status AscendAllocatorPlugin::CopyDeviceDataToDevice(void *src_device, void *dst
 
 Status AscendAllocatorPlugin::CopyHostDataToDevice(void *host_data, void *device_data, size_t data_size) {
 #if !defined(_WIN32)
-  if (!is_registered_) {
-    MS_LOG(ERROR) << "AscendAllocatorPlugin is not registered.";
-    return kLiteMemoryFailed;
-  }
-  if (device_data == nullptr) {
-    MS_LOG(INFO) << "device data is nullptr.";
-    return kLiteMemoryFailed;
-  }
-  if (ascend_allocator_plugin_impl_ == nullptr) {
+  if (!CheckRegistered(device_data)) {
     return kLiteMemoryFailed;
   }
   return ascend_allocator_plugin_impl_->CopyHostDataToDevice(host_data, device_data, data_size);

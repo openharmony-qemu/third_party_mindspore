@@ -53,6 +53,7 @@ enum MsLogLevel this_thread_max_log_level = MsLogLevel::kException;
 thread_local enum MsLogLevel this_thread_max_log_level = MsLogLevel::kException;
 #endif
 
+static std::once_flag g_log_initialized;
 #ifdef USE_GLOG
 #define google mindspore_private
 static std::string GetProcName() {
@@ -86,7 +87,7 @@ static std::string GetLogLevel(MsLogLevel level) {
 }
 
 // convert MsLogLevel to corresponding glog level
-static int GetGlogLevel(MsLogLevel level) {
+static google::LogSeverity GetGlogLevel(MsLogLevel level) {
   switch (level >= this_thread_max_log_level ? this_thread_max_log_level : level) {
     case MsLogLevel::kDebug:
     case MsLogLevel::kInfo:
@@ -813,6 +814,20 @@ void DispVerboseLogTags() {
     {VL_UCE_HBM_MUTLI_BIT_ECC, "verbose log for uce of type hbm mutit bit ecc error."},
     {VL_GE_EXECUTOR, "verbose log for ge graph executor"},
     {VL_DUMP, "verbose log for O0/O1 device statistic dump"},
+    {VL_RUNTIME_FRAMEWORK_ACTOR, "verbose log for runtime actor"},
+    {VL_RUNTIME_FRAMEWORK_KERNEL, "verbose log for runtime kernel"},
+    {VL_RUNTIME_FRAMEWORK_STREAM, "verbose log for runtime stream"},
+    {VL_RUNTIME_FRAMEWORK_DEVICE_ADDRESS, "verbose log for runtime device address"},
+    {VL_RUNTIME_FRAMEWORK_ACTOR_MSG, "verbose log for runtime actor message"},
+    {VL_RUNTIME_FRAMEWORK_MEMORY, "verbose log for runtime memory"},
+    {VL_RUNTIME_FRAMEWORK_PRINT_PROF, "verbose log for printing runtime profile"},
+    {VL_RUNTIME_FRAMEWORK_OTHER, "verbose log for runtime related other info"},
+    {VL_RUNTIME_FRAMEWORK_MEMORY_ALLOCATE_CHECK, "verbose log for runtime memory allocation check"},
+    {VL_CUSTOM_OP, "verbose log for custom op"},
+    {VL_ACLNN_OP, "verbose log for aclnn op"},
+    {VL_HYPER_OFFLOAD_DEBUG, "verbose debug log for hyper offload"},
+    {VL_HYPER_OFFLOAD_INFO, "verbose info log for hyper offload"},
+    {VL_HYPER_OFFLOAD_WARNING, "verbose warning log for hyper offload"},
   };
 
   for (auto &[tag, desc] : used_tags) {
@@ -860,6 +875,7 @@ const std::string GetSubModuleName(SubModuleId module_id) {
     "TRACE",              // SM_TRACE
     "INTERNAL_KERNEL",    // SM_INTERNAL_KERNEL
     "EXTENSION",          // SM_EXTENSION
+    "HYPER_OFFLOAD",      // SM_HYPER_OFFLOAD
   };
   return sub_module_names[IntToSize(module_id % NUM_SUBMODUES)];
 }
@@ -973,7 +989,21 @@ MS_CORE_API void common_log_init(void) {
   FLAGS_max_log_size = 50;
   std::string max_log_size = mindspore::GetEnv("GLOG_max_log_size");
   if (!max_log_size.empty()) {
-    FLAGS_max_log_size = std::stoi(max_log_size);
+    try {
+      auto parsed_size = std::stoi(max_log_size);
+      if (parsed_size > 0 && parsed_size <= INT32_MAX) {
+        FLAGS_max_log_size = static_cast<decltype(FLAGS_max_log_size)>(parsed_size);
+      } else {
+        MS_LOG(WARNING) << "Invalid GLOG_max_log_size value: " << max_log_size
+                        << ". Must be a positive integer. Using default 50 MB.";
+      }
+    } catch (const std::invalid_argument &e) {
+      MS_LOG(WARNING) << "GLOG_max_log_size is not a valid integer: " << max_log_size
+                      << ". Using default 50 MB. Error: " << e.what();
+    } catch (const std::out_of_range &e) {
+      MS_LOG(WARNING) << "GLOG_max_log_size is out of range: " << max_log_size
+                      << ". Using default 50 MB. Error: " << e.what();
+    }
   }
   std::string logtostderr = mindspore::GetEnv("GLOG_logtostderr");
   // Default print log to screen
@@ -1011,23 +1041,25 @@ __attribute__((constructor)) MS_CORE_API void mindspore_log_init(void) {
 #else
 MS_CORE_API void mindspore_log_init(void) {
 #endif
+  std::call_once(mindspore::g_log_initialized, []() {
 #ifdef USE_GLOG
 #define google mindspore_private
-  if (!google::IsGoogleLoggingInitialized()) {
-    std::string logtostderr = mindspore::GetEnv("GLOG_logtostderr");
-    std::string log_dir = mindspore::GetEnv("GLOG_log_dir");
-    if (logtostderr == "0" && !log_dir.empty()) {
-      auto path = mindspore::GetRealLogPath(log_dir);
-      if (!mindspore::MakePath(path.data())) {
-        fprintf(stderr, "Failed to create log path %s!\n", path.c_str());
+    if (!google::IsGoogleLoggingInitialized()) {
+      std::string logtostderr = mindspore::GetEnv("GLOG_logtostderr");
+      std::string log_dir = mindspore::GetEnv("GLOG_log_dir");
+      if (logtostderr == "0" && !log_dir.empty()) {
+        auto path = mindspore::GetRealLogPath(log_dir);
+        if (!mindspore::MakePath(path.data())) {
+          fprintf(stderr, "Failed to create log path %s!\n", path.c_str());
+        }
       }
-    }
 
-    google::InitGoogleLogging("mindspore");
-  }
+      google::InitGoogleLogging("mindspore");
+    }
 #undef google
 #endif
-  common_log_init();
+    common_log_init();
+  });
 }
 
 #ifdef _MSC_VER

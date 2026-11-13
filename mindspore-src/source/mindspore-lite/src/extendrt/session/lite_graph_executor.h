@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2022 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,8 +22,10 @@
 #include <map>
 
 #include "include/api/types.h"
-#include "runtime/hardware_abstract/device_context/device_context.h"
 #include "include/api/status.h"
+#include "mindspore/mindspore/core/include/base/base.h"
+#include "src/common/log_adapter.h"
+#include "mindspore/mindspore/core/include/mindapi/base/type_id.h"
 
 namespace mindspore {
 /// \brief Adaptive Graph Executor for cloud Graph Executor to solve interface conflicts.
@@ -34,20 +36,21 @@ class LiteGraphExecutor {
 
   virtual void Initialize() { return; }
 
-  virtual bool CompileGraph(const std::shared_ptr<FuncGraph> &graph,
-                            const std::map<std::string, std::string> &compile_options, uint32_t *graph_id) {
-    return false;
+  virtual Status CompileGraph(const std::shared_ptr<FuncGraph> &graph,
+                              const std::map<std::string, std::string> &compile_options, uint32_t *graph_id) {
+    return kLiteNotSupport;
   }
 
-  virtual bool CompileGraph(const void *model_data, size_t data_size,
-                            const std::map<std::string, std::string> &compile_options, uint32_t *graph_id) {
-    return false;
+  virtual Status CompileGraph(const void *model_data, size_t data_size,
+                              const std::map<std::string, std::string> &compile_options, uint32_t *graph_id) {
+    return kLiteNotSupport;
   }
 
   // form base class
-  virtual bool RunGraph(const std::shared_ptr<FuncGraph> &graph, const std::vector<MSTensor> &inputs,
-                        std::vector<MSTensor> *outputs, const std::map<std::string, std::string> &compile_options) {
+  virtual Status RunGraph(const std::shared_ptr<FuncGraph> &graph, const std::vector<MSTensor> &inputs,
+                          std::vector<MSTensor> *outputs, const std::map<std::string, std::string> &compile_options) {
     MS_LOG(EXCEPTION) << "Unimplemented interface.";
+    return kLiteNotSupport;
   }
 
   virtual bool CompileGraph(const std::shared_ptr<FuncGraph> &graph,
@@ -60,22 +63,22 @@ class LiteGraphExecutor {
     return false;
   }
 
-  virtual bool RunGraph(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
-                        std::vector<mindspore::MSTensor> *outputs,
-                        const std::map<std::string, std::string> &compile_options) {
+  virtual Status RunGraph(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
+                          std::vector<mindspore::MSTensor> *outputs,
+                          const std::map<std::string, std::string> &compile_options) {
     (void)graph_id;
     (void)inputs;
     (void)outputs;
     (void)compile_options;
-    return false;
+    return kLiteNotSupport;
   }
 
-  virtual bool Resize(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
-                      const std::vector<std::vector<int64_t>> &new_shapes) {
+  virtual Status Resize(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
+                        const std::vector<std::vector<int64_t>> &new_shapes) {
     (void)graph_id;
     (void)inputs;
     (void)new_shapes;
-    return true;
+    return kLiteNotSupport;
   }
   virtual std::vector<mindspore::MSTensor> GetInputInfos(uint32_t graph_id) {
     (void)graph_id;

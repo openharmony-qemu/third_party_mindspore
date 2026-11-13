@@ -33,8 +33,8 @@
 #include "ir/dtype/number.h"
 #include "mindapi/ir/value.h"
 #include "mindapi/helper.h"
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/op_name.h"
+#include "primitive/nn_ops.h"
+#include "primitive/op_name.h"
 #include "ops/primitive_c.h"
 #include "utils/check_convert_utils.h"
 #include "utils/convert_utils_base.h"
@@ -42,7 +42,7 @@
 #include "utils/shape_utils.h"
 #include "utils/value_utils.h"
 #include "utils/ms_context.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
 
 namespace mindspore {
 namespace ops {
@@ -106,7 +106,12 @@ void CalcMaxTargetLengthsValue(int64_t *max_target_lengths_value, const Abstract
   if (type->object_type() == kObjectTypeTuple) {
     auto tuple_type = type->cast<TuplePtr>();
     MS_EXCEPTION_IF_NULL(tuple_type);
-    CalcMaxTargetLengthsValueImpl(max_target_lengths_value, target_lengths, tuple_type->elements()[kIndex0]->type_id());
+    auto elements = tuple_type->elements();
+    if (elements.empty()) {
+      // Empty tuple has no elements to calculate max value, just return
+      return;
+    }
+    CalcMaxTargetLengthsValueImpl(max_target_lengths_value, target_lengths, elements[kIndex0]->type_id());
   } else if (type->object_type() == kObjectTypeTensorType) {
     auto tensor_type = type->cast<TensorTypePtr>();
     MS_EXCEPTION_IF_NULL(tensor_type);

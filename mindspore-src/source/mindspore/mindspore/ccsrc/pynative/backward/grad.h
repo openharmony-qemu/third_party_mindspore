@@ -1,5 +1,5 @@
 /**
- * Copyright 2022 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,14 +25,14 @@
 #include <vector>
 #include <map>
 #include <unordered_map>
-#include "include/common/pynative/grad_state.h"
+#include "include/utils/pynative/grad_state.h"
 #include "pynative/utils/base.h"
 #include "pynative/backward/top_cell.h"
 #include "pynative/backward/jit_grad/jit_grad.h"
-#include "runtime/pipeline/pipeline.h"
+#include "include/runtime/pipeline/pipeline.h"
 #include "pynative/backward/op_grad/bprop_task.h"
-#include "include/common/pynative/variable.h"
-#include "frontend/jit/ps/resource.h"
+#include "include/utils/pynative/variable.h"
+#include "include/frontend/operator/composite/grad_operation.h"
 #include "pynative/backward/hook/custom_function.h"
 
 namespace mindspore {
@@ -42,7 +42,7 @@ class ForwardExecutor;
 using ForwardExecutorPtr = std::shared_ptr<ForwardExecutor>;
 using ForwardExecutorWeakPtr = std::weak_ptr<ForwardExecutor>;
 
-class PYNATIVE_EXPORT GradExecutor {
+class GradExecutor {
   // key: ready run cell id, value: all ready run top cell
   using TopCellIdWithTopCell = std::unordered_multimap<std::string, TopCellInfoPtr>;
 
@@ -61,7 +61,7 @@ class PYNATIVE_EXPORT GradExecutor {
     EndGraphInner(std::forward<decltype(PH1)>(PH1), std::forward<decltype(PH2)>(PH2), std::forward<decltype(PH3)>(PH3));
   };
   std::function<py::object(const prim::GradOperationPtr &, const py::object &, const py::object &, const py::object &,
-                           const py::object &has_aux, const py::args &)>
+                           const py::object &, const py::args &)>
     Run = [this](auto &&PH1, auto &&PH2, auto &&PH3, auto &&PH4, auto &&PH5, auto &&PH6) {
       return RunGrad(std::forward<decltype(PH1)>(PH1), std::forward<decltype(PH2)>(PH2),
                      std::forward<decltype(PH3)>(PH3), std::forward<decltype(PH4)>(PH4),
@@ -94,8 +94,7 @@ class PYNATIVE_EXPORT GradExecutor {
   void RecordForwardGraph(const OpGradInfoPtr &grad_info) const;
   void RecordCustomBprop(const autograd::CustomContext &context) const;
   void RecordForwardGraphForInput(const ValuePtr &value, const string &input_id);
-  py::object CheckAlreadyRun(const prim::GradOperationPtr &grad, const py::object &obj, const py::object &weights,
-                             const py::object &grad_position, const py::args &args, const py::kwargs &kwargs);
+  py::object CheckAlreadyRun(const py::object &obj, const py::args &args, const py::kwargs &kwargs);
   void GetTopCellWithInputArgsRespectTo(const prim::GradOperationPtr &grad, const py::object &obj,
                                         const py::args &args);
   void ProcessOpGradInfo(const OpGradInfoPtr &op_run_info) const;
@@ -105,7 +104,7 @@ class PYNATIVE_EXPORT GradExecutor {
   void ClearRes();
   void WorkerJoin();
   void WaitBpropTask() const;
-  void SaveDynamicInputsCells(const py::object &obj, const py::args &args);
+  void SaveDynamicInputsCells(const py::object &obj);
 
   inline bool forward_use_dynamic_shape_process() const { return forward_use_dynamic_shape_process_; }
   inline void set_forward_use_dynamic_shape_process(bool forward_use_dynamic_shape_process) {
@@ -121,6 +120,8 @@ class PYNATIVE_EXPORT GradExecutor {
     return !input_args_info_stack_.empty() && IsNestedGrad() && top_cell()->grad_order() != grad_order_;
   }
   void QueueFinalCallback(std::function<void()> callback) const;
+  void PushInputArgsInfoStack(const InputArgsInfoPtr &input_args_info);
+  void PopInputArgsInfoStack();
 
  private:
   ForwardExecutorPtr forward() const;
@@ -155,8 +156,6 @@ class PYNATIVE_EXPORT GradExecutor {
   }
   TopCellInfoPtr GetTopCell(const std::string &already_run_cell_id, const std::string &input_args_id);
   TopCellInfoPtr PopTopCellStack();
-  void PushInputArgsInfoStack(const InputArgsInfoPtr &input_args_info);
-  void PopInputArgsInfoStack();
   void HandleInputArgsForTopCell(const InputArgsInfoPtr &input_args_info);
   void InitResourceAndDfBuilder(const InputArgsInfoPtr &cell_info);
   void MakeNewTopCell(const InputArgsInfoPtr &input_args_info);

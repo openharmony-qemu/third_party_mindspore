@@ -20,14 +20,14 @@ import itertools
 import numbers
 import hashlib
 import numpy as np
-import mindspore.ops as ops
+from mindspore import ops
 from mindspore.ops import operations as P
 from mindspore.ops.operations import _inner_ops as inner
 from mindspore.common.parameter import Parameter
 from mindspore.common.initializer import initializer, Initializer
 from mindspore.common.tensor import Tensor
 from mindspore.ops.primitive import constexpr, _primexpr
-import mindspore.context as context
+from mindspore import context
 from mindspore import _checkparam as validator
 from mindspore._extends import cell_attr_register
 from mindspore.communication.management import get_group_size, get_rank
@@ -65,7 +65,7 @@ class _BatchNorm(Cell):
                  data_format='NCHW',
                  dtype=mstype.float32):
         """Initialize _BatchNorm."""
-        super(_BatchNorm, self).__init__()
+        super(_BatchNorm, self).__init__() # pylint: disable=super-with-arguments
         validator.check_value_type('num_features', num_features, [int], self.cls_name)
         if num_features < 1:
             raise ValueError(f"For '{self.cls_name}', the 'num_features' must be at least 1, but got {num_features}.")
@@ -192,6 +192,13 @@ class BatchNorm1d(_BatchNorm):
     .. math::
         y = \frac{x - \mathrm{E}[x]}{\sqrt{\mathrm{Var}[x] + \epsilon}} * \gamma + \beta
 
+    .. warning::
+        After version 2.9.0, the constructor signature will be changed to
+        ``BatchNorm1d(num_features, eps=1e-5, momentum=0.1, affine=True, track_running_stats=True, dtype=None)``.
+        The default value of `momentum` will change from ``0.9`` to ``0.1``, `use_batch_statistics` will be replaced
+        by `track_running_stats`, and `gamma_init`, `beta_init`, `moving_mean_init`, `moving_var_init`, and
+        `data_format` will be removed.
+
     Note:
         The implementation of BatchNorm is different in graph mode and pynative mode, therefore the mode is not
         recommended to be changed after net was initialized.
@@ -223,7 +230,7 @@ class BatchNorm1d(_BatchNorm):
             ``false`` , use the mean value and variance value of specified value. If ``None`` , the training process
             will use the mean and variance of current batch data and track the running mean and variance, the
             evaluation process will use the running mean and variance. Default: ``None`` .
-        data_format (str): The optional value for data format, is ``'NHWC'`` or ``'NCHW'`` .
+        data_format (str): The optional values for data formats, are ``'NHWC'`` or ``'NCHW'`` .
             Default: ``'NCHW'`` .
         dtype (:class:`mindspore.dtype`): Dtype of Parameters. Default: ``mstype.float32`` .
 
@@ -278,6 +285,13 @@ class BatchNorm2d(_BatchNorm):
 
     .. math::
         y = \frac{x - \mathrm{E}[x]}{\sqrt{\mathrm{Var}[x] + \epsilon}} * \gamma + \beta
+
+    .. warning::
+        After version 2.9.0, the constructor signature will be changed to
+        ``BatchNorm2d(num_features, eps=1e-5, momentum=0.1, affine=True, track_running_stats=True, dtype=None)``.
+        The default value of `momentum` will change from ``0.9`` to ``0.1``, `use_batch_statistics` will be replaced
+        by `track_running_stats`, and `gamma_init`, `beta_init`, `moving_mean_init`, `moving_var_init`, and
+        `data_format` will be removed.
 
     Note:
         The implementation of BatchNorm is different in graph mode and pynative mode, therefore that mode can not be
@@ -342,7 +356,7 @@ class BatchNorm2d(_BatchNorm):
         TypeError: If `eps` is not a float.
         ValueError: If `num_features` is less than 1.
         ValueError: If `momentum` is not in range [0, 1].
-        ValueError: If `data_format` is neither ``'NHWC'`` not ``'NCHW'``.
+        ValueError: If `data_format` is neither ``'NHWC'`` nor ``'NCHW'``.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -378,6 +392,13 @@ class BatchNorm3d(Cell):
     .. math::
         y = \frac{x - \mathrm{E}[x]}{\sqrt{\mathrm{Var}[x] + \epsilon}} * \gamma + \beta
 
+    .. warning::
+        After version 2.9.0, the constructor signature will change to
+        ``BatchNorm3d(num_features, eps=1e-5, momentum=0.1, affine=True, track_running_stats=True, dtype=None)``.
+        The default value of `momentum` will change from ``0.9`` to ``0.1``, `use_batch_statistics` will be replaced
+        by `track_running_stats`, and `gamma_init`, `beta_init`, `moving_mean_init`, and `moving_var_init` will be
+        removed.
+
     Note:
         The implementation of BatchNorm is different in graph mode and pynative mode, therefore that mode can not be
         changed after net was initialized.
@@ -407,8 +428,8 @@ class BatchNorm3d(Cell):
             The values of str refer to the function `mindspore.common.initializer
             <https://www.mindspore.cn/docs/en/master/api_python/mindspore.common.initializer.html>`_
             including ``'zeros'`` , ``'ones'`` , etc. Default: ``'ones'`` .
-        use_batch_statistics (bool): If true, use the mean value and variance value of current batch data. If
-            ``false``, use the mean value and variance value of specified value. If ``None`` , the training process
+        use_batch_statistics (bool): If true, use the mean and variance of current batch data. If
+            ``false``, use the mean and variance of specified value. If ``None`` , the training process
             will use the mean and variance of current batch data and track the running mean and variance, the
             evaluation process will use the running mean and variance. Default: ``None`` .
         dtype (:class:`mindspore.dtype`): Dtype of Parameters. Default: ``mstype.float32`` .
@@ -418,7 +439,7 @@ class BatchNorm3d(Cell):
           Supported types: float16, float32.
 
     Outputs:
-        Tensor, the normalized, scaled, offset tensor, of shape :math:`(N, C_{out}, D_{out},H_{out}, W_{out})`.
+        Tensor, the normalized, scaled, offset tensor, of shape :math:`(N, C_{out}, D_{out}, H_{out}, W_{out})`.
 
     Raises:
         TypeError: If `num_features` is not an int.
@@ -451,7 +472,7 @@ class BatchNorm3d(Cell):
                  use_batch_statistics=None,
                  dtype=mstype.float32):
         """Initialize BatchNorm3d."""
-        super(BatchNorm3d, self).__init__()
+        super(BatchNorm3d, self).__init__() # pylint: disable=super-with-arguments
         self.bn2d = BatchNorm2d(num_features=num_features,
                                 eps=eps,
                                 momentum=momentum,
@@ -487,7 +508,7 @@ SYNCBN_GROUP_DICT = None
 def _syncbatchnorm_group_dict():
     global SYNCBN_GROUP_DICT
     if SYNCBN_GROUP_DICT is None:
-        SYNCBN_GROUP_DICT = dict()
+        SYNCBN_GROUP_DICT = dict() # pylint: disable=use-dict-literal
     return SYNCBN_GROUP_DICT
 
 
@@ -507,6 +528,14 @@ class SyncBatchNorm(_BatchNorm):
     Note:
         Currently, SyncBatchNorm only supports 2D and 4D inputs.
         :math:`\gamma` and :math:`\beta` are trainable scale and shift.
+
+    .. warning::
+        After version 2.9.0, the constructor signature will be changed to
+        ``SyncBatchNorm(num_features, eps=1e-5, momentum=0.1, affine=True, track_running_stats=True, process_group=None,
+        dtype=None)``.
+        The default value of `momentum` will change from ``0.9`` to ``0.1``, `use_batch_statistics` will be replaced
+        by `track_running_stats`, `process_groups` will be renamed to `process_group`, and `gamma_init`,
+        `beta_init`, `moving_mean_init`, and `moving_var_init` will be removed.
 
     Args:
         num_features (int): `C` from an expected input of size :math:`(N, C, H, W)`.
@@ -564,16 +593,11 @@ class SyncBatchNorm(_BatchNorm):
         .. note::
             Before running the following examples, you need to configure the communication environment variables.
 
-            For the Ascend devices, users need to prepare the rank table, set rank_id and device_id.
-            Please see the `Ascend tutorial
-            <https://www.mindspore.cn/tutorials/en/master/parallel/rank_table.html>`_
+            For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
+            without any third-party or configuration file dependencies.
+            Please see the `msrun startup
+            <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
-
-            For the GPU devices, users need to prepare the host file and mpi, please see the `mpirun Startup
-            <https://www.mindspore.cn/tutorials/en/master/parallel/mpirun.html>`_ .
-
-            For the CPU device, users need to write a dynamic cluster startup script, please see the `Dynamic Cluster
-            Startup <https://www.mindspore.cn/tutorials/en/master/parallel/dynamic_cluster.html>`_ .
 
             This example should be run with multiple devices.
 
@@ -610,6 +634,7 @@ class SyncBatchNorm(_BatchNorm):
                  process_groups=None,
                  dtype=mstype.float32):
         """Initialize SyncBatchNorm."""
+        # pylint: disable=super-with-arguments
         super(SyncBatchNorm, self).__init__(num_features,
                                             eps,
                                             momentum,
@@ -689,11 +714,18 @@ class LayerNorm(Cell):
     r"""
     Applies Layer Normalization over a mini-batch of inputs.
 
+    .. warning::
+        After version 2.9.0, the constructor signature will be changed to
+        ``LayerNorm(normalized_shape, eps=1e-5, elementwise_affine=True, bias=True, dtype=None)``.
+        Parameters `begin_norm_axis` and `begin_params_axis` will be removed, `epsilon` will be renamed to `eps`
+        with its default value changed from ``1e-7`` to ``1e-5``, and `gamma_init` / `beta_init` will be controlled
+        by `elementwise_affine` / `bias`.
+
     Layer Normalization is widely used in recurrent neural networks. It applies
     normalization on a mini-batch of inputs for each single training case as described
     in the paper `Layer Normalization <https://arxiv.org/pdf/1607.06450.pdf>`_. Unlike Batch
     Normalization, Layer Normalization performs exactly the same computation at training and
-    testing time. It is applied across all channels and pixel but only one batch size.
+    testing time. It is applied across all channels and pixels but only one batch size.
     :math:`\gamma` and :math:`\beta` are trainable scale and shift.
     It can be described using the following formula:
 
@@ -738,7 +770,7 @@ class LayerNorm(Cell):
         >>> import numpy as np
         >>> x = ms.Tensor(np.ones([20, 5, 10, 10]), ms.float32)
         >>> shape1 = x.shape[1:]
-        >>> m = ms.nn.LayerNorm(shape1,  begin_norm_axis=1, begin_params_axis=1)
+        >>> m = ms.nn.LayerNorm(shape1, begin_norm_axis=1, begin_params_axis=1)
         >>> output = m(x).shape
         >>> print(output)
         (20, 5, 10, 10)
@@ -754,7 +786,7 @@ class LayerNorm(Cell):
                  dtype=mstype.float32
                  ):
         """Initialize LayerNorm."""
-        super(LayerNorm, self).__init__()
+        super(LayerNorm, self).__init__()  # pylint: disable=super-with-arguments
         if not isinstance(normalized_shape, (tuple, list)):
             raise TypeError(f"For '{self.cls_name}', the type of 'normalized_shape' must be tuple[int] or list[int], "
                             f"but got {normalized_shape} and the type is {type(normalized_shape)}.")
@@ -786,16 +818,15 @@ class LayerNorm(Cell):
 
 class LayerNormExt(Cell):
     r"""
-    Applies Layer Normalization over a mini-batch of inputs.
+    Layer normalization of the input mini-batch.
 
-    Layer Normalization is widely used in recurrent neural networks. It applies
-    normalization on a mini-batch of inputs for each single training case as described
-    in the paper `Layer Normalization <https://arxiv.org/pdf/1607.06450.pdf>`_.
+    Layer Normalization applies normalization on a mini-batch of inputs for each single
+    training case as described in the paper `Layer Normalization <https://arxiv.org/pdf/1607.06450.pdf>`_.
 
-    Unlike Batch Normalization, Layer Normalization performs exactly the same computation at training and
-    testing time. It is applied across all channels and pixel but only one batch size.
-    :math:`\gamma` is the scale value learned through training and :math:`\beta` is the shift value.
-    It can be described using the following formula:
+    Unlike Batch Normalization and Instance Normalization, which applies scalar scale and bias for
+    each entire channel/plane with the affine option, Layer Normalization applies per-element scale
+    and bias with elementwise_affine. :math:`\gamma` is the scale value learned through training
+    and :math:`\beta` is the shift value. It can be described using the following formula:
 
     .. math::
         y = \frac{x - \mathrm{E}[x]}{\sqrt{\mathrm{Var}[x] + \epsilon}} * \gamma + \beta
@@ -806,34 +837,34 @@ class LayerNormExt(Cell):
     Args:
         normalized_shape (Union(tuple[int], list[int], int)): The normalized shape of `x` for LayerNorm.
         eps (float, optional): A value added to the denominator for numerical stability( :math:`\epsilon` ).
-            Default: ``1e-5`` .
+            Default ``1e-5`` .
         elementwise_affine (bool, optional): Whether affine transformation is required.
-            When this parameter is set to ``True``,
-            the weight parameter is initialized to 1 and the offset is initialized to 0. Default: ``True``.
+            A boolean value that when set to True,
+            this module has learnable per-element affine parameters initialized
+            to ones (for weights) and zeros (for biases).
+            Default ``True``.
         bias (bool, optional): If set to ``False``, the layer will not learn an additive bias (only relevant if
-             `elementwise_affine` is ``True``). Default: ``True``.
-        dtype (:class:`mindspore.dtype`, optional): Dtype of Parameters. Default: ``None`` .
+             `elementwise_affine` is ``True``). Default ``True``.
+        dtype (:class:`mindspore.dtype`, optional): Dtype of Parameters. Default ``None`` .
 
     Inputs:
-        - **x** (Tensor) - The shape is :math:`(N, *)`, where :math:`*` is equal to normalized_shape.
+        - **x** (Tensor) - The last several dimensions of `x` should match the
+          `normalized_shape`. Its shape is generally :math:`(N, ..., *normalized\_shape)`.
 
     Outputs:
-        Tensor, the normalized and scaled offset tensor, has the same shape and data type as the `x`.
-
-    Raises:
-        TypeError: If `eps` is not a float.
+        - **output** (Tensor) - the normalized and scaled offset tensor, has the same shape and data type as the `x`.
 
     Supported Platforms:
         ``Ascend``
 
     Examples:
-        >>> import mindspore as ms
+        >>> import mindspore
         >>> import numpy as np
-        >>> x = ms.Tensor(np.ones([20, 5, 10, 10]), ms.float32)
+        >>> x = mindspore.Tensor(np.ones([20, 5, 10, 10]), mindspore.float32)
         >>> shape1 = x.shape[1:]
-        >>> m = ms.nn.LayerNormExt(shape1)
-        >>> output = m(x).shape
-        >>> print(output)
+        >>> m = mindspore.nn.LayerNormExt(shape1)
+        >>> output = m(x)
+        >>> print(output.shape)
         (20, 5, 10, 10)
     """
 
@@ -845,7 +876,7 @@ class LayerNormExt(Cell):
                  dtype=None
                  ):
         """Initialize LayerNormExt."""
-        super(LayerNormExt, self).__init__()
+        super(LayerNormExt, self).__init__()  # pylint: disable=super-with-arguments
         if isinstance(normalized_shape, numbers.Integral):
             # mypy error: incompatible types in assignment
             normalized_shape = (normalized_shape,)  # type: ignore[assignment]
@@ -893,7 +924,7 @@ class _InstanceNorm(Cell):
                  beta_init='zeros',
                  dtype=mstype.float32):
         """Initialize Normalization base class."""
-        super(_InstanceNorm, self).__init__()
+        super(_InstanceNorm, self).__init__()  # pylint: disable=super-with-arguments
         validator.check_value_type('num_features', num_features, [int], self.cls_name)
         validator.check_value_type('eps', eps, [float], self.cls_name)
         validator.check_value_type('momentum', momentum, [float], self.cls_name)
@@ -961,6 +992,10 @@ class InstanceNorm1d(_InstanceNorm):
     InstanceNorm1d and BatchNorm1d are very similar, but have some differences. InstanceNorm1d is applied on each
     channel of channeled data like RGB images, but BatchNorm1d is usually applied on each batch of batched data.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `gamma_init` and `beta_init` will be removed, and
+        `affine` will default to ``False``.
+
     Note:
         Note that the formula for updating the running_mean and running_var is
         :math:`\hat{x}_\text{new} = (1 - \text{momentum}) \times x_t + \text{momentum} \times \hat{x}`,
@@ -994,12 +1029,12 @@ class InstanceNorm1d(_InstanceNorm):
         TypeError: If the type of `eps` is not float.
         TypeError: If the type of `momentum` is not float.
         TypeError: If the type of `affine` is not bool.
-        TypeError: If the type of `gamma_init`/`beta_init` is not same, or if the initialized element type is not
+        TypeError: If the types of `gamma_init` and `beta_init` is not same, or if the initialized element type is not
             float32.
         ValueError: If `num_features` is less than 1.
         ValueError: If `momentum` is not in range [0, 1].
-        ValueError: If the shape of `gamma_init` / `beta_init` is not :math:`(C)`.
-        KeyError: If any of `gamma_init`/`beta_init` is str and
+        ValueError: If the shape of `gamma_init` or `beta_init` is not :math:`(C)`.
+        KeyError: If any of `gamma_init` or `beta_init` is str and
             there is no homonymous class inheriting from `Initializer`.
 
     Supported Platforms:
@@ -1041,6 +1076,10 @@ class InstanceNorm2d(_InstanceNorm):
     InstanceNorm2d and BatchNorm2d are very similar, but have some differences. InstanceNorm2d is applied on each
     channel of channeled data like RGB images, but BatchNorm2d is usually applied on each batch of batched data.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `gamma_init` and `beta_init` will be removed, and
+        `affine` will default to ``False``.
+
     Note:
         Note that the formula for updating the running_mean and running_var is
         :math:`\hat{x}_\text{new} = (1 - \text{momentum}) \times x_t + \text{momentum} \times \hat{x}`,
@@ -1074,12 +1113,13 @@ class InstanceNorm2d(_InstanceNorm):
         TypeError: If the type of `eps` is not float.
         TypeError: If the type of `momentum` is not float.
         TypeError: If the type of `affine` is not bool.
-        TypeError: If the type of `gamma_init`/`beta_init` is not same, or if the initialized element type is not
+        TypeError: If the types of `gamma_init` and `beta_init` are not the same,
+            or if the initialized element type is not
             float32.
         ValueError: If `num_features` is less than 1.
         ValueError: If `momentum` is not in range [0, 1].
-        ValueError: If the shape of `gamma_init` / `beta_init` is not :math:`(C)`.
-        KeyError: If any of `gamma_init`/`beta_init` is str and
+        ValueError: If the shape of `gamma_init` or `beta_init` is not :math:`(C)`.
+        KeyError: If any of `gamma_init` or `beta_init` is str and
             there is no homonymous class inheriting from `Initializer`.
 
     Supported Platforms:
@@ -1120,6 +1160,10 @@ class InstanceNorm3d(_InstanceNorm):
     InstanceNorm3d and BatchNorm3d are very similar, but have some differences. InstanceNorm3d is applied on each
     channel of channeled data like RGB images, but BatchNorm3d is usually applied on each batch of batched data.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `gamma_init` and `beta_init` will be removed, and
+        `affine` will default to ``False``.
+
     Note:
         Note that the formula for updating the running_mean and running_var is
         :math:`\hat{x}_\text{new} = (1 - \text{momentum}) \times x_t + \text{momentum} \times \hat{x}`,
@@ -1153,13 +1197,14 @@ class InstanceNorm3d(_InstanceNorm):
         TypeError: If the type of `eps` is not float.
         TypeError: If the type of `momentum` is not float.
         TypeError: If the type of `affine` is not bool.
-        TypeError: If the type of `gamma_init`/`beta_init` is not same, or if the initialized element type is not
+        TypeError: If the types of `gamma_init` and `beta_init` are not the same,
+            or if the initialized element type is not
             float32.
         ValueError: If `num_features` is less than 1.
         ValueError: If `momentum` is not in range [0, 1].
-        ValueError: If the shape of `gamma_init` / `beta_init` is not :math:`(C)`.
-        KeyError: If any of `gamma_init`/`beta_init` is str and the homonymous class inheriting from `Initializer` not
-            exists.
+        ValueError: If the shape of `gamma_init` or `beta_init` is not :math:`(C)`.
+        KeyError: If any of `gamma_init` or `beta_init` is str and the homonymous class
+            inheriting from `Initializer` does not exist.
 
     Supported Platforms:
         ``GPU``
@@ -1184,6 +1229,11 @@ class InstanceNorm3d(_InstanceNorm):
 class GroupNorm(Cell):
     r"""
     Group Normalization over a mini-batch of inputs.
+
+    .. warning::
+        After version 2.9.0, the constructor signature will be changed to
+        ``GroupNorm(num_groups, num_channels, eps=1e-05, affine=True, dtype=None)``, and `gamma_init` and
+        `beta_init` will be removed.
 
     Group Normalization is widely used in recurrent neural networks. It applies
     normalization on a mini-batch of inputs for each single training case as described
@@ -1252,7 +1302,7 @@ class GroupNorm(Cell):
     def __init__(self, num_groups, num_channels, eps=1e-05, affine=True, gamma_init='ones', beta_init='zeros',
                  dtype=mstype.float32):
         """Initialize GroupNorm."""
-        super(GroupNorm, self).__init__()
+        super(GroupNorm, self).__init__()  # pylint: disable=super-with-arguments
         self.num_groups = validator.check_positive_int(num_groups, "num_groups", self.cls_name)
         self.num_channels = validator.check_positive_int(num_channels, "num_channels", self.cls_name)
         if num_channels % num_groups != 0:

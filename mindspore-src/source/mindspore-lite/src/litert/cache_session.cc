@@ -33,6 +33,7 @@ CacheSession::~CacheSession() {
 }
 
 int CacheSession::CompileGraph(Model *model) {
+  cache_restore_failed_ = false;
   bool expected = false;
   if (!is_running_.compare_exchange_strong(expected, true)) {
     MS_LOG(ERROR) << "Not support multi-threading";
@@ -231,7 +232,6 @@ int CacheSession::LoadModelAndCompileByPath(const std::string &model_path, minds
   auto ret = CompileGraph(model);
   if (ret != lite::RET_OK) {
     MS_LOG(ERROR) << "Compile model failed";
-    model->buf = nullptr;
     delete model;
     return RET_ERROR;
   }
@@ -274,10 +274,10 @@ int CacheSession::ScheduleToNNRTKernel() {
 
 bool CacheSession::IsKirinNPUWithOnlineInference(size_t device_id) {
   const std::string kirin_npu_name_prefix = "NPU_";
-  const char *device_name;
+  const char *device_name = nullptr;
   auto& nnrtWrapper = mindspore::NNRTWrapper::GetInstance();
   auto ret = nnrtWrapper.NNDeviceGetName(device_id, &device_name);
-  if (ret != OH_NN_SUCCESS) {
+  if (ret != OH_NN_SUCCESS || device_name == nullptr) {
     MS_LOG(WARNING) << "Get name of device: " << device_id << " failed, error: " << ret;
     return false;
   }
@@ -344,7 +344,7 @@ Status CacheSession::CreateFullModelKernel() {
   return kSuccess;
 }
 
-Status CacheSession::InitNNCompilation(OH_NNCompilation *nn_compilation) const {
+Status CacheSession::InitNNCompilation(OH_NNCompilation *nn_compilation) {
   auto& nnrtWrapper = mindspore::NNRTWrapper::GetInstance();
   auto ret_code = nnrtWrapper.NNCompilationSetDevice(nn_compilation, nnrt_device_info_.device_id_);
   if (ret_code != OH_NN_SUCCESS) {
@@ -397,6 +397,7 @@ Status CacheSession::InitNNCompilation(OH_NNCompilation *nn_compilation) const {
 
   ret_code = nnrtWrapper.NNCompilationBuild(nn_compilation);
   if (ret_code != OH_NN_SUCCESS) {
+    cache_restore_failed_ = true;
     MS_LOG(ERROR) << "Build NNCompilation failed, ret: " << ret_code;
     return kLiteError;
   }

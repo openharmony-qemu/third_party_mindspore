@@ -200,13 +200,13 @@ int CompareOutputs(OH_AI_TensorHandleArray outputs, CalibTensor **calib_tensors,
         break;
       }
 #ifdef ENABLE_FP16
-      case kMSDataTypeNumberTypeFloat16: {
+      case OH_AI_DATATYPE_NUMBERTYPE_FLOAT16: {
         float16_t *float16_output = (float16_t *)output->data;
         for (size_t j = 0; j < elements; ++j) {
           if (isnan(float16_output[j]) || isinf(float16_output[j]) || isnan(calib[i].data_[j]) ||
               isinf(calib[i].data_[j])) {
             printf("error, output data is nan or inf\n");
-            return kMSStatusLiteError;
+            return OH_AI_STATUS_LITE_ERROR;
           }
           dot += float16_output[j] * calib[i].data_[j];
           normx += float16_output[j] * float16_output[j];
@@ -308,8 +308,8 @@ const char *calib_header_cortex = R"RAW(/**
 extern "C" {
 #endif
 
-int LoadCalibInputs(MSTensorHandleArray *inputs, TensorArray *tensor_array);
-int CompareOutputs(MSTensorHandleArray *outputs, TensorArray *tensor_array);
+int LoadCalibInputs(OH_AI_TensorHandleArray *inputs, TensorArray *tensor_array);
+int CompareOutputs(OH_AI_TensorHandleArray *outputs, TensorArray *tensor_array);
 
 #ifdef __cplusplus
 }
@@ -344,7 +344,15 @@ const char *calib_source_cortex = R"RAW(/**
 
 #define kToleranceVal 0.0001f
 
-int LoadCalibInputs(MSTensorHandleArray *inputs, TensorArray *tensor_array) {
+int LoadCalibInputs(OH_AI_TensorHandleArray *inputs, TensorArray *tensor_array) {
+  if (inputs == NULL) {
+    printf("error, inputs is NULL.\n");
+    return OH_AI_STATUS_LITE_ERROR;
+  }
+  if (tensor_array == NULL) {
+    printf("error, tensor_array is NULL.\n");
+    return OH_AI_STATUS_LITE_ERROR;
+  }
   if (inputs->handle_num != tensor_array->tensors_size_) {
     printf("error, inputs and calibs size is mismatch.\n");
     return OH_AI_STATUS_LITE_ERROR;
@@ -352,59 +360,59 @@ int LoadCalibInputs(MSTensorHandleArray *inputs, TensorArray *tensor_array) {
   Tensor *calib_tensors = tensor_array->tensors_;
   if (calib_tensors == NULL) {
     printf("error, calib tensor is NULL.\n");
-    return kMSStatusLiteError;
+    return OH_AI_STATUS_LITE_ERROR;
   }
   size_t inputs_num = inputs->handle_num;
   for (size_t i = 0; i < inputs_num; ++i) {
     MicroTensor *input = (MicroTensor *)inputs->handle_list[i];
     if (input == NULL){
       printf("error, input is nullptr.\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
-    if(MSTensorGetMutableData(input) == NULL) {
+    if(OH_AI_TensorGetMutableData(input) == NULL) {
       printf("error, malloc input data failed.\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     if (calib_tensors[i].data_ == NULL) {
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     if (strcmp(input->name, calib_tensors[i].tensor_name) != 0) {
       printf("warning, input tensor name is not equal to calib_tensors\n");
     }
-    size_t elements = (size_t)MSTensorGetElementNum(input);
+    size_t elements = (size_t)OH_AI_TensorGetElementNum(input);
     if (elements != (size_t)calib_tensors[i].elemets_num_) {
       printf("error, input elements num is not equal to calib_tensors\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     if (calib_tensors[i].data_ == NULL) {
       printf("error, calib data is NULL.\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     switch (input->type) {
-      case kMSDataTypeNumberTypeFloat32: {
-        float *float_input = (float *)MSTensorGetMutableData(input);;
+      case OH_AI_DATATYPE_NUMBERTYPE_FLOAT32: {
+        float *float_input = (float *)OH_AI_TensorGetMutableData(input);;
         for (size_t j = 0; j < elements; ++j) {
           float_input[j] = calib_tensors[i].data_[j];
         }
         break;
       }
       case OH_AI_DATATYPE_NUMBERTYPE_INT8: {
-        int8_t *int_input = (int8_t *)MSTensorGetMutableData(input);;
+        int8_t *int_input = (int8_t *)OH_AI_TensorGetMutableData(input);;
         for (size_t j = 0; j < elements; ++j) {
           int_input[j] = calib_tensors[i].data_[j];
         }
         break;
       }
-      case kMSDataTypeNumberTypeUInt8: {
-        uint8_t *int_input = (uint8_t *)MSTensorGetMutableData(input);;
+      case OH_AI_DATATYPE_NUMBERTYPE_UINT8: {
+        uint8_t *int_input = (uint8_t *)OH_AI_TensorGetMutableData(input);;
         for (size_t j = 0; j < elements; ++j) {
           int_input[j] = calib_tensors[i].data_[j];
         }
         break;
       }
-      case kMSDataTypeNumberTypeInt32:
-      case kMSDataTypeNumberTypeUInt32: {
-        int32_t *int_input = (int32_t *)MSTensorGetMutableData(input);;
+      case OH_AI_DATATYPE_NUMBERTYPE_INT32:
+      case OH_AI_DATATYPE_NUMBERTYPE_UINT32: {
+        int32_t *int_input = (int32_t *)OH_AI_TensorGetMutableData(input);;
         for (size_t j = 0; j < elements; ++j) {
           int_input[j] = calib_tensors[i].data_[j];
         }
@@ -417,18 +425,26 @@ int LoadCalibInputs(MSTensorHandleArray *inputs, TensorArray *tensor_array) {
   }
 
   printf("Successfully write the verification data into the input.\n");
-  return kMSStatusSuccess;
+  return OH_AI_STATUS_SUCCESS;
 }
 
-int CompareOutputs(MSTensorHandleArray *outputs, TensorArray *tensor_array) {
+int CompareOutputs(OH_AI_TensorHandleArray *outputs, TensorArray *tensor_array) {
+  if (outputs == NULL) {
+    printf("error, outputs is NULL.\n");
+    return OH_AI_STATUS_LITE_ERROR;
+  }
+  if (tensor_array == NULL) {
+    printf("error, tensor_array is NULL.\n");
+    return OH_AI_STATUS_LITE_ERROR;
+  }
   if (outputs->handle_num != tensor_array->tensors_size_) {
     printf("error, outputs and calibs size is mismatch\n");
-    return kMSStatusLiteError;
+    return OH_AI_STATUS_LITE_ERROR;
   }
   Tensor *calib_tensors = tensor_array->tensors_;
   if (calib_tensors == NULL) {
     printf("error, calib tensor is NULL.\n");
-    return kMSStatusLiteError;
+    return OH_AI_STATUS_LITE_ERROR;
   }
   bool is_success = true;
   size_t outputs_num = outputs->handle_num;
@@ -437,35 +453,35 @@ int CompareOutputs(MSTensorHandleArray *outputs, TensorArray *tensor_array) {
     float cosin = 0.f, dot = 0.f, normx = 0.f, normy = 0.f;
     if (output == NULL){
       printf("error, output is nullptr.\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     if(output->data == NULL) {
       printf("error, output data is nullptr.\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     if (!calib_tensors[i].data_) {
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     if (strcmp(output->name, calib_tensors[i].tensor_name) != 0) {
       printf("warning, output tensor name is not equal to calib_tensors\n");
     }
-    size_t elements = (size_t)MSTensorGetElementNum(output);
+    size_t elements = (size_t)OH_AI_TensorGetElementNum(output);
     if (elements != (size_t)calib_tensors[i].elemets_num_) {
       printf("error, output elements num is not equal to calib_tensors\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     if (calib_tensors[i].data_ == NULL) {
       printf("error, calib data is NULL.\n");
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
     switch (output->type) {
-      case kMSDataTypeNumberTypeFloat32: {
+      case OH_AI_DATATYPE_NUMBERTYPE_FLOAT32: {
         float *float_output = (float *)output->data;
         for (size_t j = 0; j < elements; ++j) {
           if (isnan(float_output[j]) || isinf(float_output[j]) || isnan(calib_tensors[i].data_[j]) ||
               isinf(calib_tensors[i].data_[j])) {
             printf("error, output data is nan or inf\n");
-            return kMSStatusLiteError;
+            return OH_AI_STATUS_LITE_ERROR;
           }
           dot += float_output[j] * calib_tensors[i].data_[j];
           normx += float_output[j] * float_output[j];
@@ -498,7 +514,7 @@ int CompareOutputs(MSTensorHandleArray *outputs, TensorArray *tensor_array) {
         }
         break;
       }
-      case kMSDataTypeNumberTypeUInt8: {
+      case OH_AI_DATATYPE_NUMBERTYPE_UINT8: {
         uint8_t *int_output = (uint8_t *)output->data;
         for (size_t j = 0; j < elements; ++j) {
           dot += (float) (int_output[j] * calib_tensors[i].data_[j]);
@@ -507,8 +523,8 @@ int CompareOutputs(MSTensorHandleArray *outputs, TensorArray *tensor_array) {
         }
         break;
       }
-      case kMSDataTypeNumberTypeInt32:
-      case kMSDataTypeNumberTypeUInt32: {
+      case OH_AI_DATATYPE_NUMBERTYPE_INT32:
+      case OH_AI_DATATYPE_NUMBERTYPE_UINT32: {
         int32_t *int_output = (int32_t *)output->data;
         for (size_t j = 0; j < elements; ++j) {
           dot += (float) (int_output[j] * calib_tensors[i].data_[j]);
@@ -531,10 +547,10 @@ int CompareOutputs(MSTensorHandleArray *outputs, TensorArray *tensor_array) {
   }
   if (!is_success) {
     printf("compare outputs failed.\n");
-    return kMSStatusLiteError;
+    return OH_AI_STATUS_LITE_ERROR;
   }
   printf("compare outputs success.\n");
-  return kMSStatusSuccess;
+  return OH_AI_STATUS_SUCCESS;
 }
 )RAW";
 }  // namespace mindspore::lite::micro

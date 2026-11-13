@@ -33,9 +33,6 @@ class PadInt8CPUKernel : public LiteKernel {
       : LiteKernel(parameter, inputs, outputs, ctx) {
     op_parameter_->thread_num_ = ctx->thread_num_;
     pad_param_ = reinterpret_cast<PadParameter *>(op_parameter_);
-    pad_quant_arg_.in_quant_args_ = nullptr;
-    pad_quant_arg_.out_quanr_args_ = nullptr;
-    pad_quant_arg_.constant_value_ = nullptr;
   }
   ~PadInt8CPUKernel() override { FreeQuantParam(); };
 
@@ -65,7 +62,7 @@ class PadInt8CPUKernel : public LiteKernel {
   int in_strides[DEFAULT_PAD_NDIMS] = {0};
   int out_strides[DEFAULT_PAD_NDIMS] = {0};
   int mirror_offset_ = 0;
-  PadQuantArg pad_quant_arg_;
+  PadQuantArg pad_quant_arg_ = {nullptr, nullptr, nullptr};
 };
 }  // namespace mindspore::kernel
 #endif  // MINDSPORE_LITE_SRC_RUNTIME_KERNEL_CPU_INT8_PAD_INT8_H_

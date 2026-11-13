@@ -49,8 +49,8 @@ class RootMeanSquareDistance(Metric):
 
     Args:
         distance_metric (str): Three measurement methods are supported:
-                ``"euclidean"`` (Euclidean Distance) ,  ``"chessboard"`` (Chessboard Distance, Chebyshev Distance)
-                or  ``"taxicab"`` (Taxicab Distance, Manhattan Distance). Default: ``"euclidean"`` .
+                ``"euclidean"`` (Euclidean Distance) , ``"chessboard"`` (Chessboard Distance, Chebyshev Distance)
+                or ``"taxicab"`` (Taxicab Distance, Manhattan Distance). Default: ``"euclidean"`` .
         symmetric (bool):  Whether to calculate the symmetric average root mean square distance between
                 `y_pred` and `y`. If False, only calculates :math:`RmsSurDis(y\_pred, y)` surface distance,
                 otherwise, the mean of  distance from `y_pred` to `y` and from `y` to `y_pred`, i.e.
@@ -76,7 +76,7 @@ class RootMeanSquareDistance(Metric):
     """
 
     def __init__(self, symmetric=False, distance_metric="euclidean"):
-        super(RootMeanSquareDistance, self).__init__()
+        super().__init__()
         self.distance_metric_list = ["euclidean", "chessboard", "taxicab"]
         distance_metric = validator.check_value_type("distance_metric", distance_metric, [str])
         self.distance_metric = validator.check_string(distance_metric, self.distance_metric_list, "distance_metric")
@@ -90,7 +90,7 @@ class RootMeanSquareDistance(Metric):
         """
         Calculate the surface distances from `y_pred_edges` to `y_edges`.
 
-         Args:
+        Args:
             y_pred_edges (np.ndarray): the edge of the predictions.
             y_edges (np.ndarray): the edge of the ground truth.
         """
@@ -103,6 +103,9 @@ class RootMeanSquareDistance(Metric):
                 dis = morphology.distance_transform_edt(~y_edges)
             elif self.distance_metric in self.distance_metric_list[-2:]:
                 dis = morphology.distance_transform_cdt(~y_edges, metric=self.distance_metric)
+            else:
+                raise ValueError(f"For 'RootMeanSquareDistance', the distance_metric '{self.distance_metric}' "
+                                 "is not supported.")
 
         return dis[y_pred_edges]
 

@@ -28,7 +28,7 @@ class LearningRateSchedule(Cell):
     """Basic class of learning rate schedule."""
 
     def __init__(self):
-        super(LearningRateSchedule, self).__init__()
+        super().__init__()
 
     def construct(self, global_step):
         """
@@ -76,6 +76,9 @@ class ExponentialDecayLR(LearningRateSchedule):
     .. math::
         p = floor(\frac{current\_step}{decay\_steps})
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         learning_rate (float): The initial value of learning rate.
         decay_rate (float): The decay rate.
@@ -113,7 +116,7 @@ class ExponentialDecayLR(LearningRateSchedule):
     """
 
     def __init__(self, learning_rate, decay_rate, decay_steps, is_stair=False):
-        super(ExponentialDecayLR, self).__init__()
+        super().__init__()
         _check_inputs(learning_rate, decay_rate, decay_steps, is_stair, self.cls_name)
         self.learning_rate = learning_rate
         self.decay_rate = decay_rate
@@ -147,6 +150,9 @@ class NaturalExpDecayLR(LearningRateSchedule):
 
     .. math::
         p = floor(\frac{current\_step}{decay\_steps})
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         learning_rate (float): The initial value of learning rate.
@@ -184,7 +190,7 @@ class NaturalExpDecayLR(LearningRateSchedule):
     """
 
     def __init__(self, learning_rate, decay_rate, decay_steps, is_stair=False):
-        super(NaturalExpDecayLR, self).__init__()
+        super().__init__()
         _check_inputs(learning_rate, decay_rate, decay_steps, is_stair, self.cls_name)
         self.learning_rate = learning_rate
         self.decay_rate = decay_rate
@@ -215,10 +221,13 @@ class InverseDecayLR(LearningRateSchedule):
     .. math::
         p = \frac{current\_step}{decay\_steps}
 
-    If `is_stair` is True, the formula is :
+    If `is_stair` is True, the formula is:
 
     .. math::
         p = floor(\frac{current\_step}{decay\_steps})
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         learning_rate (float): The initial value of learning rate.
@@ -258,7 +267,7 @@ class InverseDecayLR(LearningRateSchedule):
     """
 
     def __init__(self, learning_rate, decay_rate, decay_steps, is_stair=False):
-        super(InverseDecayLR, self).__init__()
+        super().__init__()
         _check_inputs(learning_rate, decay_rate, decay_steps, is_stair, self.cls_name)
         self.learning_rate = learning_rate
         self.decay_rate = decay_rate
@@ -282,6 +291,10 @@ class CosineDecayLR(LearningRateSchedule):
     .. math::
         decayed\_learning\_rate = &min\_lr + 0.5 * (max\_lr - min\_lr) *\\
         &(1 + cos(\frac{current\_step}{decay\_steps}\pi))
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: this interface will be
+        changed to a scheduler object form, instead of being called with `global_step`.
 
     Args:
         min_lr (float): The minimum value of learning rate.
@@ -318,7 +331,7 @@ class CosineDecayLR(LearningRateSchedule):
     """
 
     def __init__(self, min_lr, max_lr, decay_steps):
-        super(CosineDecayLR, self).__init__()
+        super().__init__()
         if not isinstance(min_lr, float):
             raise TypeError("For 'CosineDecayLR', the argument 'min_lr' must be type of float, "
                             "but got 'min_lr' type: {}.".format(type(min_lr)))
@@ -346,7 +359,7 @@ class CosineDecayLR(LearningRateSchedule):
 
 class PolynomialDecayLR(LearningRateSchedule):
     r"""
-    Calculates learning rate base on polynomial decay function.
+    Calculates learning rate based on polynomial decay function.
 
     For current step, the formula of computing decayed learning rate is:
 
@@ -360,18 +373,21 @@ class PolynomialDecayLR(LearningRateSchedule):
     .. math::
         tmp\_step= \min(current\_step, decay\_steps)
 
-    If `update_decay_steps` is true, update the value of :math:`tmp\_decay\_steps` every `decay_steps`.
+    If `update_decay_steps` is ``True``, update the value of :math:`tmp\_decay\_steps` every `decay_steps`.
     The formula is :
 
     .. math::
         tmp\_decay\_steps = decay\_steps * ceil(current\_step / decay\_steps)
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         learning_rate (float): The initial value of learning rate.
         end_learning_rate (float): The end value of learning rate.
         decay_steps (int): Number of steps to decay over.
         power (float): The power of polynomial. It must be greater than 0.
-        update_decay_steps (bool): If ``true`` , learning rate is decayed once every `decay_steps` time.
+        update_decay_steps (bool): If ``True`` , learning rate is decayed once every `decay_steps` time.
             Default: ``False`` .
 
     Inputs:
@@ -405,7 +421,7 @@ class PolynomialDecayLR(LearningRateSchedule):
     """
 
     def __init__(self, learning_rate, end_learning_rate, decay_steps, power, update_decay_steps=False):
-        super(PolynomialDecayLR, self).__init__()
+        super().__init__()
         validator.check_positive_float(learning_rate, 'learning_rate')
         validator.check_is_float(learning_rate, 'learning_rate')
         if not isinstance(end_learning_rate, float):
@@ -456,9 +472,12 @@ class WarmUpLR(LearningRateSchedule):
     .. math::
         tmp\_step= \min(current\_step, warmup\_steps)
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         learning_rate (float): The initial value of learning rate. The value of `learning_rate` must be greater than 0.
-        warmup_steps (int): The warm up steps of learning rate. The value of `warmup_steps` must be greater than
+        warmup_steps (int): The number of warm-up steps. The value of `warmup_steps` must be greater than
             or equal to 1.
 
     Inputs:
@@ -490,7 +509,7 @@ class WarmUpLR(LearningRateSchedule):
     """
 
     def __init__(self, learning_rate, warmup_steps):
-        super(WarmUpLR, self).__init__()
+        super().__init__()
         if not isinstance(learning_rate, float):
             raise TypeError("For 'WarmUpLR', the argument 'learning_rate' must be type of float, "
                             "but got 'learning_rate' type: {}.".format(type(learning_rate)))

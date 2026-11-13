@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef MINDSPORE_CCSRC_TRANSFORM_GRAPH_IR_CONVERT_H_
-#define MINDSPORE_CCSRC_TRANSFORM_GRAPH_IR_CONVERT_H_
+#ifndef MINDSPORE_CCSRC_BACKEND_GE_BACKEND_GRAPH_IR_CONVERT_H_
+#define MINDSPORE_CCSRC_BACKEND_GE_BACKEND_GRAPH_IR_CONVERT_H_
 
 #define DRAW_GE_GRAPH
 
@@ -31,8 +31,8 @@
 #include <fstream>
 #include <sstream>
 
-#include "include/common/utils/config_manager.h"
-#include "mindspore/ops/op_def/structure_ops.h"
+#include "utils/config_manager.h"
+#include "primitive/structure_ops.h"
 #include "utils/hash_map.h"
 #include "utils/ms_context.h"
 #include "utils/phase.h"
@@ -45,7 +45,7 @@
 #include "graph/operator_reg.h"
 #include "ge/ge_api.h"
 #include "include/backend/visible.h"
-#include "include/common/utils/utils.h"
+#include "include/utils/utils.h"
 
 namespace mindspore::backend::ge_backend {
 using OpAdapterPtr = device::ascend::OpAdapterPtr;
@@ -319,6 +319,7 @@ class BACKEND_EXPORT DfGraphConvertor {
   std::string GetGNodeName(const ::ge::GNode &node) const;
   std::string GetGNodeType(const ::ge::GNode &node) const;
   bool IsIdentityRedundant(const ::ge::GNode &node) const;
+  bool IsIdentityInUpdateGraph(const ::ge::GNode &node) const;
   void RemoveIdentity(::ge::GNode identity_node);
   void NoOpOptimization();
   bool IsNoOpRedundant(const ::ge::GNode &node) const;
@@ -410,4 +411,4 @@ class BACKEND_EXPORT DfGraphConvertor {
 };
 }  // namespace mindspore::backend::ge_backend
 
-#endif  // MINDSPORE_CCSRC_TRANSFORM_GRAPH_IR_CONVERT_H_
+#endif  // MINDSPORE_CCSRC_BACKEND_GE_BACKEND_GRAPH_IR_CONVERT_H_

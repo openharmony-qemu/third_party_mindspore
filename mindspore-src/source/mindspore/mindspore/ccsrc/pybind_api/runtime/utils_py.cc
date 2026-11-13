@@ -15,14 +15,15 @@
  */
 #include "pybind_api/runtime/utils_py.h"
 #include <string>
-#include "runtime/pipeline/pipeline.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/runtime/pipeline/pipeline.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 #include "utils/ms_context.h"
-#include "include/common/pybind_api/api_register.h"
+
 #include "include/runtime/memory/mem_pool/mem_tracker.h"
-#include "include/common/utils/convert_utils_py.h"
-#include "runtime/hardware_abstract/device_context/device_context.h"
-#include "runtime/hardware_abstract/stream/multi_stream_controller.h"
+#include "include/utils/convert_utils_py.h"
+#include "include/runtime/hardware_abstract/device_context/device_context.h"
+#include "include/runtime/hardware_abstract/stream/multi_stream_controller.h"
+#include "pybind_api/runtime/runtime_api.h"
 
 namespace mindspore {
 namespace hal {
@@ -68,6 +69,8 @@ std::vector<size_t> PyListToVectorSize(const py::object &py_list) {
   return result;
 }
 }  // namespace
+
+void WaitPipeline() { runtime::Pipeline::Get().WaitAll(); }
 
 device::DeviceContext *GetDeviceCtx() {
   const auto &device_name = MsContext::GetInstance()->get_param<std::string>(MS_CTX_DEVICE_TARGET);
@@ -118,6 +121,7 @@ py::object GetSliceByPaddingShapeHandle(const py::object &object, size_t start, 
 }
 
 void RegUtils(py::module *m) {
+  (void)m->def("_wait_pipeline", &mindspore::hal::WaitPipeline, "Wait all tasks in PyNative pipeline");
   (void)m->def("combine_tensor_list_contiguous", &mindspore::hal::AllocDeviceMemoryForTensorList,
                "Alloc contiguous memory");
   (void)m->def("slice_by_tensor_index", &mindspore::hal::GetSliceByTensorListIndexHandle, "Slice By TensorList Index");

@@ -28,7 +28,8 @@ def auc(x, y, reorder=False):
                                    this is a list of such np.array, one for each class. The shape :math:`(N)`.
         y (Union[np.array, list]): From the ROC curve(tpr), np.array with true positive rates. If multiclass,
                                    this is a list of such np.array, one for each class. The shape :math:`(N)`.
-        reorder (bool): If False, x must rise or fall monotonously. If True, x will be sorted in ascending order.
+        reorder (bool, optional): If ``False``, x must rise or fall monotonously.
+                           If True, x will be sorted in ascending order.
                            Default: ``False`` .
 
     Returns:
@@ -75,7 +76,8 @@ def auc(x, y, reorder=False):
                 raise ValueError("For 'auc', if the argument is False, the argument 'x' array must be increasing "
                                  "or decreasing, but got 'x': {}".format(x))
 
-    area = direction * np.trapz(y, x)
+    trapezoid = getattr(np, 'trapezoid', None) or np.trapz
+    area = direction * trapezoid(y, x)
     if isinstance(area, np.memmap):
         area = area.dtype.type(area)
     return area

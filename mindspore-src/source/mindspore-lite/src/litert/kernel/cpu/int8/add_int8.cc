@@ -15,11 +15,14 @@
  */
 
 #include "src/litert/kernel/cpu/int8/add_int8.h"
+#include "nnacl_c/errorcode.h"
 #include "nnacl_c/int8/quantize.h"
+#include "nnacl_c/int8/arithmetic_int8.h"
 #include "src/litert/kernel_registry.h"
 #include "include/errorcode.h"
 #include "src/common/file_utils.h"
 #include "src/common/log_util.h"
+#include "securec.h"
 
 using mindspore::lite::KernelRegistrar;
 using mindspore::lite::RET_ERROR;
@@ -31,6 +34,59 @@ namespace mindspore::kernel {
 namespace {
 constexpr size_t kBaseShift = 20;
 constexpr size_t kMaxShapeSize = 10;
+
+int UpdateAddInputShape(const lite::Tensor *tensor, int *shape, const char *tensor_name) {
+  auto tensor_shape = tensor->shape();
+  if (tensor_shape.size() > kMaxShapeSize) {
+    MS_LOG(ERROR) << tensor_name << " shape size " << tensor_shape.size() << " > max shape size " << kMaxShapeSize;
+    return RET_ERROR;
+  }
+  for (size_t i = 0; i < tensor_shape.size(); i++) {
+    if (shape[i] == -1) {
+      auto cp_ret =
+        memcpy_s(shape, kMaxShapeSize * sizeof(int), tensor_shape.data(), tensor_shape.size() * sizeof(int));
+      if (cp_ret != EOK) {
+        MS_LOG(ERROR) << tensor_name << " memcpy shape failed, ret=" << cp_ret;
+        return RET_ERROR;
+      }
+      break;
+    }
+  }
+  return RET_OK;
+}
+
+int ComputeAddStrides(ArithmeticParameter *param) {
+  int ret = ComputeStrides(param->in_shape0_, param->in_strides0_, param->ndim_);
+  if (ret != NNACL_OK) {
+    return RET_ERROR;
+  }
+  ret = ComputeStrides(param->in_shape1_, param->in_strides1_, param->ndim_);
+  if (ret != NNACL_OK) {
+    return RET_ERROR;
+  }
+  ret = ComputeStrides(param->out_shape_, param->out_strides_, param->ndim_);
+  return ret == NNACL_OK ? RET_OK : RET_ERROR;
+}
+
+int UpdateAddBroadcastInfo(ArithmeticParameter *param, int *in_size, int *out_size) {
+  size_t break_pos = 0;
+  for (int i = static_cast<int>(param->ndim_) - 1; i >= 0; --i) {
+    if (param->in_shape0_[i] != param->in_shape1_[i]) {
+      break_pos = static_cast<size_t>(i);
+      break;
+    }
+  }
+  *in_size = 1;
+  *out_size = 1;
+  for (size_t i = 0; i < param->ndim_; i++) {
+    if (i > break_pos) {
+      *in_size *= param->out_shape_[i];
+    } else {
+      *out_size *= param->out_shape_[i];
+    }
+  }
+  return ComputeAddStrides(param);
+}
 }  // namespace
 
 QuantizedAddCPUKernel::~QuantizedAddCPUKernel() {
@@ -63,10 +119,10 @@ int QuantizedAddCPUKernel::Prepare() {
   auto *output = out_tensors_.at(0);
 
   const auto &input0_params = input0->quant_params();
-  const auto &input1_params = input1->quant_params();
-  const auto &output_params = output->quant_params();
   MS_CHECK_TRUE_MSG(!input0_params.empty(), RET_ERROR, "Input 0 quant param cannot be empty.");
+  const auto &input1_params = input1->quant_params();
   MS_CHECK_TRUE_MSG(!input1_params.empty(), RET_ERROR, "Input 1 quant param cannot be empty.");
+  const auto &output_params = output->quant_params();
   MS_CHECK_TRUE_MSG(!output_params.empty(), RET_ERROR, "Output quant param cannot be empty.");
 
   para_->in0_args_.zp_ = input0_params.front().zeroPoint * -1;
@@ -112,7 +168,11 @@ int QuantizedAddCPUKernel::ReSize() {
   MS_CHECK_GT(input0->ElementsNum(), 0, RET_ERROR);
   MS_CHECK_GT(input1->ElementsNum(), 0, RET_ERROR);
   support_opt_add_ = (input0->ElementsNum() == 1) || (input1->ElementsNum() == 1);
-  if (support_opt_add_) {
+  if (!support_opt_add_) {
+    auto input0_shape = input0->shape();
+    auto input1_shape = input1->shape();
+    arith_para_->broadcasting_ = (input0_shape != input1_shape);
+  } else {
     arith_para_->broadcasting_ = false;
   }
 
@@ -123,58 +183,21 @@ int QuantizedAddCPUKernel::ReSize() {
   arith_para_->in_elements_num1_ = in_tensors_[1]->ElementsNum();
   arith_para_->out_elements_num_ = out_tensors_[0]->ElementsNum();
 
-  if (input0->shape().size() > kMaxShapeSize) {
-    MS_LOG(ERROR) << "input0->shape().size() " << input0->shape().size() << " > max shape size " << kMaxShapeSize;
-    return RET_ERROR;
+  int ret = UpdateAddInputShape(input0, arith_para_->in_shape0_, "input0");
+  if (ret != RET_OK) {
+    return ret;
   }
-  for (size_t i = 0; i < in_tensors_[0]->shape().size(); i++) {
-    if (arith_para_->in_shape0_[i] == -1) {
-      memcpy(arith_para_->in_shape0_, input0->shape().data(), input0->shape().size() * sizeof(int));
-      break;
-    }
+  ret = UpdateAddInputShape(input1, arith_para_->in_shape1_, "input1");
+  if (ret != RET_OK) {
+    return ret;
   }
-  if (input1->shape().size() > kMaxShapeSize) {
-    MS_LOG(ERROR) << "input1->shape().size() " << input1->shape().size() << " > max shape size " << kMaxShapeSize;
-    return RET_ERROR;
-  }
-  for (size_t i = 0; i < in_tensors_[1]->shape().size(); i++) {
-    if (arith_para_->in_shape1_[i] == -1) {
-      memcpy(arith_para_->in_shape1_, input1->shape().data(), input1->shape().size() * sizeof(int));
-      break;
-    }
-  }
-  if (output->shape().size() > kMaxShapeSize) {
-    MS_LOG(ERROR) << "output->shape().size() " << output->shape().size() << " > max shape size " << kMaxShapeSize;
-    return RET_ERROR;
-  }
-  for (size_t i = 0; i < out_tensors_[0]->shape().size(); i++) {
-    if (arith_para_->out_shape_[i] == -1) {
-      memcpy(arith_para_->out_shape_, output->shape().data(), output->shape().size() * sizeof(int));
-      break;
-    }
+  ret = UpdateAddInputShape(output, arith_para_->out_shape_, "output");
+  if (ret != RET_OK) {
+    return ret;
   }
 
   if (arith_para_->broadcasting_) {
-    size_t break_pos_ = 0;
-    for (int i = static_cast<int>(arith_para_->ndim_) - 1; i >= 0; --i) {
-      if (arith_para_->in_shape0_[i] != arith_para_->in_shape1_[i]) {
-        break_pos_ = i;
-        break;
-      }
-    }
-    in_size_ = 1;
-    out_size_ = 1;
-    for (size_t i = 0; i < arith_para_->ndim_; i++) {
-      if (i > break_pos_) {
-        in_size_ *= arith_para_->out_shape_[i];
-      } else {
-        out_size_ *= arith_para_->out_shape_[i];
-      }
-    }
-
-    ComputeStrides(arith_para_->in_shape0_, arith_para_->in_strides0_, arith_para_->ndim_);
-    ComputeStrides(arith_para_->in_shape1_, arith_para_->in_strides1_, arith_para_->ndim_);
-    ComputeStrides(arith_para_->out_shape_, arith_para_->out_strides_, arith_para_->ndim_);
+    return UpdateAddBroadcastInfo(arith_para_, &in_size_, &out_size_);
   }
   return RET_OK;
 }
@@ -185,45 +208,7 @@ int AddInt8Run(void *cdata, int task_id, float, float) {
   return ret;
 }
 
-int QuantizedAddCPUKernel::BroadcastRun(int task_id) {
-  if (thread_count_ == 0) {
-    MS_LOG(ERROR) << "div zero";
-    return RET_ERROR;
-  }
-  int stride = UP_DIV(out_size_, thread_count_);
-  int real_out_count = MSMIN(stride, out_size_ - stride * task_id);
-  if (real_out_count <= 0) {
-    return RET_OK;
-  }
-  int8_t *cur_in0 = nullptr;
-  int8_t *cur_in1 = nullptr;
-  int8_t *cur_out = nullptr;
-  for (int i = 0; i < real_out_count; i++) {
-    if (arith_para_->in_elements_num0_ == arith_para_->out_elements_num_) {
-      cur_in0 = input0_data_ + task_id * stride * in_size_ + i * in_size_;
-      cur_in1 = input1_data_;
-      cur_out = output_data_ + task_id * stride * in_size_ + i * in_size_;
-    } else {
-      cur_in0 = input0_data_;
-      cur_in1 = input1_data_ + task_id * stride * in_size_ + i * in_size_;
-      cur_out = output_data_ + task_id * stride * in_size_ + i * in_size_;
-    }
-#ifdef ENABLE_AVX
-    AddInt8_AVX2(cur_in0, cur_in1, cur_out, in_size_, para_);
-#else
-    AddInt8(cur_in0, cur_in1, cur_out, in_size_, para_);
-#endif
-  }
-  return RET_OK;
-}
-
 int QuantizedAddCPUKernel::DoExecute(int task_id) {
-  /* need broadcast */
-  if (arith_para_->broadcasting_) {
-    return BroadcastRun(task_id);
-  }
-
-  /* no need broadcast */
   if (thread_count_ == 0) {
     MS_LOG(ERROR) << "div zero";
     return RET_ERROR;
@@ -234,27 +219,67 @@ int QuantizedAddCPUKernel::DoExecute(int task_id) {
   if (real_count <= 0) {
     return RET_OK;
   }
-  int8_t *cur_in0 = input0_data_ + stride * task_id;
-  int8_t *cur_in1 = input1_data_ + stride * task_id;
-  int8_t *cur_out = output_data_ + stride * task_id;
-  if (support_opt_add_) {
-    int8_t *ptr_in = arith_para_->in_elements_num0_ == 1 ? cur_in1 : cur_in0;
-    int8_t element_in = arith_para_->in_elements_num0_ == 1 ? input0_data_[0] : input1_data_[0];
-    AddQuantQrgs *ptr_args = arith_para_->in_elements_num0_ == 1 ? &(para_->in1_args_) : &(para_->in0_args_);
-    AddQuantQrgs *ele_args = arith_para_->in_elements_num0_ == 1 ? &(para_->in0_args_) : &(para_->in1_args_);
+
+  // Reference: Div-INT8 implementation (div_int8.cc:97-121)
+  // Use tile_data_ for broadcasting, otherwise use original input_data_
+  if (arith_para_->broadcasting_) {
+    int8_t *cur_in0 = tile0_data_ + stride * task_id;
+    int8_t *cur_in1 = tile1_data_ + stride * task_id;
+    int8_t *cur_out = output_data_ + stride * task_id;
 #ifdef ENABLE_AVX
-    AddOptInt8_AVX2(ptr_in, element_in, cur_out, rest_count, para_, ptr_args, ele_args);
+    AddInt8_AVX2(cur_in0, cur_in1, cur_out, real_count, para_);
 #else
-    AddOptInt8(ptr_in, element_in, cur_out, rest_count, para_, ptr_args, ele_args);
+    AddInt8(cur_in0, cur_in1, cur_out, real_count, para_);
 #endif
   } else {
+    int8_t *cur_in0 = input0_data_ + stride * task_id;
+    int8_t *cur_in1 = input1_data_ + stride * task_id;
+    int8_t *cur_out = output_data_ + stride * task_id;
+    if (support_opt_add_) {
+      int8_t *ptr_in = arith_para_->in_elements_num0_ == 1 ? cur_in1 : cur_in0;
+      int8_t element_in = arith_para_->in_elements_num0_ == 1 ? input0_data_[0] : input1_data_[0];
+      AddQuantQrgs *ptr_args = arith_para_->in_elements_num0_ == 1 ? &(para_->in1_args_) : &(para_->in0_args_);
+      AddQuantQrgs *ele_args = arith_para_->in_elements_num0_ == 1 ? &(para_->in0_args_) : &(para_->in1_args_);
 #ifdef ENABLE_AVX
-    AddInt8_AVX2(cur_in0, cur_in1, cur_out, rest_count, para_);
+      AddOptInt8_AVX2(ptr_in, element_in, cur_out, rest_count, para_, ptr_args, ele_args);
 #else
-    AddInt8(cur_in0, cur_in1, cur_out, rest_count, para_);
+      AddOptInt8(ptr_in, element_in, cur_out, rest_count, para_, ptr_args, ele_args);
 #endif
+    } else {
+#ifdef ENABLE_AVX
+      AddInt8_AVX2(cur_in0, cur_in1, cur_out, rest_count, para_);
+#else
+      AddInt8(cur_in0, cur_in1, cur_out, rest_count, para_);
+#endif
+    }
   }
 
+  return RET_OK;
+}
+
+void QuantizedAddCPUKernel::FreeTileData() {
+  this->ms_context_->allocator->Free(tile0_data_);
+  this->ms_context_->allocator->Free(tile1_data_);
+  tile0_data_ = nullptr;
+  tile1_data_ = nullptr;
+}
+
+int QuantizedAddCPUKernel::InitBroadcastTileData() {
+  MS_CHECK_GT(in_tensors_.at(0)->ElementsNum(), 0, RET_ERROR);
+  MS_CHECK_GT(in_tensors_.at(1)->ElementsNum(), 0, RET_ERROR);
+  MS_CHECK_GT(out_tensors_.at(0)->Size(), 0, RET_ERROR);
+  tile0_data_ = static_cast<int8_t *>(this->ms_context_->allocator->Malloc(out_tensors_.at(0)->Size()));
+  tile1_data_ = static_cast<int8_t *>(this->ms_context_->allocator->Malloc(out_tensors_.at(0)->Size()));
+  if (tile0_data_ == nullptr || tile1_data_ == nullptr) {
+    MS_LOG(ERROR) << "malloc tile data failed.";
+    FreeTileData();
+    return RET_ERROR;
+  }
+  int tile_ret = TileDimensionsInt8(input0_data_, input1_data_, tile0_data_, tile1_data_, arith_para_);
+  if (tile_ret != NNACL_OK) {
+    FreeTileData();
+    return RET_ERROR;
+  }
   return RET_OK;
 }
 
@@ -266,7 +291,22 @@ int QuantizedAddCPUKernel::Run() {
   output_data_ = static_cast<int8_t *>(out_tensors_.at(0)->data());
   MSLITE_CHECK_PTR(output_data_);
   MS_CHECK_FALSE_MSG(input0_data_ == nullptr || input1_data_ == nullptr, RET_ERROR, "Input data nullptr.");
-  auto ret = ParallelLaunch(this->ms_context_, AddInt8Run, this, thread_count_);
+
+  elements_num_ = out_tensors_.at(0)->ElementsNum();
+
+  int ret = RET_ERROR;
+  if (arith_para_->broadcasting_) {
+    ret = InitBroadcastTileData();
+    if (ret != RET_OK) {
+      return ret;
+    }
+  }
+
+  ret = ParallelLaunch(this->ms_context_, AddInt8Run, this, thread_count_);
+
+  if (arith_para_->broadcasting_) {
+    FreeTileData();
+  }
 
   return ret;
 }

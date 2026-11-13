@@ -16,7 +16,7 @@
 from __future__ import absolute_import
 
 import os
-import mindspore.context as context
+from mindspore import context
 from mindspore.context import ParallelMode
 from mindspore.parallel._utils import _get_enable_parallel_optimizer
 from mindspore import nn
@@ -144,7 +144,7 @@ class DynamicLossScaleUpdateCell(Cell):
                  loss_scale_value,
                  scale_factor,
                  scale_window):
-        super(DynamicLossScaleUpdateCell, self).__init__()
+        super().__init__()
 
         self.scale_window = Tensor(scale_window, dtype=mstype.int32)
         self.scale_factor = Tensor(scale_factor, dtype=mstype.float32)
@@ -246,7 +246,7 @@ class FixedLossScaleUpdateCell(Cell):
     """
 
     def __init__(self, loss_scale_value):
-        super(FixedLossScaleUpdateCell, self).__init__()
+        super().__init__()
         self.loss_scale_value = loss_scale_value
 
     def get_loss_scale(self):
@@ -273,17 +273,17 @@ class TrainOneStepWithLossScaleCell(TrainOneStepCell):
     r"""
     Network training with loss scaling.
 
-    This is a training step with loss scaling. It takes a network, an optimizer and a scale update Cell(or a Tensor) as
-    args. The loss scale value can be updated in both host side or device side. If you want to update it on
-    host side, using a value of Tensor type as `scale_sense`, otherwise, using a Cell instance for updating loss
+    This is a training step with loss scaling. It takes a network, an optimizer and a scale update Cell (or a Tensor) as
+    args. The loss scale value can be updated on either the host side or device side. To update it on
+    host side, use a value of Tensor type as `scale_sense`. Otherwise, use a Cell instance for updating loss
     scale as `scale_sense`.
 
     Args:
         network (Cell): The training network. The network only supports single output.
         optimizer (Cell): Optimizer for updating the network parameters.
         scale_sense (Union[Tensor, Cell]): If this value is a Cell, it will be called by `TrainOneStepWithLossScaleCell`
-            to update loss scale. If this value is a Tensor, the loss scale can be modified by `set_sense_scale`,
-            the shape should be :math:`()` or :math:`(1,)`.
+            to update loss scale. If this value is a Tensor, the loss scale can be modified by `set_sense_scale`.
+            The shape should be :math:`()` or :math:`(1,)`.
 
     Inputs:
         - **\*inputs** (Tuple(Tensor)) - Tuple of input tensors with shape :math:`(N, \ldots)`.
@@ -357,7 +357,7 @@ class TrainOneStepWithLossScaleCell(TrainOneStepCell):
     """
 
     def __init__(self, network, optimizer, scale_sense):
-        super(TrainOneStepWithLossScaleCell, self).__init__(network, optimizer, sens=None)
+        super().__init__(network, optimizer, sens=None)
         self.hyper_map = ops.HyperMap()
         self.base = Tensor(1, mstype.float32)
         self.base0 = Tensor(0, mstype.int32)
@@ -367,10 +367,12 @@ class TrainOneStepWithLossScaleCell(TrainOneStepCell):
         self.equal = ops.Equal()
         self.logic_not = ops.LogicalNot()
         self.allreduce = ops.AllReduce()
-        self.is_distributed = (self.parallel_mode != ParallelMode.STAND_ALONE)
+        self.is_distributed = self.parallel_mode != ParallelMode.STAND_ALONE
         self.gpu_target = context.get_context("device_target") == "GPU"
-        self.ascend_910a_target = MSContext.get_instance().get_ascend_soc_version() == 'ascend910'
-        self.ascend_910b_target = MSContext.get_instance().get_ascend_soc_version() in ['ascend910b', 'ascend910_93']
+        self.ascend_910a_target = MSContext.get_instance().ascend_soc_supports_feature(
+            "amp_loss_scale_train_classic_target")
+        self.ascend_910b_target = MSContext.get_instance().ascend_soc_supports_feature(
+            "train_hq_dtype_line")
         self.loss_scaling_manager = None
         self._ascend_check_overflow_mode = os.environ.get('MS_ASCEND_CHECK_OVERFLOW_MODE')
 
@@ -437,7 +439,7 @@ class TrainOneStepWithLossScaleCell(TrainOneStepCell):
         If the user has set the `scale_sense` of Tensor type, he can call this function to reassign the value.
 
         Args:
-            sens(Tensor): The new sense whose shape and type are the same with original `scale_sense`.
+            sens(Tensor): The new scale sense whose shape and type are the same as original `scale_sense`.
         """
         if self.scale_sense and isinstance(sens, Tensor):
             self.scale_sense.set_data(sens)
@@ -625,7 +627,7 @@ class _TrainGradAccuWithLossScaleCell(TrainOneStepCell):
     """
 
     def __init__(self, network, optimizer, scale_sense):
-        super(_TrainGradAccuWithLossScaleCell, self).__init__(network, optimizer, sens=None)
+        super().__init__(network, optimizer, sens=None)
         self.network = network
         self.network.add_flags(defer_inline=True)
         self.weights = optimizer.parameters

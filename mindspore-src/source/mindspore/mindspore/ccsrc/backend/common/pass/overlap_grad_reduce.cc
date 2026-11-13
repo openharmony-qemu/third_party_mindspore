@@ -21,23 +21,22 @@
 #include <utility>
 #include <algorithm>
 
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
+#include "primitive/nn_ops.h"
+#include "primitive/other_ops.h"
 #include "ir/graph_utils.h"
-#include "include/common/utils/utils.h"
-#include "include/common/utils/parallel_context.h"
-#include "backend/ms_backend/graph_fusion/core/graph_kernel_utils.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
+#include "include/utils/utils.h"
+#include "include/utils/parallel_context.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
 #include "mindspore/core/include/utils/ms_context.h"
-#include "include/common/utils/anfalgo.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_u.h"
+#include "include/utils/anfalgo.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_u.h"
 
 namespace mindspore {
 namespace opt {
@@ -284,8 +283,8 @@ std::optional<std::string> ExtractAccuRefKeyFromAssignAddCNode(const CNodePtr &c
     const auto &sub_graph_cnode_list = sub_graph->GetOrderedCnodes();
     // Add -> Assign
     auto target = std::find_if(sub_graph_cnode_list.begin(), sub_graph_cnode_list.end(), [](const CNodePtr &cur_cnode) {
-      return IsPrimitiveCNode(cur_cnode, prim::kPrimAssign) && cur_cnode->HasAttr(graphkernel::kAttrExpandFrom) &&
-             GetValue<std::string>(cur_cnode->GetAttr(graphkernel::kAttrExpandFrom)) == prim::kPrimAssignAdd->name();
+      return IsPrimitiveCNode(cur_cnode, prim::kPrimAssign) && cur_cnode->HasAttr("expand_from") &&
+             GetValue<std::string>(cur_cnode->GetAttr("expand_from")) == prim::kPrimAssignAdd->name();
     });
     if (target != sub_graph_cnode_list.end()) {
       assign_cnode = *target;
@@ -420,7 +419,7 @@ bool OverlapGradReduce::DoOverlapGradReduce(const KernelGraphPtr &kernel_graph, 
     return false;
   }
   if (grad_reduce_user_list.empty()) {
-    MS_LOG(WARNING) << "grad_reduce_user_list is empty, no need to optimize, skip it.";
+    MS_LOG(DEBUG) << "grad_reduce_user_list is empty, no need to optimize, skip it.";
     return false;
   }
   auto manager = kernel_graph->manager();

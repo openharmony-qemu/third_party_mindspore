@@ -28,7 +28,7 @@ extern "C" {
 #define BLOCK_NUM 16
 #define MS_SIMD_AVX512
 
-static inline int64_t CdistTwoNormalOptAVX512(int64_t index, const float *a, const float *b, 
+static inline int64_t CdistTwoNormalOptAVX512(int64_t index, const float *a, const float *b,
                                                           float *out, int64_t size) {
   SIMD_F32 result_vec = SIMD_MOV_F32(0.0f);
   for (int64_t block_max_size = size - BLOCK_NUM + 1; index < block_max_size; index += BLOCK_NUM) {

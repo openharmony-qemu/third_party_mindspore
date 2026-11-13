@@ -22,18 +22,7 @@ mindspore_lite.Context
                 [op_name1]=data_type:float16（名字为op_name1的算子设置数据类型为float16）
                 [op_name2]=data_type:float32（名字为op_name2的算子设置数据类型为float32）
 
-          - **用法2** - 在使用GPU推理时，进行TensorRT设置，配置文件内容及说明如下：
-
-            .. code-block::
-
-                [ms_cache]
-                serialize_path=[serialization model path]（序列化模型的存储路径）
-                [gpu_context]
-                input_shape=input_name:[input_dim]（模型输入维度，用于动态shape）
-                dynamic_dims=[min_dim~max_dim]（模型输入的动态维度范围，用于动态shape）
-                opt_dims=[opt_dim]（模型最优输入维度，用于动态shape）
-
-          - **用法3** - 对于大模型，使用model buffer进行加载编译的时候需要单独设置权重文件的路径，并且需要确保大模型文件和权重文件所在的文件夹位于同一文件夹中。例如，当目录如下时：
+          - **用法2** - 对于大模型，使用model buffer进行加载编译的时候需要单独设置权重文件的路径，并且需要确保大模型文件和权重文件所在的文件夹位于同一文件夹中。例如，当目录如下时：
 
             .. code-block::
 
@@ -55,9 +44,7 @@ mindspore_lite.Context
 
         获取和设置分布式推理的通信分组信息。
 
-        在Pipeline并行场景下，不同Stage设备节点处于不同的通信分组中，在模型导出时，通过接口
-        [mindspore.set_auto_parallel_context](https://www.mindspore.cn/docs/zh-CN/master/api_python/mindspore/mindspore.set_auto_parallel_context.html)
-        设置 `group_ckpt_save_file` 参数导出分组文件信息。另外，非Pipeline并行场景，如果存在通信算子涉及局部分组，同样需通过 `group_ckpt_save_file` 参数获取分组文件信息。
+        在Pipeline并行场景下，不同Stage设备节点处于不同的通信分组中，在模型导出时，通过接口 `mindspore.set_auto_parallel_context <https://www.mindspore.cn/docs/zh-CN/master/api_python/mindspore/mindspore.set_auto_parallel_context.html>`_ 设置 `group_ckpt_save_file` 参数导出分组文件信息。另外，非Pipeline并行场景，如果存在通信算子涉及局部分组，同样需通过 `group_ckpt_save_file` 参数获取分组文件信息。
 
     .. py:method:: target
         :property:

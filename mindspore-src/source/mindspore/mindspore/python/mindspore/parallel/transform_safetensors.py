@@ -22,9 +22,9 @@ import glob
 import math
 import json
 import re
-import mmap
 import stat
 from collections import defaultdict, OrderedDict
+from typing import Any, Union, Optional, IO
 
 import time
 import multiprocessing as mp
@@ -47,11 +47,14 @@ from mindspore.parallel._tensor import _get_tensor_strategy, _construct_from_to_
     _extract_layout_item, _apply_operator
 from mindspore.parallel._parallel_serialization import _build_searched_strategy, _load_protobuf_strategy, \
     _convert_to_list
+from mindspore.parallel._utils import _mstx_range_decorator
+from mindspore.parallel.data_access_adapter import create_data_access_adapter
 from mindspore.common import dtype as mstype
 
 safetensors_to_mstype = {'Int4': mstype.qint4x2}
 
 MAX_HEADER_SIZE = 100 * 1000 * 1000
+SAFETENSORS_HEADER_SIZE = 8
 
 dtype_size = {
     "BOOL": 1,
@@ -127,8 +130,8 @@ def _save_file_atomically(transform_param_dict, save_file_name, metadata=None):
     except Exception as e:
         if not os.path.exists(save_file_name):
             logger.warning(f"Save failed, {save_file_name} not found. "
-                           f"This may indicate multiple processes modifying the same file "
-                           f"or insufficient disk space.")
+                           "This may indicate multiple processes modifying the same file "
+                           "or insufficient disk space.")
         raise e
 
 
@@ -147,17 +150,31 @@ def metadata_validate(metadata):
     return start
 
 
-def read_metadata(buffer):
-    """read metadata by buffer"""
+def read_metadata(buffer: IO[bytes]) -> tuple[int, OrderedDict, Optional[dict]]:
+    """Read metadata from a safetensors file buffer.
+
+    Args:
+        buffer: A file-like object containing the safetensors data with metadata.
+
+    Returns:
+        A tuple containing:
+        - stop: The position where the safetensors file header ends in the buffer
+        - tensors: An ordered dictionary containing tensor information
+        - metadata: Additional metadata dictionary, or None if not present
+
+    Raises:
+        ValueError: If the header is too small, too large, has invalid length,
+                    or if the metadata buffer is incomplete.
+    """
     buffer_len = getSize(buffer)
-    if buffer_len < 8:
+    if buffer_len < SAFETENSORS_HEADER_SIZE:
         raise ValueError("SafeTensorError::HeaderTooSmall")
 
-    n = np.frombuffer(buffer.read(8), dtype=np.uint64).item()
+    n = np.frombuffer(buffer.read(SAFETENSORS_HEADER_SIZE), dtype=np.uint64).item()
     if n > MAX_HEADER_SIZE:
         raise ValueError("SafeTensorError::HeaderTooLarge")
 
-    stop = n + 8
+    stop = n + SAFETENSORS_HEADER_SIZE
     if stop > buffer_len:
         raise ValueError("SafeTensorError::InvalidHeaderLength")
 
@@ -165,55 +182,93 @@ def read_metadata(buffer):
     metadata = tensors.pop("__metadata__", None)
     buffer_end = metadata_validate(tensors)
 
-    if buffer_end + 8 + n != buffer_len:
+    if buffer_end + SAFETENSORS_HEADER_SIZE + n != buffer_len:
         raise ValueError("SafeTensorError::MetadataIncompleteBuffer")
 
     return stop, tensors, metadata
 
 
 class PySafeSlice:
-    """Create PySafeSlice by file"""
+    """
+    Create PySafeSlice with data access adapter.
 
-    def __init__(self, info, bufferfile, base_ptr, buffermmap):
+    This class provides access to tensor data using an appropriate data access adapter
+    that handles the differences between file and IO access patterns.
+    """
+    info: dict
+    data_source: Any
+    base_offset: int
+
+    def __init__(self, info: dict, data_source: Any, base_offset: int):
+        """
+        Initialize the PySafeSlice.
+
+        Args:
+            info: Dictionary containing tensor metadata (shape, dtype, data_offsets, etc.)
+            base_offset: The base offset for tensor data in the file/buffer
+        """
         self.info = info
-        self.bufferfile = bufferfile
-        self.buffermmap = buffermmap
-        self.base_ptr = base_ptr
-
-        self.start = [0 for dim in self.shape]
-        self.stop = [dim for dim in self.shape]
-        self.step = [1 for dim in self.shape]
+        self.data_source = data_source
+        self.base_offset = base_offset
 
     @property
-    def ndim(self):
+    def ndim(self) -> int:
+        """
+        Get the number of dimensions of the tensor.
+
+        Returns:
+            The number of dimensions
+        """
         return len(self.shape)
 
-    def get(self, *args, **kwargs):
-        """Get tensor from buffer by data_offset"""
-        nbytes = int(np.prod(self.shape)) * np.dtype(self.dtype).itemsize
-        offset = self.start_offset
-        tensor = np.frombuffer(self.buffermmap, dtype=self.dtype, offset=offset,
-                               count=nbytes // np.dtype(self.dtype).itemsize)
-        tensor = tensor.reshape(self.shape)
+    def get(self) -> np.ndarray:
+
+        """
+        Get tensor from buffer by data_offset.
+
+        Returns:
+            The tensor data as a numpy array
+        """
+        tensor = np.frombuffer(
+            self.data_source,
+            dtype=self.dtype,
+            offset=self.start_offset,
+            count=int(np.prod(self.shape))
+        ).reshape(self.shape)
+
         if not tensor.flags["ALIGNED"]:
             logger.info("This safetensors file is not aligned.")
             tensor = tensor.copy()
         return tensor
 
     @property
-    def start_offset(self):
-        return self.base_ptr + self.info["data_offsets"][0]
+    def start_offset(self) -> int:
+        """
+        Get the starting offset for this tensor.
 
-    def get_shape(self):
-        return self.shape
+        Returns:
+            The starting offset
+        """
+        return self.base_offset + self.info["data_offsets"][0]
 
     @property
-    def shape(self):
+    def shape(self) -> list:
+        """
+        Get the shape of the tensor.
+
+        Returns:
+            The tensor shape
+        """
         return self.info["shape"]
 
     @property
-    def dtype(self):
-        """Get dtype by numpy_dtype"""
+    def dtype(self) -> Any:
+        """
+        Get the data type of the tensor.
+
+        Returns:
+            The numpy data type of the tensor
+        """
         if self.info["dtype"] == "BF16":
             from mindspore.common import np_dtype
             if not np_dtype.np_dtype_valid(True):
@@ -226,16 +281,24 @@ class PySafeSlice:
         return numpy_dtype[self.info["dtype"]]
 
     @property
-    def nelements(self):
-        return np.prod(self.info["shape"])
+    def bits(self) -> int:
+        """
+        Get the number of bits for the tensor's data type.
 
-    @property
-    def bits(self):
+        Returns:
+            The number of bits
+        """
         return dtype_size[self.info["dtype"]]
 
     @property
-    def nbytes(self):
-        return self.nelements * dtype_size[self.info["dtype"]]
+    def nbytes(self) -> int:
+        """
+        Get the number of bytes required for the tensor.
+
+        Returns:
+            The number of bytes
+        """
+        return np.prod(self.shape) * dtype_size[self.info["dtype"]]
 
 
 class _fast_safe_open:
@@ -244,28 +307,35 @@ class _fast_safe_open:
 
     This function is designed to work similarly to `safetensors.safe_open`,
     providing a fast way to open and interact with safetensors files.
+    Supports both file paths and IO objects through the adapter pattern.
     """
 
-    def __init__(self, filename, framework=None, device="cpu"):
-        self.filename = filename
+    def __init__(self, source: Union[str, IO[bytes]], framework: Optional[str] = None):
+        """
+        Initialize the safetensors reader.
+
+        Args:
+            source: Either a file path string or an IO object (like BytesIO)
+            framework: Framework identifier (optional), defaults to None
+        """
         self.framework = framework
-        self.file = open(self.filename, "rb")
-        self.file_mmap = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_COPY)
+        self.data_adapter = create_data_access_adapter(source)
+
         try:
-            self.base, self.tensors_decs, self.__metadata__ = read_metadata(self.file)
+            base, tensors_decs, self.__metadata__ = read_metadata(self.data_adapter.buffer)
         except ValueError:
-            raise ValueError(f"Fail to parse the input safetensors file: '{self.filename}'. "
-                             f"Please check the correctness of the file.")
+            source_name = source if isinstance(source, str) else str(type(source))
+            raise ValueError(f"Fail to parse the input safetensors: '{source_name}'. "
+                             "Please check the correctness of the file.")
         self.tensors = OrderedDict()
-        for key, info in self.tensors_decs.items():
-            self.tensors[key] = PySafeSlice(info, self.file, self.base, self.file_mmap)
-            self.tensors[key].key = key
+        for key, info in tensors_decs.items():
+            self.tensors[key] = PySafeSlice(info, self.data_adapter.data_source, base)
 
     def __enter__(self):
         return self
 
     def __exit__(self, *args):
-        self.file.close()
+        self.data_adapter.close()
 
     def metadata(self):
         return self.__metadata__
@@ -334,7 +404,7 @@ def _load_and_transform(path, name_map, load_func, transform_func):
     return transform_dict
 
 
-def _check_transform_safetensors(src_safetensors_dir, ckpt_prefix, src_strategy_file, dst_strategy_file):
+def _check_transform_safetensors(ckpt_prefix, src_strategy_file, dst_strategy_file):
     """check _transform_safetensors input"""
     if not isinstance(ckpt_prefix, str):
         raise TypeError("The ckpt_prefix should be a str.")
@@ -350,7 +420,7 @@ def _check_transform_safetensors(src_safetensors_dir, ckpt_prefix, src_strategy_
 
 def _check_output_format(output_format):
     if output_format not in ["safetensors", "ckpt"]:
-        raise ValueError(f"For 'transform_safetensors', the output_format must be "
+        raise ValueError("For 'transform_safetensors', the output_format must be "
                          f"'safetensors' or 'ckpt', but got {output_format}.")
 
 
@@ -375,7 +445,7 @@ def _split_protobuf_strategy(merged_strategy_file):
 def _transform_safetensors(src_safetensors_dir, dst_safetensors_dir, ckpt_prefix, src_strategy_file=None,
                            dst_strategy_file=None, process_num=1, output_format="safetensors"):
     """Transform distributed safetensors from source sharding strategy to destination sharding strategy for a rank."""
-    _check_transform_safetensors(src_safetensors_dir, ckpt_prefix, src_strategy_file, dst_strategy_file)
+    _check_transform_safetensors(ckpt_prefix, src_strategy_file, dst_strategy_file)
     _check_output_format(output_format)
     _make_dir(dst_safetensors_dir, "path")
     all_safetensor_files_map = _collect_safetensor_files(src_safetensors_dir)
@@ -453,7 +523,7 @@ def _distribute_files_by_size(all_safetensor_files_map, needed_rank_list_map, pr
             part_list_dict[index][src_rank] = split_list[index]
         return part_list_dict
 
-    rank_size = dict()
+    rank_size = {}
     for rank_id, file_name in all_safetensor_files_map.items():
         tmp_size = os.path.getsize(file_name) / 1024 / 1024
         rank_size[rank_id] = tmp_size
@@ -622,7 +692,7 @@ def _transform_safetensors_single(needed_rank_list_map, all_safetensor_files_map
         needed_rank_list = needed_rank_list_key.split("-")
         for needed_rank in needed_rank_list:
             if pipe_param_list:
-                safetensor_dict = dict()
+                safetensor_dict = {}
                 if src_strategy_file is not None:
                     io_time = _find_remove_redundancy_rank_id(pipe_param_list, single_param_dict, file_dict,
                                                               safetensor_dict, redundancy_dict, needed_rank,
@@ -736,7 +806,7 @@ def transform_safetensors_by_stage(src_safetensors_dir, dst_safetensors_dir, ckp
     param_total_dict = defaultdict(dict)
     param_attr_dict = defaultdict(dict)
     param_type_dict = defaultdict(dict)
-    src_strategy_list, dst_strategy_list, stage_id = _extract_src_dst_layout_map_by_src(src_strategy_file, \
+    src_strategy_list, dst_strategy_list, stage_id = _extract_src_dst_layout_map_by_src(src_strategy_file,
                                                                                         dst_strategy_file)
     src_stage_device_num = np.prod(src_strategy_list.get(list(src_strategy_list.keys())[0])[0]) if src_strategy_list \
                                                                                                    is not None else 1
@@ -870,7 +940,7 @@ def _get_matched_file(matched, rank_ckpts, new_file_suffix, file_suffix):
         return _find_shortest_file(matched, rank_ckpts, new_file_suffix, file_suffix)
     raise ValueError(f"Multiple files with suffix '{file_suffix}' found in {rank_ckpts}. Following MindSpore naming "
                      f"rules, searched for files ending with '{new_file_suffix}' but found zero files. "
-                     f"Please set file_suffix to the longest common suffix of all files.")
+                     "Please set file_suffix to the longest common suffix of all files.")
 
 
 def _find_most_matching_file(rank_ckpts, file_suffix, format):
@@ -880,9 +950,9 @@ def _find_most_matching_file(rank_ckpts, file_suffix, format):
         return rank_ckpts[-1]
 
     new_file_suffix = file_suffix
-    pattern1 = rf'^_(\d+)-(\d+)_(\d+)$'
+    pattern1 = r'^_(\d+)-(\d+)_(\d+)$'
     matches1 = re.search(pattern1, file_suffix)
-    pattern2 = rf'^(\d+)-(\d+)_(\d+)$'
+    pattern2 = r'^(\d+)-(\d+)_(\d+)$'
     matches2 = re.search(pattern2, file_suffix)
     # Pattern matching for _{task_id}-{epoch}_{step} format (e.g., _1-10_100 or 1-10_100)
     if matches1 is not None or matches2 is not None:
@@ -892,9 +962,9 @@ def _find_most_matching_file(rank_ckpts, file_suffix, format):
                    not ckpt.endswith(f"rank{new_file_suffix}.{format}")]
         return _get_matched_file(matched, rank_ckpts, new_file_suffix, file_suffix)
 
-    pattern3 = rf'^-(\d+)_(\d+)$'
+    pattern3 = r'^-(\d+)_(\d+)$'
     matches3 = re.search(pattern3, file_suffix)
-    pattern4 = rf'^(\d+)_(\d+)$'
+    pattern4 = r'^(\d+)_(\d+)$'
     matches4 = re.search(pattern4, file_suffix)
     # Pattern matching for -{epoch}_{step} format (e.g., -10_100 or 10_100)
     if matches3 is not None or matches4 is not None:
@@ -903,9 +973,9 @@ def _find_most_matching_file(rank_ckpts, file_suffix, format):
         matched = [ckpt for ckpt in rank_ckpts if ckpt.endswith(f"{new_file_suffix}.{format}")]
         return _get_matched_file(matched, rank_ckpts, new_file_suffix, file_suffix)
 
-    pattern5 = rf'^_(\d+)$'
+    pattern5 = r'^_(\d+)$'
     matches5 = re.search(pattern5, file_suffix)
-    pattern6 = rf'^(\d+)$'
+    pattern6 = r'^(\d+)$'
     matches6 = re.search(pattern6, file_suffix)
     # Pattern matching for _{step} format (e.g., _100 or 100)
     if matches5 is not None or matches6 is not None:
@@ -915,8 +985,8 @@ def _find_most_matching_file(rank_ckpts, file_suffix, format):
         return _get_matched_file(matched, rank_ckpts, new_file_suffix, file_suffix)
 
     raise ValueError(f"Multiple {format} files ending with '{file_suffix}' found in {rank_ckpts}. "
-                     f"Cannot determine which file is the intended one. "
-                     f"Please set file_suffix to the longest common suffix.")
+                     "Cannot determine which file is the intended one. "
+                     "Please set file_suffix to the longest common suffix.")
 
 
 def _collect_safetensor_files(src_safetensors_dir, format='safetensors', file_suffix=None):
@@ -956,12 +1026,12 @@ def _collect_safetensor_files(src_safetensors_dir, format='safetensors', file_su
         elif file_suffix is not None:
             raise ValueError(f"No safetensors files found in directory '{safetensor_dir}' "
                              f"with suffix '{file_suffix}' and format '{format}'. "
-                             f"Please verify the directory contains the expected files. "
-                             f"Recommend setting file_suffix to the longest common suffix.")
+                             "Please verify the directory contains the expected files. "
+                             "Recommend setting file_suffix to the longest common suffix.")
     if file_suffix is not None and multiple_files_found_flag:
         logger.warning(f"When unified_safetensors files with file_suffix `{file_suffix}`, multiple files were found. "
                        f"Showing one list: {multiple_files_list}; selected `{chosen_file}` from it. "
-                       f"Please check whether the file_suffix is set correctly.")
+                       "Please check whether the file_suffix is set correctly.")
     return all_safetensor_files_map
 
 
@@ -1039,9 +1109,13 @@ def _transform_parallel_safetensor(rank_id, param_total_dict, param_attr_dict, s
         to_dev_matrix, to_tensor_map, to_full_tensor_shape = _construct_tensor_layout_for_opt_shard(
             to_dev_matrix_origin, to_tensor_map_origin, to_opt_shard_step, to_opt_shard_size, origin_tensor_shape)
         # Convert tensor layout to same device num
-        from_tensor_layout, to_tensor_layout = _construct_from_to_tensor_layout(from_full_tensor_shape, from_dev_matrix,
-                                                                                from_tensor_map, to_full_tensor_shape,
-                                                                                to_dev_matrix, to_tensor_map)
+        from_tensor_layout, to_tensor_layout = _construct_from_to_tensor_layout(from_full_tensor_shape,
+                                                                                from_dev_matrix,
+                                                                                from_tensor_map,
+                                                                                to_full_tensor_shape,
+                                                                                to_dev_matrix,
+                                                                                to_tensor_map,
+                                                                                param_name)
 
         # when the from_layout is less devices, the safetensor_map for map[device_num] should using map[0]
         device_list = list(range(0, np.prod(from_tensor_layout[0])))
@@ -1112,7 +1186,7 @@ def _save_hyper_param(split_dst_file, all_safetensor_files_map, name_list, dst_d
 
 def _save_parameter_map_json(split_list, choice_func, split_dst_file, dst_dir, param_total_size):
     """save parameter map json file"""
-    param_name_dict = dict()
+    param_name_dict = {}
     for index, part_list in enumerate(split_list):
         for name in part_list:
             save_param_name = name
@@ -1191,10 +1265,11 @@ def _validate_safetensors_files(target_directory, expected_file_ids):
     if missing_file_ids:
         logger.warning(
             f"For unified_safetensors, target file part {missing_file_ids} does not exist. "
-            f"Possible causes: file rename failed, insufficient permissions, or disk space shortage."
+            "Possible causes: file rename failed, insufficient permissions, or disk space shortage."
         )
 
 
+@_mstx_range_decorator("unified_safetensors", domain="model_preparation")
 def unified_safetensors(src_dir, src_strategy_file, dst_dir, merge_with_redundancy=True, file_suffix=None,
                         max_process_num=64, choice_func=None, split_dst_file=()):
     """
@@ -1216,7 +1291,7 @@ def unified_safetensors(src_dir, src_strategy_file, dst_dir, merge_with_redundan
         max_process_num (int, optional): Maximum number of processes. Default: ``64``.
         choice_func (callable, optional): A callable function used to filter parameters or modify parameter names.
             The return value of the function must be of type str (string) or bool (boolean). Default: ``None``.
-        split_dst_file (tuple, optional) - A parameter used to manually split a task into multiple subtasks for
+        split_dst_file (tuple, optional): A parameter used to manually split a task into multiple subtasks for
             execution, represented as a tuple containing two elements. The first element indicates the number of
             the current subtask, and the second element indicates the total number of tasks. This parameter supports
             splitting and executing tasks multiple times on a single machine, and also supports executing different
@@ -1236,7 +1311,7 @@ def unified_safetensors(src_dir, src_strategy_file, dst_dir, merge_with_redundan
         >>> ms.parallel.unified_safetensors(src_dir, src_strategy_file, dst_dir)
     """
     set_affinity_pid()
-    _check_transform_safetensors(src_dir, "", src_strategy_file, None)
+    _check_transform_safetensors("", src_strategy_file, None)
     _make_dir(dst_dir, "path")
     if os.path.isfile(src_dir):
         raise ValueError("For 'unified_safetensors', the 'src_dir' can not be a file.")
@@ -1315,7 +1390,7 @@ def unified_safetensors(src_dir, src_strategy_file, dst_dir, merge_with_redundan
         res = list(range(start_index, end_index))
     else:
         sub_list = split_list
-        res = [i for i in range(split_num)]
+        res = list(range(split_num))
 
     _save_hyper_param(split_dst_file, all_safetensor_files_map, name_list, dst_dir)
     _save_parameter_map_json(split_list, choice_func, split_dst_file, dst_dir, param_total_size)
@@ -1444,14 +1519,14 @@ def _cal_param_name_map_and_param_list(file_list, total_safetensors_dir, json_fi
         file_name = os.path.join(total_safetensors_dir, file_list[0])
         is_file = os.path.isfile(file_name)
         if not is_file:
-            raise ValueError(f"For 'load_parallel_checkpoint', weight files must be included "
-                             f"in the `unified_safetensors_dir`.")
+            raise ValueError("For 'load_parallel_checkpoint', weight files must be included "
+                             "in the `unified_safetensors_dir`.")
         param_name_map = _get_param_name_map_by_file(file_name, file_list, name_map)
     else:
         if not json_files:
             raise ValueError(
-                f"For 'load_parallel_checkpoint', there must be a JSON file named 'param_name_map.json' in "
-                f"the 'total_safetensors_dir'.")
+                "For 'load_parallel_checkpoint', there must be a JSON file named 'param_name_map.json' in "
+                "the 'total_safetensors_dir'.")
         param_name_json = os.path.join(total_safetensors_dir, json_files[0])
         with open(param_name_json, 'r') as f:
             param_name_map = json.load(f)
@@ -1495,7 +1570,9 @@ def _cal_transform_operator_stack_and_device_num(from_dev_matrix, from_tensor_ma
                                                                             from_dev_matrix,
                                                                             from_tensor_map,
                                                                             to_full_tensor_shape,
-                                                                            to_dev_matrix, to_tensor_map)
+                                                                            to_dev_matrix,
+                                                                            to_tensor_map,
+                                                                            param_name)
 
     # when the from_layout is less devices, the safetensor_map for map[device_num] should using map[0]
     device_list = list(range(0, np.prod(from_tensor_layout[0])))
@@ -1532,7 +1609,7 @@ def _load_parallel_checkpoint(file_info):
     param_name_map, param_list, dst_strategy_list = _cal_param_name_map_and_param_list(sf_files, total_safetensors_dir,
                                                                                        json_files, dst_strategy_file,
                                                                                        rank_id, name_map)
-    total_param = dict()
+    total_param = {}
     dst_stage_device_num = np.prod(dst_strategy_list.get(list(dst_strategy_list.keys())[0])[0]) if dst_strategy_list \
                                                                                                    is not None else 1
     local_rank_id = rank_id % dst_stage_device_num

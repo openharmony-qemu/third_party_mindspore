@@ -103,6 +103,7 @@ int DynBatchOrDynImage(const mindspore::ProfileConfigs &profile, size_t dynamic_
 }
 
 std::string CombineDynamicImageString(const struct mindspore::ProfileConfigs &profile, size_t dynamic_input) {
+  MS_CHECK_TRUE_MSG(dynamic_input < profile.input_infos.size(), "", "dynamic_input out of bound.");
   ShapeVector shape = profile.input_infos[dynamic_input].input_shape;
   std::string ret = "";
   size_t first_dim = kIndex0, second_dim = kIndex0;
@@ -117,7 +118,10 @@ std::string CombineDynamicImageString(const struct mindspore::ProfileConfigs &pr
     second_dim = kIndex3;
   }
   for (size_t dim_idx = 0; dim_idx < profile.profiles.size(); ++dim_idx) {
+    MS_CHECK_TRUE_MSG(profile.profiles[dim_idx].inputs.size() > dynamic_input, "", "inputs size invalid.");
     auto &dynamic_item = profile.profiles[dim_idx].inputs[dynamic_input];
+    MS_CHECK_TRUE_MSG(dynamic_item.min_dims.size() >= Num2, "", "min_dims size less than 2.");
+    MS_CHECK_TRUE_MSG(dynamic_item.max_dims.size() >= Num2, "", "max_dims size less than 2.");
     int64_t min_first = dynamic_item.min_dims[first_dim];
     int64_t max_first = dynamic_item.max_dims[first_dim];
     int64_t min_second = dynamic_item.min_dims[second_dim];
@@ -137,6 +141,10 @@ std::vector<size_t> CombineDynamicBatchList(const struct mindspore::ProfileConfi
   size_t batch_dim = 0;
   for (size_t dim_idx = 0; dim_idx < profile.profiles.size(); ++dim_idx) {
     auto &dynamic_item = profile.profiles[dim_idx].inputs[dynamic_input];
+    if (dynamic_item.min_dims.empty() || dynamic_item.max_dims.empty()) {
+      MS_LOG(ERROR) << "min_dims or max_dims is empty, dynamic batch list is not supported.";
+      return ret;
+    }
     int64_t min = dynamic_item.min_dims[batch_dim];
     int64_t max = dynamic_item.max_dims[batch_dim];
     for (int64_t i = min; i <= max; ++i) {
@@ -277,6 +285,11 @@ int ParseDynamicDimTemplate(const std::string &dims_template, std::set<std::stri
       }
       auto start = std::stoi(continuous_dim[0]);
       auto end = std::stoi(continuous_dim[1]);
+      MS_CHECK_TRUE_MSG(start <= end, RET_INPUT_PARAM_INVALID,
+                        "the dynamic_dim_params start value must not be greater than end value");
+      constexpr int kMaxDynamicDimRange = 1000;
+      MS_CHECK_TRUE_MSG(end - start <= kMaxDynamicDimRange, RET_INPUT_PARAM_INVALID,
+                        "the dynamic_dim_params range exceeds the maximum allowed range size.");
       for (auto i = start; i <= end; ++i) {
         micro_param_string->dynamic_symbols_map[symbol].emplace_back(i);
       }
@@ -390,7 +403,34 @@ STATUS ConfigFileParser::ParseCustomPattern(const std::shared_ptr<mindspore::Con
 
 bool ConfigFileParser::SetParamByConfigfile(const std::shared_ptr<mindspore::ConverterPara> &param,
                                             const std::map<std::string, std::string> &ascend_map) {
-  std::string ascend_string = "";
+  SetAclStringOptions(param, ascend_map);
+
+  auto enable_tiling_generation_str = FindInAscendMap("enable_tiling_generation", ascend_map);
+  if (!enable_tiling_generation_str.empty()) {
+    bool enable_tiling_generation = true;
+    if (!ConvertBool(enable_tiling_generation_str, &enable_tiling_generation)) {
+      MS_LOG(ERROR) << "Parse enable_tiling_generation failed, val: " << enable_tiling_generation_str
+                    << ", accepted values: true/false";
+      return false;
+    }
+    param->aclModelOptionCfgParam.enable_tiling_generation = enable_tiling_generation;
+  }
+
+  if (!ParsePluginAndFusionOps(param, ascend_map)) {
+    return false;
+  }
+  if (!ParseOpAttrsConfig(param, ascend_map)) {
+    return false;
+  }
+  if (!ParseTypedScalarOptions(param, ascend_map)) {
+    return false;
+  }
+  SetVariableParams(param, ascend_map);
+  return SetDynParams(param, ascend_map);
+}
+
+void ConfigFileParser::SetAclStringOptions(const std::shared_ptr<mindspore::ConverterPara> &param,
+                                           const std::map<std::string, std::string> &ascend_map) {
   auto set_option = [&ascend_map](const std::string &key, std::string *option) {
     auto it = ascend_map.find(key);
     if (it != ascend_map.end() && !it->second.empty()) {
@@ -407,7 +447,11 @@ bool ConfigFileParser::SetParamByConfigfile(const std::shared_ptr<mindspore::Con
   set_option("aoe_mode", &param->aclModelOptionCfgParam.aoe_mode);
   set_option(kDumpModelNameKey, &param->aclModelOptionCfgParam.dump_model_name);
   set_option("provider", &param->provider);
+}
 
+bool ConfigFileParser::ParsePluginAndFusionOps(const std::shared_ptr<mindspore::ConverterPara> &param,
+                                               const std::map<std::string, std::string> &ascend_map) {
+  std::string ascend_string;
   auto plugin_custom_ops_str = FindInAscendMap(kPluginCustomOps, ascend_map);
   std::vector<std::string> plugin_custom_ops_vec = {};
   if (!plugin_custom_ops_str.empty()) {
@@ -433,13 +477,15 @@ bool ConfigFileParser::SetParamByConfigfile(const std::shared_ptr<mindspore::Con
                       "or: "
                       "custom_fusion_pattern=Fusion_op_type:node_name_1,node_name_2:disable");
   }
+  return true;
+}
 
+bool ConfigFileParser::ParseOpAttrsConfig(const std::shared_ptr<mindspore::ConverterPara> &param,
+                                          const std::map<std::string, std::string> &ascend_map) {
   auto op_attrs_str = FindInAscendMap(kOpAttrs, ascend_map);
-  std::vector<std::string> op_attrs_vec = {};
   if (!op_attrs_str.empty()) {
     MS_LOG(INFO) << "op_attrs_str: " << op_attrs_str;
-    op_attrs_vec = mindspore::lite::SplitStringToVector(op_attrs_str, ";");
-    std::map<std::string, std::string> attr;
+    auto op_attrs_vec = mindspore::lite::SplitStringToVector(op_attrs_str, ";");
     for (auto op_attr_str : op_attrs_vec) {
       MS_LOG(INFO) << "op_attr: " << op_attr_str;
       auto op_attr = mindspore::lite::SplitStringToVector(op_attr_str, ":");
@@ -459,7 +505,11 @@ bool ConfigFileParser::SetParamByConfigfile(const std::shared_ptr<mindspore::Con
       MS_LOG(INFO) << "op type: " << item.first << ", key: " << attr.first << ", value: " << attr.second;
     }
   }
+  return true;
+}
 
+bool ConfigFileParser::ParseTypedScalarOptions(const std::shared_ptr<mindspore::ConverterPara> &param,
+                                               const std::map<std::string, std::string> &ascend_map) {
   auto it = ascend_map.find("input_shape");
   if (it != ascend_map.end()) {
     param->aclModelOptionCfgParam.input_shape = RemoveInputShapeBrackets(it->second);
@@ -490,8 +540,7 @@ bool ConfigFileParser::SetParamByConfigfile(const std::shared_ptr<mindspore::Con
       MS_LOG(WARNING) << "Unsupported or invalid output_type, using default type";
     }
   }
-  SetVariableParams(param, ascend_map);
-  return SetDynParams(param, ascend_map);
+  return true;
 }
 
 int ConfigFileParser::ParseConfigFile(const std::string &config_file_path,
@@ -609,8 +658,7 @@ int ConfigFileParser::SetMapData(const std::map<std::string, std::string> &input
       continue;
     }
     if (parse_map.find(map.first) == parse_map.end()) {
-      MS_LOG(ERROR) << "INPUT ILLEGAL: `" << map.first << "` is not supported in "
-                    << "[" << section << "]";
+      MS_LOG(ERROR) << "INPUT ILLEGAL: `" << map.first << "` is not supported in " << "[" << section << "]";
       return RET_INPUT_PARAM_INVALID;
     } else {
       parse_map.at(map.first) = map.second;
@@ -682,6 +730,7 @@ int ConfigFileParser::ParseFullQuantString(const std::map<std::string, std::map<
       {"per_channel", full_quant_string_.per_channel},
       {"smooth_alpha", full_quant_string_.smooth_alpha},
       {"enable_smooth_shift", full_quant_string_.enable_smooth_shift},
+      {"enable_all_ops", full_quant_string_.enable_all_ops},
     };
     return SetMapData(map, parse_map, kFullQuantParam);
   }
@@ -719,7 +768,8 @@ int ConfigFileParser::ParseAclOptionCfgString(const std::map<std::string, std::m
       {"dynamic_image_size", acl_option_cfg_string_.dynamic_image_size},
       {"dynamic_dims", acl_option_cfg_string_.dynamic_dims},
       {"aoe_mode", acl_option_cfg_string_.aoe_mode},
-      {"custom_opp_path", acl_option_cfg_string_.custom_opp_path}};
+      {"custom_opp_path", acl_option_cfg_string_.custom_opp_path},
+      {"enable_tiling_generation", acl_option_cfg_string_.enable_tiling_generation}};
     auto ret = SetMapData(map, parse_map, kAclOptionParam);
     if (ret != RET_OK) {
       MS_LOG(ERROR) << "set map data failed.";

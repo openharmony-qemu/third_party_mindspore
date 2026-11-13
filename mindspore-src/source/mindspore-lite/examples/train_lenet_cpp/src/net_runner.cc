@@ -24,6 +24,7 @@
 #include <iostream>
 #include <fstream>
 #include <utility>
+#include <limits>
 #include "include/api/context.h"
 #include "include/api/types.h"
 #include "include/api/serialization.h"

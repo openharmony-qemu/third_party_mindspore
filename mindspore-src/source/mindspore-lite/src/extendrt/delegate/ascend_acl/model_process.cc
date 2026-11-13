@@ -1,5 +1,5 @@
 /**
- * Copyright 2021-2022 Huawei Technologies Co., Ltd
+ * Copyright 2021-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,13 +18,16 @@
 #include <sys/time.h>
 #include <utility>
 #include <algorithm>
-#include <regex>
 #include <map>
 #include <thread>
+#include <set>
+#include <string>
+#include <vector>
+#include "common/common.h"
 #include "common/log_adapter.h"
 #include "src/common/utils.h"
 #include "src/common/log_util.h"
-#include "src/extendrt/delegate/ascend_acl/acl_allocator.h"
+#include "src/extendrt/delegate/ascend_acl/acl_shared_memory_manager.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_base_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_mdl_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_rt_symbol.h"
@@ -33,47 +36,10 @@
 
 namespace mindspore {
 namespace {
-constexpr size_t kBatchSizeNum = 1;
-constexpr size_t kImageSizeHwNum = 2;
 constexpr size_t kGranularitySize = 2097152;  // The physical memory size must be 2M aligned
 constexpr char kINFOLogLevel = '1';
 constexpr char kDEBUGLogLevel = '0';
-bool GetSizeByDtype(aclDataType data_type, size_t *size) {
-  switch (data_type) {
-    case ACL_FLOAT:
-    case ACL_INT32:
-      *size = 4;
-      break;
-    case ACL_BF16:
-    case ACL_FLOAT16:
-      *size = 2;
-      break;
-    case ACL_INT8:
-    case ACL_UINT8:
-      *size = 1;
-      break;
-    default:
-      return false;
-  }
-  return true;
-}
 
-bool ConvertStringToIntVector(const std::string &input, std::vector<int> *res) {
-  MS_CHECK_TRUE_MSG(res != nullptr, false, "res is nullptr!");
-  std::regex pattern(R"(^(?!,$)(\d+(,\s*\d+)*,?)?$)");  // "num1, num2, num3"
-  if (!std::regex_match(input, pattern)) {
-    MS_LOG(ERROR) << "Format of pids should like '123, 456, 789'! input pids:" << input;
-    return false;
-  }
-  std::stringstream ss(input);
-  std::string token;
-  while (std::getline(ss, token, ',')) {
-    res->push_back(std::stoi(token));
-  }
-  return true;
-}
-
-}  // namespace
 static TypeId TransToDataType(aclDataType data_type) {
   static const std::map<aclDataType, enum TypeId> data_type_map = {
     {ACL_FLOAT16, TypeId::kNumberTypeFloat16}, {ACL_FLOAT, TypeId::kNumberTypeFloat32},
@@ -93,17 +59,11 @@ static TypeId TransToDataType(aclDataType data_type) {
   }
 }
 
-static std::string ShapeToString(const std::vector<int64_t> &shape) {
-  std::string result = "[";
-  for (size_t i = 0; i < shape.size(); ++i) {
-    result += std::to_string(shape[i]);
-    if (i + 1 < shape.size()) {
-      result += ", ";
-    }
-  }
-  result += "]";
-  return result;
+bool CheckModelExecuteV2Support() {
+  return HAS_ASCEND_API(aclmdlExecuteV2) && HAS_ASCEND_API(aclmdlCreateExecConfigHandle) &&
+         HAS_ASCEND_API(aclmdlDestroyExecConfigHandle) && HAS_ASCEND_API(aclmdlSetExecConfigOpt);
 }
+}  // namespace
 
 ModelProcess::~ModelProcess() {
   if (dynamic_dims_ != nullptr) {
@@ -112,80 +72,107 @@ ModelProcess::~ModelProcess() {
   }
   if (allocator_ != nullptr) {
     delete allocator_;
+    allocator_ = nullptr;
   }
 }
 
 aclError ModelProcess::AclrtMemcpy(void *dst, size_t destMax, const void *src, size_t count, aclrtMemcpyKind kind) {
-  struct timeval start_time;
+  uint64_t start_time = 0;
   auto env = std::getenv("GLOG_v");
-  if (env != nullptr && (env[0] == kDEBUGLogLevel)) {
-    (void)gettimeofday(&start_time, nullptr);
+  auto is_debug = env != nullptr && (env[0] == kDEBUGLogLevel || env[0] == kINFOLogLevel);
+  if (is_debug) {
+    start_time = lite::GetTimeUs();
   }
   auto ret = CALL_ASCEND_API(aclrtMemcpy, dst, destMax, src, count, kind);
-  if (env != nullptr && (env[0] == kDEBUGLogLevel)) {
-    struct timeval end_time;
-    (void)gettimeofday(&end_time, nullptr);
-    constexpr uint64_t kUSecondInSecond = 1000000;
-    uint64_t cost =
-      (kUSecondInSecond * static_cast<uint64_t>(end_time.tv_sec) + static_cast<uint64_t>(end_time.tv_usec)) -
-      (kUSecondInSecond * static_cast<uint64_t>(start_time.tv_sec) + static_cast<uint64_t>(start_time.tv_usec));
+  if (is_debug) {
+    auto end_time = lite::GetTimeUs();
+    auto cost = end_time - start_time;
     if (kind == ACL_MEMCPY_DEVICE_TO_HOST) {
-      MS_LOG(ERROR) << "Device to Host copy in " << cost << " us";
+      MS_LOG(INFO) << "[D2H] Device to Host copy in " << cost << " us";
     } else if (kind == ACL_MEMCPY_HOST_TO_DEVICE) {
-      MS_LOG(ERROR) << "Host to Device copy in " << cost << " us";
+      MS_LOG(INFO) << "[H2D] Host to Device copy in " << cost << " us";
     } else if (kind == ACL_MEMCPY_DEVICE_TO_DEVICE) {
-      MS_LOG(ERROR) << "Device to Device copy in " << cost << " us";
+      MS_LOG(INFO) << "[D2D] Device to Device copy in " << cost << " us";
     }
   }
   return ret;
 }
 
-bool ModelProcess::PreInitModelResource() {
-  model_desc_ = CALL_ASCEND_API(aclmdlCreateDesc);
-  aclError acl_ret = CALL_ASCEND_API(aclmdlGetDesc, model_desc_, infer_id_);
-  if (acl_ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Read model desc failed, ret = " << acl_ret;
-    return false;
-  }
+Status ModelProcess::InitDynamicShapeConfig() {
   dynamic_shape_options_.batch_size = GetDynamicBatch();
   dynamic_shape_options_.image_size = GetDynamicImage();
   dynamic_shape_options_.dynamic_dims = GetDynamicDims();
-  if (!CheckAndSetDynFlag()) {
+  auto status = CheckAndSetDynFlag();
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Check and set dynamic flag failed";
-    return false;
   }
-  if (!InitInputsBuffer()) {
+  return status;
+}
+
+Status ModelProcess::InitModelStream() {
+  auto &stream_sync_timeout = options_->model_exec_config.stream_sync_timeout;
+  if (stream_sync_timeout.Value() == lite::kModelExecStreamSyncTimeoutIgnoreValue) {
+    return kSuccess;
+  }
+  if (!CheckModelExecuteV2Support()) {
+    MS_LOG(WARNING) << "The current CANN version does not support specify stream_sync_timeout, please upgrade CANN.";
+    return kSuccess;
+  }
+  auto acl_ret = CALL_ASCEND_API(aclrtCreateStream, &stream_);
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Create stream failed.";
+    return Status(kLiteAclInitFailed, "Create stream failed.");
+  }
+  exec_config_handle_ = CALL_ASCEND_API(aclmdlCreateExecConfigHandle);
+  acl_ret = CALL_ASCEND_API(aclmdlSetExecConfigOpt, exec_config_handle_, ACL_MDL_STREAM_SYNC_TIMEOUT,
+                            &stream_sync_timeout.Value(), stream_sync_timeout.Size());
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Set stream sync timeout failed.";
+    return Status(kLiteAclInitFailed, "Set stream sync timeout failed.");
+  }
+  return kSuccess;
+}
+
+Status ModelProcess::PreInitModelResource() {
+  model_desc_ = CALL_ASCEND_API(aclmdlCreateDesc);
+  auto acl_ret = CALL_ASCEND_API(aclmdlGetDesc, model_desc_, infer_id_);
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Read model desc failed, ret = " << acl_ret;
+    return Status(kLiteAclInitFailed, "Get model description information failed!");
+  }
+  auto status = InitDynamicShapeConfig();
+  if (status != kSuccess) {
+    return status;
+  }
+  status = InitInputsBuffer();
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Create input buffer failed.";
-    return false;
+    return status;
   }
-  if (!InitOutputsBuffer()) {
+  status = InitOutputsBuffer();
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Create output buffer failed.";
-    return false;
+    return status;
+  }
+  status = InitModelStream();
+  if (status != kSuccess) {
+    return status;
   }
   if (is_dynamic_input_) {
     data_input_num_ = input_infos_.size();
-    return true;
+    return kSuccess;
   }
   data_input_num_ = input_infos_.size();
   if (IsDynamicShape() && data_input_num_ > 0) {
     data_input_num_ -= 1;
   }
-
   dynamic_shape_options_.input_format = GetInputFormat();
   dynamic_shape_options_.input_shapes = GetInputShape();
-
-  if (!dyn_shape_proc_.Init(dynamic_shape_options_)) {
-    MS_LOG(ERROR) << "Init DynShapeProcess failed.";
-    return false;
-  }
-  return true;
+  return dyn_shape_proc_.Init(dynamic_shape_options_);
 }
 
 std::set<uint64_t> ModelProcess::GetDynamicBatch() {
-  if (model_desc_ == nullptr) {
-    MS_LOG(ERROR) << " Model desc is nullptr.";
-    return std::set<uint64_t>();
-  }
+  MS_CHECK_TRUE_MSG(model_desc_ != nullptr, std::set<uint64_t>(), "Model desc is nullptr.");
   aclmdlBatch dynamic_batch;
   if (CALL_ASCEND_API(aclmdlGetDynamicBatch, model_desc_, &dynamic_batch) != ACL_SUCCESS) {
     MS_LOG(ERROR) << "Failed to get dynamic batch.";
@@ -204,10 +191,7 @@ std::set<uint64_t> ModelProcess::GetDynamicBatch() {
 }
 
 std::pair<aclmdlIODims *, size_t> ModelProcess::GetDynamicDims() {
-  if (model_desc_ == nullptr) {
-    MS_LOG(ERROR) << " Model desc is nullptr.";
-    return std::make_pair(nullptr, 0);
-  }
+  MS_CHECK_TRUE_MSG(model_desc_ != nullptr, (std::make_pair(nullptr, 0)), "Model desc is nullptr.");
   size_t gear_conut = 0;
   auto ret = CALL_ASCEND_API(aclmdlGetInputDynamicGearCount, model_desc_, -1, &gear_conut);
   if (ret != ACL_SUCCESS) {
@@ -234,10 +218,7 @@ std::pair<aclmdlIODims *, size_t> ModelProcess::GetDynamicDims() {
 }
 
 std::set<std::pair<uint64_t, uint64_t>> ModelProcess::GetDynamicImage() {
-  if (model_desc_ == nullptr) {
-    MS_LOG(ERROR) << " Model desc is nullptr.";
-    return std::set<std::pair<uint64_t, uint64_t>>();
-  }
+  MS_CHECK_TRUE_MSG(model_desc_ != nullptr, (std::set<std::pair<uint64_t, uint64_t>>()), "Model desc is nullptr.");
   aclmdlHW dynamic_hw;
   if (CALL_ASCEND_API(aclmdlGetDynamicHW, model_desc_, 0, &dynamic_hw) != ACL_SUCCESS) {
     MS_LOG(ERROR) << "Failed to get dynamic hw.";
@@ -256,15 +237,12 @@ std::set<std::pair<uint64_t, uint64_t>> ModelProcess::GetDynamicImage() {
 }
 
 std::vector<Format> ModelProcess::GetInputFormat() {
-  if (model_desc_ == nullptr) {
-    MS_LOG(ERROR) << " Model desc is nullptr.";
-    return std::vector<Format>();
-  }
+  MS_CHECK_TRUE_MSG(model_desc_ != nullptr, std::vector<Format>(), "Model desc is nullptr.");
   std::vector<Format> input_formats;
   static const std::map<aclFormat, enum Format> acl_format_map = {
     {ACL_FORMAT_NCHW, NCHW}, {ACL_FORMAT_NHWC, NHWC}, {ACL_FORMAT_ND, NCHW}};
   for (size_t i = 0; i < data_input_num_; ++i) {
-    aclFormat format = aclmdlGetInputFormat(model_desc_, i);
+    aclFormat format = CALL_ASCEND_API(aclmdlGetInputFormat, model_desc_, i);
     auto iter = acl_format_map.find(format);
     if (iter != acl_format_map.end()) {
       input_formats.emplace_back(iter->second);
@@ -277,34 +255,12 @@ std::vector<Format> ModelProcess::GetInputFormat() {
   return input_formats;
 }
 
-std::vector<Format> ModelProcess::GetOutputFormat() {
-  if (model_desc_ == nullptr) {
-    MS_LOG(ERROR) << " Model desc is nullptr.";
-    return std::vector<Format>();
-  }
-  std::vector<Format> output_formats;
-  static const std::map<aclFormat, enum Format> acl_format_map = {
-    {ACL_FORMAT_NCHW, NCHW}, {ACL_FORMAT_NHWC, NHWC}, {ACL_FORMAT_ND, NCHW}};
-  for (size_t i = 0; i < output_infos_.size(); ++i) {
-    aclFormat format = CALL_ASCEND_API(aclmdlGetOutputFormat, model_desc_, i);
-    auto iter = acl_format_map.find(format);
-    if (iter != acl_format_map.end()) {
-      output_formats.emplace_back(iter->second);
-    } else {
-      MS_LOG(INFO) << "aclFormat " << format << " not found in map, please double check and add...using default format";
-      output_formats.emplace_back(DEFAULT_FORMAT);
-    }
-    MS_LOG(DEBUG) << "Format of Output " << i << " is " << static_cast<int32_t>(format);
-  }
-  return output_formats;
-}
-
 const std::vector<TypeId> ModelProcess::GetOutputDataType() {
   std::vector<TypeId> data_types;
   for (size_t i = 0; i < output_infos_.size(); ++i) {
     TypeId data_type = TransToDataType(output_infos_[i].data_type);
     if (data_type == TypeId::kNumberTypeEnd) {
-      MS_LOG(ERROR) << "ModelProcess GetOutputDataType ERROR" << data_type;
+      MS_LOG(ERROR) << "ModelProcess GetOutputDataType error, data_type:" << data_type;
       return {};
     }
     data_types.emplace_back(data_type);
@@ -337,7 +293,7 @@ const std::vector<TypeId> ModelProcess::GetInputDataType() {
   return data_types;
 }
 
-bool ModelProcess::CheckAndSetDynFlag() {
+Status ModelProcess::CheckAndSetDynFlag() {
   aclError ret;
   size_t input_size = CALL_ASCEND_API(aclmdlGetNumInputs, model_desc_);
   for (size_t i = 0; i < input_size; ++i) {
@@ -346,7 +302,7 @@ bool ModelProcess::CheckAndSetDynFlag() {
     ret = CALL_ASCEND_API(aclmdlGetInputDimsV2, model_desc_, i, &input_dims);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Get input dims failed";
-      return false;
+      return Status(kLiteAclInitFailed, "Get input dims failed!");
     }
     for (size_t j = 0; j < input_dims.dimCount; ++j) {
       if (input_dims.dims[j] < 0) {
@@ -372,80 +328,81 @@ bool ModelProcess::CheckAndSetDynFlag() {
     ret = CALL_ASCEND_API(aclmdlGetOutputDims, model_desc_, i, &output_dims);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Get output dims failed";
-      return false;
+      return Status(kLiteAclInitFailed, "Get output dims failed!");
     }
     for (size_t j = 0; j < output_dims.dimCount; ++j) {
       if (output_dims.dims[j] < 0) {
         is_dynamic_output_ = true;
         MS_LOG(INFO) << "The output of model is dynamic.";
-        return true;
+        return kSuccess;
       }
     }
   }
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::InitInputsBuffer() {
+Status ModelProcess::InitSingleInput(size_t i) {
   aclError ret;
+  aclmdlIODims dims;
+  if (is_dynamic_output_) {
+    ret = CALL_ASCEND_API(aclmdlGetInputDims, model_desc_, i, &dims);
+  } else {
+    ret = CALL_ASCEND_API(aclmdlGetInputDimsV2, model_desc_, i, &dims);
+  }
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Get input shape failed, ret = " << ret;
+    return Status(kLiteAclInitFailed, "Get input shape failed!");
+  }
+  auto buffer_size = CALL_ASCEND_API(aclmdlGetInputSizeByIndex, model_desc_, i);
+  void *data_mem_buffer = nullptr;
+  auto data_type = CALL_ASCEND_API(aclmdlGetInputDataType, model_desc_, i);
+  if (data_type == aclDataType::ACL_DT_UNDEFINED) {
+    MS_LOG(ERROR) << "ModelProcess InitInputsBuffer ERROR" << data_type;
+    return Status(kLiteAclInitFailed, "Get model input data type is invalid.");
+  }
+  if (!is_dynamic_input_) {
+    auto status = CreateDataBuffer(&data_mem_buffer, buffer_size, inputs_);
+    if (status != kSuccess) {
+      MS_LOG(ERROR) << "Add input data buffer failed, buffer size " << buffer_size;
+      return status;
+    }
+    auto input_format = CALL_ASCEND_API(aclmdlGetInputFormat, model_desc_, i);
+    auto *desc = CALL_ASCEND_API(aclCreateTensorDesc, data_type, dims.dimCount, dims.dims, input_format);
+    CALL_ASCEND_API(aclmdlSetDatasetTensorDesc, inputs_, desc, i);
+    (void)CALL_ASCEND_API(aclDestroyTensorDesc, desc);
+  }
+  auto input_name = CALL_ASCEND_API(aclmdlGetInputNameByIndex, model_desc_, i);
+  MS_LOG(INFO) << "Name of input " << i << " is " << input_name;
+  std::vector<int64_t> shape(dims.dims, dims.dims + dims.dimCount);
+  input_infos_.emplace_back(
+    AclTensorInfo{data_mem_buffer, data_mem_buffer, buffer_size, buffer_size, data_type, shape, input_name});
+  return kSuccess;
+}
+
+Status ModelProcess::InitInputsBuffer() {
   inputs_ = CALL_ASCEND_API(aclmdlCreateDataset);
   if (inputs_ == nullptr) {
     MS_LOG(ERROR) << "Create input dataset failed";
-    return false;
+    return Status(kLiteNullptr, "inputs_ is nullptr, Create input dataset failed.");
   }
   size_t input_size = CALL_ASCEND_API(aclmdlGetNumInputs, model_desc_);
   MS_LOG(INFO) << "input_size = " << input_size;
   for (size_t i = 0; i < input_size; ++i) {
-    aclmdlIODims dims;
-    // To get correct dims with static AIPP configured, same result as aclmdlGetInputDims without static AIPP
-    if (is_dynamic_output_) {  // There is a bug for aclmdlGetInputDimsV2 when output is dynamic shape.
-      ret = CALL_ASCEND_API(aclmdlGetInputDims, model_desc_, i, &dims);
-    } else {
-      ret = CALL_ASCEND_API(aclmdlGetInputDimsV2, model_desc_, i, &dims);
+    auto status = InitSingleInput(i);
+    if (status != kSuccess) {
+      return status;
     }
-    if (ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Get input shape failed, ret = " << ret;
-      return false;
-    }
-    auto buffer_size = CALL_ASCEND_API(aclmdlGetInputSizeByIndex, model_desc_, i);
-    void *data_mem_buffer = nullptr;
-    if (!is_dynamic_input_ && !CreateDataBuffer(&data_mem_buffer, buffer_size, inputs_)) {
-      MS_LOG(ERROR) << "Add input data buffer failed, buffer size " << buffer_size;
-      return false;
-    }
-    aclDataType data_type = CALL_ASCEND_API(aclmdlGetInputDataType, model_desc_, i);
-    if (data_type == aclDataType::ACL_DT_UNDEFINED) {
-      MS_LOG(ERROR) << "ModelProcess InitInputsBuffer ERROR" << data_type;
-      return false;
-    }
-    std::vector<int64_t> shape(dims.dims, dims.dims + dims.dimCount);
-    std::string input_name = CALL_ASCEND_API(aclmdlGetInputNameByIndex, model_desc_, i);
-    if (!is_dynamic_input_) {
-      aclFormat input_format = CALL_ASCEND_API(aclmdlGetInputFormat, model_desc_, i);
-      aclTensorDesc *desc = CALL_ASCEND_API(aclCreateTensorDesc, data_type, dims.dimCount, dims.dims, input_format);
-      ret = CALL_ASCEND_API(aclmdlSetDatasetTensorDesc, inputs_, desc, i);
-      (void)CALL_ASCEND_API(aclDestroyTensorDesc, desc);
-      if (ret != ACL_SUCCESS) {
-        MS_LOG(ERROR) << "aclmdlSetDatasetTensorDesc failed, ret = " << ret;
-        return false;
-      }
-    }
-    if (input_name.empty()) {
-      MS_LOG(WARNING) << "Get name of input " << i << " failed.";
-    }
-    MS_LOG(INFO) << "Name of input " << i << " is " << input_name;
-    input_infos_.emplace_back(
-      AclTensorInfo{data_mem_buffer, data_mem_buffer, buffer_size, buffer_size, data_type, shape, input_name});
   }
   MS_LOG(INFO) << "Create model inputs success";
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::InitOutputsBuffer() {
+Status ModelProcess::InitOutputsBuffer() {
   aclError ret;
   outputs_ = CALL_ASCEND_API(aclmdlCreateDataset);
   if (outputs_ == nullptr) {
     MS_LOG(ERROR) << "Create output dataset failed";
-    return false;
+    return Status(kLiteNullptr, "Create output dataset failed!");
   }
   size_t output_size = CALL_ASCEND_API(aclmdlGetNumOutputs, model_desc_);
   MS_LOG(INFO) << "Output_size = " << output_size;
@@ -454,7 +411,7 @@ bool ModelProcess::InitOutputsBuffer() {
     ret = CALL_ASCEND_API(aclmdlGetOutputDims, model_desc_, i, &dims);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Get output shape failed";
-      return true;
+      return Status(kLiteAclInitFailed, "Get output shape failed!");
     }
     bool is_dynamic_output = false;
     for (size_t dim_idx = 0; dim_idx < dims.dimCount; dim_idx++) {
@@ -465,16 +422,17 @@ bool ModelProcess::InitOutputsBuffer() {
       buffer_size = CALL_ASCEND_API(aclmdlGetOutputSizeByIndex, model_desc_, i);
     }
     void *data_mem_buffer = nullptr;
-    if (!CreateDataBuffer(&data_mem_buffer, buffer_size, outputs_)) {
+    auto status = CreateDataBuffer(&data_mem_buffer, buffer_size, outputs_);
+    if (status != kSuccess) {
       MS_LOG(ERROR) << "Add output data buffer failed, buffer size " << buffer_size;
-      return false;
+      return status;
     }
     aclFormat format = CALL_ASCEND_API(aclmdlGetOutputFormat, model_desc_, i);
     MS_LOG(DEBUG) << "The output format of om is " << format;
     aclDataType data_type = CALL_ASCEND_API(aclmdlGetOutputDataType, model_desc_, i);
     if (data_type == aclDataType::ACL_DT_UNDEFINED) {
       MS_LOG(ERROR) << "ModelProcess InitOutputsBuffer ERROR" << data_type;
-      return false;
+      return Status(kLiteAclInitFailed, "Get model output data type is invalid.");
     }
     std::vector<int64_t> shape(dims.dims, dims.dims + dims.dimCount);
     if (is_dynamic_output) {
@@ -489,57 +447,66 @@ bool ModelProcess::InitOutputsBuffer() {
       AclTensorInfo{data_mem_buffer, data_mem_buffer, buffer_size, buffer_size, data_type, shape, output_name});
   }
   MS_LOG(INFO) << "Create model output success.";
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::CreateDataBuffer(void **data_mem_buffer, size_t buffer_size, aclmdlDataset *dataset) {
+Status ModelProcess::AllocDataBufferMem(void **data_mem_buffer, size_t buffer_size) {
   aclError ret;
-  auto free_data_buffer = [this](void *dataMemBuffer) {
-    if (!is_run_on_device_) {
-      (void)CALL_ASCEND_API(aclrtFree, dataMemBuffer);
-    } else {
-      (void)CALL_ASCEND_API(aclrtFreeHost, dataMemBuffer);
-    }
-  };
-  if (data_mem_buffer == nullptr) {
-    MS_LOG(ERROR) << "Data mem buffer is nullptr.";
-    return false;
+  if (buffer_size == 0) {
+    return kSuccess;
   }
-  // The model with dynamic input do not need to malloc the memory of output
-  if (buffer_size != 0) {
-    if (!is_run_on_device_) {
-      ret = CALL_ASCEND_API(aclrtMalloc, data_mem_buffer, buffer_size, ACL_MEM_MALLOC_HUGE_FIRST);
-      if (ret != ACL_SUCCESS) {
-        MS_LOG(ERROR) << "Malloc device buffer failed , buffer size " << buffer_size;
-        return false;
-      }
-    } else {
-      ret = CALL_ASCEND_API(aclrtMallocHost, data_mem_buffer, buffer_size);
-      if (ret != ACL_SUCCESS) {
-        MS_LOG(ERROR) << "Malloc host buffer failed , buffer size " << buffer_size;
-        return false;
-      }
+  if (!is_run_on_device_) {
+    ret = CALL_ASCEND_API(aclrtMalloc, data_mem_buffer, buffer_size, ACL_MEM_MALLOC_HUGE_FIRST);
+    std::string error_msg = "Malloc device buffer failed, buffer size " + std::to_string(buffer_size);
+    MS_CHECK_TRUE_MSG(ret == ACL_SUCCESS, Status(kLiteDeviceDataError, "Malloc device buffer failed!"),
+                      error_msg.c_str());
+  } else {
+    ret = CALL_ASCEND_API(aclrtMallocHost, data_mem_buffer, buffer_size);
+    std::string error_msg = "Malloc host buffer failed, buffer size " + std::to_string(buffer_size);
+    MS_CHECK_TRUE_MSG(ret == ACL_SUCCESS, Status(kLiteHostDataError, "Malloc host buffer failed!"), error_msg.c_str());
+  }
+  is_weight_input_from_external_device_mem_ = false;
+  return kSuccess;
+}
+
+Status ModelProcess::CreateDataBuffer(void **data_mem_buffer, size_t buffer_size, aclmdlDataset *dataset,
+                                      bool use_existing_mem) {
+  MS_CHECK_TRUE_MSG(data_mem_buffer != nullptr, Status(kLiteNullptr, "Data mem buffer is nullptr!"),
+                    "Data mem buffer is nullptr!");
+  auto free_data_buffer = [this](void *buf) {
+    (void)(is_run_on_device_ ? CALL_ASCEND_API(aclrtFreeHost, buf) : CALL_ASCEND_API(aclrtFree, buf));
+  };
+  if (!use_existing_mem) {
+    auto status = AllocDataBufferMem(data_mem_buffer, buffer_size);
+    if (status != kSuccess) {
+      return status;
     }
+  } else {
+    if (*data_mem_buffer == nullptr) {
+      MS_LOG(ERROR) << "Existing memory buffer is nullptr, buffer size " << buffer_size;
+      return Status(kLiteAclInitFailed, "data_mem_buffer is nullptr");
+    }
+    MS_LOG(INFO) << "Use existing memory, skip malloc, buffer size: " << buffer_size;
+    is_weight_input_from_external_device_mem_ = true;
   }
   auto data_buffer = CALL_ASCEND_API(aclCreateDataBuffer, *data_mem_buffer, buffer_size);
   if (data_buffer == nullptr) {
     MS_LOG(ERROR) << "Create Data Buffer failed";
-    if (data_mem_buffer != nullptr) {
+    if (!use_existing_mem && *data_mem_buffer != nullptr) {
       free_data_buffer(*data_mem_buffer);
     }
-    CALL_ASCEND_API(aclDestroyDataBuffer, data_buffer);
-    return false;
+    return Status(kLiteAclInitFailed, "Create Data Buffer failed");
   }
-  ret = CALL_ASCEND_API(aclmdlAddDatasetBuffer, dataset, data_buffer);
+  auto ret = CALL_ASCEND_API(aclmdlAddDatasetBuffer, dataset, data_buffer);
   if (ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "add data buffer failed";
-    if (data_mem_buffer != nullptr) {
+    MS_LOG(ERROR) << "add data buffer failed, ret: " << ret;
+    if (!use_existing_mem && *data_mem_buffer != nullptr) {
       free_data_buffer(*data_mem_buffer);
     }
     CALL_ASCEND_API(aclDestroyDataBuffer, data_buffer);
-    return false;
+    return Status(kLiteAclInitFailed, "aclmdlAddDatasetBuffer failed.");
   }
-  return true;
+  return kSuccess;
 }
 
 void ModelProcess::DestroyInputsBuffer() {
@@ -593,34 +560,69 @@ void ModelProcess::DestroyOutputsBuffer() {
   outputs_ = nullptr;
 }
 
-bool ModelProcess::PrepareMutiModelShare(const void *om_data, size_t om_data_size) {
-  size_t work_size = 0;
-  size_t weight_size = 0;
-  auto acl_ret = CALL_ASCEND_API(aclmdlQuerySizeFromMem, om_data, om_data_size, &work_size, &weight_size);
-  if (acl_ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Call aclmdlQuerySizeFromMem failed, ret = " << acl_ret;
+Status ModelProcess::CreateModelOutputs() {
+  if (!is_dynamic_output_) {
+    for (size_t i = 0; i < output_infos_.size(); ++i) {
+      const auto &output_info = output_infos_[i];
+      auto host_data = malloc(output_info.buffer_size);
+      MS_CHECK_TRUE_MSG(host_data != nullptr, Status(kLiteNullptr, "host_data is nullptr."), "Malloc data failed.");
+      auto output = MSTensor(output_info.name, static_cast<DataType>(TransToDataType(output_info.data_type)),
+                             output_info.dims, host_data, output_info.buffer_size);
+      free(host_data);
+      host_data = nullptr;
+      model_outputs_.push_back(output);
+    }
+  }
+  return kSuccess;
+}
+
+bool ModelProcess::AllocAndMapPhysicalMemory(size_t alloc_size) {
+  aclrtMemLocation location = {static_cast<uint32_t>(options_->device_id), ACL_MEM_LOCATION_TYPE_DEVICE};
+  aclrtPhysicalMemProp prop = {ACL_MEM_HANDLE_TYPE_NONE, ACL_MEM_ALLOCATION_TYPE_PINNED, ACL_HBM_MEM_HUGE, location};
+  auto ret = CALL_ASCEND_API(aclrtMallocPhysical, &shareable_phy_addr_, alloc_size, &prop, 0);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "aclrtMallocPhysical failed! ret:" << ret;
     return false;
   }
-  MS_LOG(INFO) << "work_size: " << work_size << " weight_size: " << weight_size;
-  auto ret = AclMemManager::GetInstance().UpdateWorkspace(work_size, device_id_);
-  if (ret != lite::RET_OK) {
-    MS_LOG(ERROR) << "update workspace failed, ret = " << ret;
+  ret = CALL_ASCEND_API(aclrtMemExportToShareableHandle, shareable_phy_addr_, ACL_MEM_HANDLE_TYPE_NONE, 0,
+                        &sharable_handle_);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "aclrtMemExportToShareableHandle failed! ret:" << ret;
     return false;
   }
-  auto model_path = options_->model_path;
-  ret = AclMemManager::GetInstance().UpdateWeightspace(model_path, weight_size, device_id_);
-  if (ret != lite::RET_OK) {
-    MS_LOG(ERROR) << "update weightspace failed, ret = " << ret;
+  std::vector<int> pids = lite::ConvertStringToIntVector(options_->pids);
+  MS_CHECK_TRUE_MSG(!pids.empty(), false, "pids is empty!");
+  ret = CALL_ASCEND_API(aclrtMemSetPidToShareableHandle, sharable_handle_, pids.data(), pids.size());
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Set pid to shareable_handle failed! ret:" << ret;
+    return false;
+  }
+  size_t alignment = 0;
+  ret = CALL_ASCEND_API(aclrtReserveMemAddress, &multiprocess_weight_ptr_, alloc_size, alignment, nullptr, 1);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "aclrtReserveMemAddress failed! ret:" << ret;
+    return false;
+  }
+  size_t offset = 0;
+  ret = CALL_ASCEND_API(aclrtMapMem, multiprocess_weight_ptr_, alloc_size, offset, shareable_phy_addr_, 0);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "aclrtmapmem failed! ret:" << ret;
     return false;
   }
   return true;
 }
 
-bool ModelProcess::ShareWeightspaceProcess(const size_t &work_size) {
-  MS_LOG(INFO) << "Share weight space.";
-  auto model_path = options_->model_path;
-  auto ret = AclMemManager::GetInstance().GetModelWeightMem(&weight_ptr_, model_path, device_id_);
-  MS_CHECK_TRUE_MSG(ret == lite::RET_OK, false, "Get weight mem failed!");
+bool ModelProcess::QueryModelSizeFromMem(const void *om_data, size_t om_data_size, size_t *work_size,
+                                         size_t *weight_size) {
+  auto acl_ret = CALL_ASCEND_API(aclmdlQuerySizeFromMem, om_data, om_data_size, work_size, weight_size);
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Call aclmdlQuerySizeFromMem failed, ret = " << acl_ret;
+    return false;
+  }
+  return true;
+}
+
+bool ModelProcess::AllocWorkMemory(size_t work_size) {
   if (work_size == 0) {
     work_ptr_ = nullptr;
   } else {
@@ -633,112 +635,14 @@ bool ModelProcess::ShareWeightspaceProcess(const size_t &work_size) {
   return true;
 }
 
-bool ModelProcess::ShareWorkspaceProcess(const size_t &work_size, const size_t &weight_size) {
-  MS_LOG(INFO) << "Share work space.";
-  if (work_size == 0) {
-    MS_LOG(WARNING) << "Dynamic input model not support share workspace.";
-    work_ptr_ = nullptr;
-  } else {
-    auto ret = AclMemManager::GetInstance().GetModelWorkMem(&work_ptr_, device_id_);
-    MS_CHECK_TRUE_MSG(ret == lite::RET_OK, false, "Get work mem failed!");
-  }
-  auto acl_ret = CALL_ASCEND_API(aclrtMalloc, &(weight_ptr_), weight_size, ACL_MEM_MALLOC_HUGE_FIRST);
-  if (acl_ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Call aclrtMalloc failed, err_code = " << acl_ret;
-    return false;
-  }
-  is_sharing_workspace_ = true;
-  return true;
-}
-
-bool ModelProcess::ShareWorkspaceAndWeightspaceProcess(const size_t &work_size) {
-  MS_LOG(INFO) << "Share workspace and weight space.";
-  auto model_path = options_->model_path;
-  auto ret = AclMemManager::GetInstance().GetModelWeightMem(&weight_ptr_, model_path, device_id_);
-  MS_CHECK_TRUE_MSG(ret == lite::RET_OK, false, "Get weight mem failed!");
-  if (work_size == 0) {
-    work_ptr_ = nullptr;
-    MS_LOG(WARNING) << "Dynamic input model not support share workspace.";
-  } else {
-    ret = AclMemManager::GetInstance().GetModelWorkMem(&work_ptr_, device_id_);
-    MS_CHECK_TRUE_MSG(ret == lite::RET_OK, false, "Get work mem failed!");
-  }
-  is_sharing_workspace_ = true;
-  return true;
-}
-
-bool ModelProcess::CreateModelOutputs() {
-  if (!is_dynamic_output_) {
-    for (size_t i = 0; i < output_infos_.size(); ++i) {
-      const auto &output_info = output_infos_[i];
-      auto host_data = malloc(output_info.buffer_size);
-      MS_CHECK_TRUE_MSG(host_data != nullptr, false, "Malloc data failed.");
-      auto output = MSTensor(output_info.name, static_cast<DataType>(TransToDataType(output_info.data_type)),
-                             output_info.dims, host_data, output_info.buffer_size);
-      free(host_data);
-      host_data = nullptr;
-      model_outputs_.push_back(output);
-    }
-  }
-  return true;
-}
-
-bool ModelProcess::MainProcess(const void *om_data, size_t om_data_size) {
-  size_t work_size = 0;
-  size_t weight_size = 0;
-  auto acl_ret = CALL_ASCEND_API(aclmdlQuerySizeFromMem, om_data, om_data_size, &work_size, &weight_size);
-  if (acl_ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Call aclmdlQuerySizeFromMem failed, ret = " << acl_ret;
-    return false;
-  }
-  size_t alloc_size = ((weight_size / kGranularitySize) + 1) * kGranularitySize;
-  aclrtMemLocation location = {static_cast<uint32_t>(options_->device_id), ACL_MEM_LOCATION_TYPE_DEVICE};
-  aclrtPhysicalMemProp prop = {ACL_MEM_HANDLE_TYPE_NONE, ACL_MEM_ALLOCATION_TYPE_PINNED, ACL_HBM_MEM_HUGE, location};
-  auto ret = CALL_ASCEND_API(aclrtMallocPhysical, &shareable_phy_addr_, alloc_size, &prop, 0);
-  if (ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "aclrtMallocPhysical failed! ret:" << ret;
-    return lite::RET_ERROR;
-  }
-  ret = CALL_ASCEND_API(aclrtMemExportToShareableHandle, shareable_phy_addr_, ACL_MEM_HANDLE_TYPE_NONE, 0,
-                        &sharable_handle_);
-  if (ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "aclrtMemExportToShareableHandle failed! ret:" << ret;
-    return lite::RET_ERROR;
-  }
-  std::vector<int> pids;
-  if (!ConvertStringToIntVector(options_->pids, &pids)) {
-    MS_LOG(ERROR) << "ConvertStringToIntVector failed!";
-    return false;
-  }
-  ret = CALL_ASCEND_API(aclrtMemSetPidToShareableHandle, sharable_handle_, pids.data(), pids.size());
-  if (ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Set pid to shareable_handle failed! ret:" << ret;
-    return lite::RET_ERROR;
-  }
-  size_t alignment = 0;
-  ret = CALL_ASCEND_API(aclrtReserveMemAddress, &multiprocess_weight_ptr_, alloc_size, alignment, nullptr, 1);
-  if (ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "aclrtReserveMemAddress failed! ret:" << ret;
-    return lite::RET_ERROR;
-  }
-  size_t offset = 0;
-  ret = CALL_ASCEND_API(aclrtMapMem, multiprocess_weight_ptr_, alloc_size, offset, shareable_phy_addr_, 0);
-  if (ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "aclrtmapmem failed! ret:" << ret;
-    return lite::RET_ERROR;
-  }
-  if (work_size == 0) {
-    work_ptr_ = nullptr;
-  } else {
-    acl_ret = CALL_ASCEND_API(aclrtMalloc, &(work_ptr_), work_size, ACL_MEM_MALLOC_HUGE_FIRST);
-    if (acl_ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Call aclrtMalloc failed, err_code = " << acl_ret;
-      return false;
-    }
-  }
+bool ModelProcess::LoadModelFromMemWithMem(const void *om_data, size_t om_data_size, size_t work_size,
+                                           size_t weight_size) {
   options_->share_weightspace = true;
-  acl_ret = CALL_ASCEND_API(aclmdlLoadFromMemWithMem, om_data, om_data_size, &model_id_, work_ptr_, work_size,
-                            multiprocess_weight_ptr_, weight_size);
+  auto start_time = lite::GetTimeUs();
+  auto acl_ret = CALL_ASCEND_API(aclmdlLoadFromMemWithMem, om_data, om_data_size, &model_id_, work_ptr_, work_size,
+                                 multiprocess_weight_ptr_, weight_size);
+  auto end_time = lite::GetTimeUs();
+  MS_LOG(INFO) << "[init time] call aclmdlLoadFromMemWithMem cost " << (end_time - start_time) << " us";
   if (acl_ret != ACL_SUCCESS) {
     MS_LOG(ERROR) << "Call aclmdlLoadFromMemWithMem failed, ret = " << acl_ret;
     return false;
@@ -747,12 +651,26 @@ bool ModelProcess::MainProcess(const void *om_data, size_t om_data_size) {
   return true;
 }
 
+bool ModelProcess::MainProcess(const void *om_data, size_t om_data_size) {
+  size_t work_size = 0;
+  size_t weight_size = 0;
+  if (!QueryModelSizeFromMem(om_data, om_data_size, &work_size, &weight_size)) {
+    return false;
+  }
+  size_t alloc_size = ((weight_size / kGranularitySize) + 1) * kGranularitySize;
+  if (!AllocAndMapPhysicalMemory(alloc_size)) {
+    return false;
+  }
+  if (!AllocWorkMemory(work_size)) {
+    return false;
+  }
+  return LoadModelFromMemWithMem(om_data, om_data_size, work_size, weight_size);
+}
+
 bool ModelProcess::SubProcess(const void *om_data, size_t om_data_size) {
   size_t work_size = 0;
   size_t weight_size = 0;
-  auto acl_ret = CALL_ASCEND_API(aclmdlQuerySizeFromMem, om_data, om_data_size, &work_size, &weight_size);
-  if (acl_ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Call aclmdlQuerySizeFromMem failed, ret = " << acl_ret;
+  if (!QueryModelSizeFromMem(om_data, om_data_size, &work_size, &weight_size)) {
     return false;
   }
   size_t alloc_size = ((weight_size / kGranularitySize) + 1) * kGranularitySize;
@@ -771,160 +689,164 @@ bool ModelProcess::SubProcess(const void *om_data, size_t om_data_size) {
     MS_LOG(ERROR) << "aclrtmapmem failed! weight size:" << alloc_size;
     return lite::RET_ERROR;
   }
-  if (work_size == 0) {
-    work_ptr_ = nullptr;
-  } else {
-    acl_ret = CALL_ASCEND_API(aclrtMalloc, &(work_ptr_), work_size, ACL_MEM_MALLOC_HUGE_FIRST);
-    if (acl_ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Call aclrtMalloc failed, err_code = " << acl_ret;
-      return false;
-    }
-  }
-  options_->share_weightspace = true;
-  acl_ret = CALL_ASCEND_API(aclmdlLoadFromMemWithMem, om_data, om_data_size, &model_id_, work_ptr_, work_size,
-                            multiprocess_weight_ptr_, weight_size);
-  if (acl_ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Call aclmdlLoadFromMemWithMem failed, ret = " << acl_ret;
+  if (!AllocWorkMemory(work_size)) {
     return false;
   }
-  infer_id_ = model_id_;
-  return true;
+  return LoadModelFromMemWithMem(om_data, om_data_size, work_size, weight_size);
 }
 
-bool ModelProcess::ShareMemProcess(const void *om_data, size_t om_data_size) {
-  MS_CHECK_TRUE_MSG(options_->is_bundle_model == false, false, "Update weight model don't support mem share!");
-  MS_CHECK_TRUE_MSG(om_data != nullptr, false, "om_data is nullptr!");
+Status ModelProcess::ShareMemProcess(const void *om_data, size_t om_data_size) {
+  MS_CHECK_TRUE_MSG(options_->is_bundle_model == false,
+                    Status(kLiteAclInitFailed, "Update weight model don't support mem share!"),
+                    "Update weight model don't support mem share!");
+  MS_CHECK_TRUE_MSG(om_data != nullptr, Status(kLiteNullptr, "om_data is nullptr!"), "om_data is nullptr!");
   MS_LOG(INFO) << "using sharing mem by model group.";
   size_t work_size = 0;
   size_t weight_size = 0;
   auto acl_ret = CALL_ASCEND_API(aclmdlQuerySizeFromMem, om_data, om_data_size, &work_size, &weight_size);
   if (acl_ret != ACL_SUCCESS) {
     MS_LOG(ERROR) << "Call aclmdlQuerySizeFromMem failed, ret = " << acl_ret;
-    return false;
+    return Status(kLiteAclInitFailed, "Call aclmdlQuerySizeFromMem failed.");
   }
   if (options_->share_workspace) {
-    if (!ShareWorkspaceProcess(work_size, weight_size)) {
+    auto ptr = AclSharedMemoryManager::GetInstance().ShareWorkspaceProcess(work_size, weight_size, options_);
+    weight_ptr_ = ptr.first;
+    work_ptr_ = ptr.second;
+    if (weight_ptr_ == nullptr && work_ptr_ == nullptr) {
       MS_LOG(ERROR) << "ShareWorkspaceProcess failed! work_size:" << work_size;
-      return false;
+      return Status(kLiteAclInitFailed, "ShareWorkspaceProcess failed!");
     }
+    is_sharing_workspace_ = true;
   } else if (options_->share_weightspace) {
-    if (!ShareWeightspaceProcess(work_size)) {
+    auto ptr = AclSharedMemoryManager::GetInstance().ShareWeightspaceProcess(work_size, options_);
+    weight_ptr_ = ptr.first;
+    work_ptr_ = ptr.second;
+    if (weight_ptr_ == nullptr && work_ptr_ == nullptr) {
       MS_LOG(ERROR) << "ShareWeightspaceProcess failed! work_size:" << work_size;
-      return false;
+      return Status(kLiteAclInitFailed, "ShareWeightspaceProcess failed!");
     }
   } else if (options_->share_weightspace_workspace) {
-    if (!ShareWorkspaceAndWeightspaceProcess(work_size)) {
+    auto ptr = AclSharedMemoryManager::GetInstance().ShareWorkspaceAndWeightspaceProcess(work_size, options_);
+    weight_ptr_ = ptr.first;
+    work_ptr_ = ptr.second;
+    if (weight_ptr_ == nullptr && work_ptr_ == nullptr) {
       MS_LOG(ERROR) << "ShareWorkspaceAndWeightspaceProcess failed! work_size:" << work_size;
-      return false;
+      return Status(kLiteAclInitFailed, "ShareWorkspaceAndWeightspaceProcess failed!");
     }
+    is_sharing_workspace_ = true;
   } else {
     MS_LOG(ERROR) << "Please specify the sharing type!";
-    return false;
+    return Status(kLiteParamInvalid, "Please specify the sharing type!");
   }
+  auto start_time = lite::GetTimeUs();
   acl_ret = CALL_ASCEND_API(aclmdlLoadFromMemWithMem, om_data, om_data_size, &model_id_, work_ptr_, work_size,
                             weight_ptr_, weight_size);
+  auto end_time = lite::GetTimeUs();
+  auto cost = end_time - start_time;
+  MS_LOG(INFO) << "[init time] call aclmdlLoadFromMemWithMem cost " << cost << " us";
   if (acl_ret != ACL_SUCCESS) {
     MS_LOG(ERROR) << "Call aclmdlLoadFromMemWithMem failed, ret = " << acl_ret;
-    return false;
+    return Status(kLiteAclInitFailed, "Call aclmdlLoadFromMemWithMem failed!");
   }
   infer_id_ = model_id_;
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::Load(const void *om_data, size_t om_data_size) {
+Status ModelProcess::LoadModelForUpdateWeight(const void *om_data, size_t om_data_size) {
+  auto start_time = lite::GetTimeUs();
+  auto acl_ret = CALL_ASCEND_API(aclmdlBundleLoadFromMem, om_data, om_data_size, &model_id_);
+  auto end_time = lite::GetTimeUs();
+  auto cost = end_time - start_time;
+  MS_LOG(INFO) << "[init time] call aclmdlBundleLoadFromMem cost " << cost << " us";
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Call aclmdlLoadFromMem failed, ret = " << acl_ret;
+    return kLiteError;
+  }
+  acl_ret = CALL_ASCEND_API(aclmdlBundleGetModelId, model_id_, 0, &infer_id_);
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Call aclmdlBundleGetModelId failed, model id: 0, ret = " << acl_ret << "!";
+    return kLiteError;
+  }
+  acl_ret = CALL_ASCEND_API(aclmdlBundleGetModelId, model_id_, 1, &update_id_);
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Call aclmdlBundleGetModelId failed, model id: 1, ret = " << acl_ret << "!";
+    return kLiteError;
+  }
+  return kSuccess;
+}
+
+Status ModelProcess::LoadModelByMode(const void *om_data, size_t om_data_size) {
+  MS_LOG(INFO) << "options->pids:" << options_->pids << ",options_->sharable_handle:" << options_->sharable_handle;
+  if (options_->is_bundle_model) {
+    auto status = LoadModelForUpdateWeight(om_data, om_data_size);
+    if (status != kSuccess) {
+      MS_LOG(ERROR) << "LoadModelForUpdateWeight failed.";
+    }
+    return status;
+  }
+  if (options_->pids != "") {
+    if (!MainProcess(om_data, om_data_size)) {
+      MS_LOG(ERROR) << "Main process failed!";
+      return Status(kLiteError, "Main process failed!");
+    }
+    return kSuccess;
+  }
+  if (options_->sharable_handle != 0) {
+    if (!SubProcess(om_data, om_data_size)) {
+      MS_LOG(ERROR) << "Sub process failed!";
+      return Status(kLiteError, "Sub process failed!");
+    }
+    return kSuccess;
+  }
+  auto start_time = lite::GetTimeUs();
+  auto acl_ret = CALL_ASCEND_API(aclmdlLoadFromMem, om_data, om_data_size, &model_id_);
+  auto end_time = lite::GetTimeUs();
+  MS_LOG(INFO) << "[init time] call aclmdlLoadFromMem cost " << (end_time - start_time) << " us";
+  if (acl_ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Call aclmdlLoadFromMem failed, ret = " << acl_ret;
+    return Status(kLiteAclInitFailed, "Call aclmdlLoadFromMem failed.");
+  }
+  infer_id_ = model_id_;
+  return kSuccess;
+}
+
+Status ModelProcess::Load(const void *om_data, size_t om_data_size) {
   if (loaded_) {
-    MS_LOG(INFO) << "Model has been loaded";
-    return true;
+    return kSuccess;
   }
-  MS_LOG(INFO) << "Start load model model.";
-  // model load model
-  MS_LOG(INFO) << "multi_model_sharing_mem_prepare: " << options_->multi_model_sharing_mem_prepare;
-  MS_LOG(INFO) << "multi_model_sharing_mem: " << options_->multi_model_sharing_mem;
+  MS_LOG(INFO) << "multi_model_sharing_mem_prepare: " << options_->multi_model_sharing_mem_prepare
+               << ", multi_model_sharing_mem: " << options_->multi_model_sharing_mem;
   if (options_->multi_model_sharing_mem_prepare) {
-    MS_CHECK_TRUE_MSG(options_->is_bundle_model == false, false, "Update weight model don't support mem share!");
-    auto ret = PrepareMutiModelShare(om_data, om_data_size);
-    return ret;
-  } else if (options_->multi_model_sharing_mem) {
-    if (!ShareMemProcess(om_data, om_data_size)) {
-      MS_LOG(ERROR) << "ShareMemProcess failed!";
-      return false;
+    MS_CHECK_TRUE_MSG(!options_->is_bundle_model, Status(kLiteError, "Update weight model don't support mem share!"),
+                      "Update weight model don't support mem share!");
+    auto status = AclSharedMemoryManager::GetInstance().PrepareMutiModelShare(om_data, om_data_size, options_);
+    if (status == kSuccess) {
+      MS_LOG(DEBUG) << "shared memory prepare success.";
     }
-  } else {
-    MS_LOG(INFO) << "options->pids:" << options_->pids << ",options_->sharable_handle:" << options_->sharable_handle;
-    if (options_->is_bundle_model) {
-      auto acl_ret = CALL_ASCEND_API(aclmdlBundleLoadFromMem, om_data, om_data_size, &model_id_);
-      if (acl_ret != ACL_SUCCESS) {
-        MS_LOG(ERROR) << "Call aclmdlLoadFromMem failed, ret = " << acl_ret;
-        return false;
-      }
-      acl_ret = CALL_ASCEND_API(aclmdlBundleGetModelId, model_id_, 0, &infer_id_);
-      if (acl_ret != ACL_SUCCESS) {
-        MS_LOG(ERROR) << "Call aclmdlBundleGetModelId failed, ret = " << acl_ret << "!";
-        return false;
-      }
-      acl_ret = CALL_ASCEND_API(aclmdlBundleGetModelId, model_id_, 1, &update_id_);
-      if (acl_ret != ACL_SUCCESS) {
-        MS_LOG(ERROR) << "Call aclmdlBundleGetModelId failed, ret = " << acl_ret << "!";
-        return false;
-      }
-    } else if (options_->pids != "") {
-      if (!MainProcess(om_data, om_data_size)) {
-        MS_LOG(ERROR) << "Main process failed!";
-        return false;
-      }
-    } else if (options_->sharable_handle != 0) {
-      if (!SubProcess(om_data, om_data_size)) {
-        MS_LOG(ERROR) << "Sub process failed!";
-        return false;
-      }
-    } else {
-      auto acl_ret = CALL_ASCEND_API(aclmdlLoadFromMem, om_data, om_data_size, &model_id_);
-      if (acl_ret != ACL_SUCCESS) {
-        MS_LOG(ERROR) << "Call aclmdlLoadFromMem failed, ret = " << acl_ret;
-        return false;
-      }
-      infer_id_ = model_id_;
-    }
+    return status;
   }
-  // model init model resource
-  if (!PreInitModelResource()) {
+  Status status =
+    options_->multi_model_sharing_mem ? ShareMemProcess(om_data, om_data_size) : LoadModelByMode(om_data, om_data_size);
+  if (status != kSuccess) {
+    return status;
+  }
+  status = PreInitModelResource();
+  if (status != kSuccess) {
     (void)CALL_ASCEND_API(aclmdlUnload, model_id_);
     MS_LOG(ERROR) << "Pre init model resource failed.";
-    return false;
+    return status;
   }
   loaded_ = true;
-  if (!CreateModelOutputs()) {
+  status = CreateModelOutputs();
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Cannot pre-allocate buffer for tensor in static shape.";
-    return false;
+    return status;
   }
   MS_LOG(INFO) << "Load model success.";
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::UnLoad() {
-  if (!loaded_) {
-    MS_LOG(INFO) << "Model has not been loaded or has been unloaded";
-    return true;
-  }
-  loaded_ = false;
-  aclError ret = ACL_SUCCESS;
-  if (options_->is_bundle_model) {
-    ret = CALL_ASCEND_API(aclmdlBundleUnload, model_id_);
-  } else {
-    ret = CALL_ASCEND_API(aclmdlUnload, model_id_);
-  }
-  if (ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Unload model failed, ret = " << ret;
-    return false;
-  }
-  if (model_desc_ != nullptr) {
-    ret = CALL_ASCEND_API(aclmdlDestroyDesc, model_desc_);
-    if (ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Unload model failed, ret = " << ret;
-      return false;
-    }
-    model_desc_ = nullptr;
-  }
+void ModelProcess::ReleaseModelResources() {
   DestroyInputsBuffer();
   DestroyOutputsBuffer();
   DestoryUpdateWeightBuffer();
@@ -945,8 +867,47 @@ bool ModelProcess::UnLoad() {
     CALL_ASCEND_API(aclrtFreePhysical, shareable_phy_addr_);
     shareable_phy_addr_ = nullptr;
   }
+}
+
+Status ModelProcess::UnLoad() {
+  if (!loaded_) {
+    MS_LOG(INFO) << "Model has not been loaded or has been unloaded";
+    return kSuccess;
+  }
+  loaded_ = false;
+  auto ret = options_->is_bundle_model ? CALL_ASCEND_API(aclmdlBundleUnload, model_id_)
+                                       : CALL_ASCEND_API(aclmdlUnload, model_id_);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Unload model failed, ret = " << ret;
+    return Status(kLiteAclInitFailed, "Unload model failed!");
+  }
+  if (model_desc_ != nullptr) {
+    ret = CALL_ASCEND_API(aclmdlDestroyDesc, model_desc_);
+    if (ret != ACL_SUCCESS) {
+      MS_LOG(ERROR) << "Unload model failed, ret = " << ret;
+      return Status(kLiteAclInitFailed, "Unload model failed!");
+    }
+    model_desc_ = nullptr;
+  }
+  ReleaseModelResources();
+  if (stream_ != nullptr) {
+    ret = CALL_ASCEND_API(aclrtDestroyStream, stream_);
+    if (ret != ACL_SUCCESS) {
+      MS_LOG(ERROR) << "Destroy stream failed";
+      return Status(kLiteAclInitFailed, "Destroy stream failed");
+    }
+    stream_ = nullptr;
+  }
+  if (exec_config_handle_ != nullptr) {
+    ret = CALL_ASCEND_API(aclmdlDestroyExecConfigHandle, exec_config_handle_);
+    if (ret != ACL_SUCCESS) {
+      MS_LOG(ERROR) << "Destroy exec config handle failed";
+      return Status(kLiteAclInitFailed, "Destroy exec config handle failed");
+    }
+    exec_config_handle_ = nullptr;
+  }
   MS_LOG(INFO) << "End unload model " << model_id_;
-  return true;
+  return kSuccess;
 }
 
 bool ModelProcess::IsDynamicShape() { return IsDynamicBatchSize() || IsDynamicImageSize() || IsDynamicDims(); }
@@ -957,7 +918,7 @@ bool ModelProcess::IsDynamicImageSize() { return !dynamic_shape_options_.image_s
 
 bool ModelProcess::IsDynamicDims() { return dynamic_shape_options_.dynamic_dims.second != 0; }
 
-bool ModelProcess::ResetInputSize(const std::vector<ShapeVector> &new_shapes) {
+Status ModelProcess::ResetInputSize(const std::vector<ShapeVector> &new_shapes) {
   for (size_t index = 0; index < new_shapes.size(); index++) {
     std::vector<int64_t> shape = new_shapes[index];
     size_t elem_count = 1;
@@ -972,7 +933,7 @@ bool ModelProcess::ResetInputSize(const std::vector<ShapeVector> &new_shapes) {
     auto data_type = CALL_ASCEND_API(aclmdlGetInputDataType, model_desc_, index);
     if (data_type == aclDataType::ACL_DT_UNDEFINED) {
       MS_LOG(ERROR) << "ModelProcess ResetInputSize ERROR" << data_type;
-      return false;
+      return Status(kLiteAclInitFailed, "Get model input data type is invalid.");
     }
     auto new_buffer_size = elem_count * CALL_ASCEND_API(aclDataTypeSize, data_type);
     if (!is_dynamic_input_) {
@@ -982,14 +943,12 @@ bool ModelProcess::ResetInputSize(const std::vector<ShapeVector> &new_shapes) {
       input_infos_[index].buffer_size = new_buffer_size;
     }
   }
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::ResetOutputSize() {
-  if (model_desc_ == nullptr) {
-    MS_LOG(ERROR) << " Model desc is nullptr.";
-    return false;
-  }
+Status ModelProcess::ResetOutputSize() {
+  MS_CHECK_TRUE_MSG(model_desc_ != nullptr, Status(kLiteUninitializedObj, "Model desc is nullptr."),
+                    "Model desc is nullptr.");
   aclDataType data_type;
   aclError ret;
   size_t output_size = CALL_ASCEND_API(aclmdlGetNumOutputs, model_desc_);
@@ -998,7 +957,7 @@ bool ModelProcess::ResetOutputSize() {
     ret = CALL_ASCEND_API(aclmdlGetCurOutputDims, model_desc_, index, &dims);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "get output dim error.";
-      return false;
+      return Status(kLiteAclInitFailed, "get output dim error!");
     }
     std::vector<int64_t> shape(dims.dims, dims.dims + dims.dimCount);
     size_t elem_count = 1;
@@ -1012,37 +971,38 @@ bool ModelProcess::ResetOutputSize() {
     data_type = CALL_ASCEND_API(aclmdlGetOutputDataType, model_desc_, index);
     if (data_type == aclDataType::ACL_DT_UNDEFINED) {
       MS_LOG(ERROR) << "ModelProcess ResetOutputSize ERROR" << data_type;
-      return false;
+      return Status(kLiteAclInitFailed, "Get model output data type is invalid.");
     }
     output_infos_[index].dims = shape;
     output_infos_[index].buffer_size = elem_count * CALL_ASCEND_API(aclDataTypeSize, data_type);
   }
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::Resize(const std::vector<ShapeVector> &new_shapes) {
+Status ModelProcess::Resize(const std::vector<ShapeVector> &new_shapes) {
   if (!loaded_) {
     MS_LOG(ERROR) << "Model has not been loaded";
-    return false;
+    return Status(kLiteUninitializedObj, "Model has not been loaded!");
   }
   auto input_shapes = GetInputShape();
   if (input_shapes.size() != new_shapes.size()) {
     MS_LOG(ERROR) << "Invalid new input size " << new_shapes.size() << ", expect input size " << input_shapes.size();
-    return false;
+    return Status(kLiteInputParamInvalid, "Invalid new input size!");
   }
   bool input_shape_changed = false;
   for (size_t i = 0; i < new_shapes.size(); i++) {
     auto new_shape = new_shapes[i];
-    if (std::any_of(new_shape.begin(), new_shape.end(), [](auto dim) { return dim < 0; })) {
+    auto has_negtive_shape = std::any_of(new_shape.begin(), new_shape.end(), [](auto dim) { return dim < 0; });
+    if (has_negtive_shape) {
       MS_LOG(ERROR) << "New shape of input " << i << " cannot be dynamic, new shape: " << new_shape;
-      return false;
+      return Status(kLiteInputParamInvalid, "shape is wrong!");
     }
     if (input_shapes[i] != new_shape) {
       input_shape_changed = true;
     }
   }
   if (!input_shape_changed) {
-    return true;
+    return kSuccess;
   }
   if (is_dynamic_input_) {
     return ResizeDynamicInputShape(new_shapes);
@@ -1052,17 +1012,18 @@ bool ModelProcess::Resize(const std::vector<ShapeVector> &new_shapes) {
   }
   if (!IsDynamicShape()) {
     MS_LOG(ERROR) << "Not support dynamic input";
-    return false;
+    return Status(kLiteInputParamInvalid, "Not support dynamic input.");
   }
-  if (!ResizeDynamicBatchAndImageSize(new_shapes)) {
+  auto status = ResizeDynamicBatchAndImageSize(new_shapes);
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Resize dynamic batch and image size failed";
-    return false;
+    return status;
   }
 
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::ResizeDynamicInputShape(const std::vector<ShapeVector> &new_shapes) {
+Status ModelProcess::ResizeDynamicInputShape(const std::vector<ShapeVector> &new_shapes) {
   MS_LOG(INFO) << "Start to resize dynamic input shape";
   // If it is not the first time to resize input shape, the old addr need to be free
   ResetInputSize(new_shapes);
@@ -1071,25 +1032,26 @@ bool ModelProcess::ResizeDynamicInputShape(const std::vector<ShapeVector> &new_s
     inputs_ = CALL_ASCEND_API(aclmdlCreateDataset);
     if (inputs_ == nullptr) {
       MS_LOG(ERROR) << "Create input dataset failed";
-      return false;
+      return Status(kLiteNullptr, "Create input dataset failed.");
     }
   }
   for (size_t i = 0; i < new_shapes.size(); ++i) {
     if (is_dynamic_resize_input_) {
       void *data_buf = nullptr;
-      if (!CreateDataBuffer(&data_buf, input_infos_[i].buffer_size, inputs_)) {
+      auto status = CreateDataBuffer(&data_buf, input_infos_[i].buffer_size, inputs_);
+      if (status != kSuccess) {
         MS_LOG(ERROR) << "Add input data buffer failed";
-        return false;
+        return status;
       }
       auto data_type = CALL_ASCEND_API(aclmdlGetInputDataType, model_desc_, i);
       if (data_type == aclDataType::ACL_DT_UNDEFINED) {
         MS_LOG(ERROR) << "ModelProcess ResizeDynamicInputShape ERROR" << data_type;
-        return false;
+        return Status(kLiteAclInitFailed, "Get model input data type is invalid.");
       }
       std::string input_name = CALL_ASCEND_API(aclmdlGetInputNameByIndex, model_desc_, i);
       if (input_name.empty()) {
         MS_LOG(ERROR) << "Get name of input " << i << " failed.";
-        return false;
+        return Status(kLiteAclInitFailed, "aclmdlGetInputNameByIndex failed, input_name is empty.");
       }
       MS_LOG(INFO) << "Name of input " << i << " is " << input_name;
       input_infos_[i].cur_device_data = data_buf;
@@ -1106,15 +1068,15 @@ bool ModelProcess::ResizeDynamicInputShape(const std::vector<ShapeVector> &new_s
     input_infos_[i].dynamic_acl_tensor_desc = input_desc;
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Acl set dataset tensor desc failed";
-      return false;
+      return Status(kLiteInputParamInvalid, "Acl set dataset tensor desc failed");
     }
   }
   is_dynamic_resize_input_ = false;
   MS_LOG(INFO) << "Resize dynamic input shape success";
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::ResizeDynamicInputShapeRange(const std::vector<ShapeVector> &new_shapes) {
+Status ModelProcess::ResizeDynamicInputShapeRange(const std::vector<ShapeVector> &new_shapes) {
   MS_LOG(INFO) << "Start to resize dynamic input shape range";
   for (size_t i = 0; i < new_shapes.size(); ++i) {
     std::vector<int64_t> shape = new_shapes[i];
@@ -1122,20 +1084,20 @@ bool ModelProcess::ResizeDynamicInputShapeRange(const std::vector<ShapeVector> &
     auto data_type = CALL_ASCEND_API(aclmdlGetInputDataType, model_desc_, i);
     if (data_type == aclDataType::ACL_DT_UNDEFINED) {
       MS_LOG(ERROR) << "ModelProcess ResizeDynamicInputShapeRange ERROR" << data_type;
-      return false;
+      return Status(kLiteAclInitFailed, "Get model input data type is invalid.");
     }
     size_t elem_count = 1;
     for (size_t j = 0; j < shape.size(); ++j) {
       if (shape[j] < 0) {
         MS_LOG(ERROR) << "The resize shape has the dim less than 0";
-        return false;
+        return Status(kLiteInputParamInvalid, "The resize shape has the dim less than 0.");
       }
       elem_count *= shape[j];
     }
     auto new_buffer_size = elem_count * CALL_ASCEND_API(aclDataTypeSize, data_type);
     if (new_buffer_size > buffer_size) {
       MS_LOG(ERROR) << "The resize shape is over shape range";
-      return false;
+      return Status(kLiteInputParamInvalid, "The resize shape is over shape range.");
     }
     input_infos_[i].dims = shape;
     aclTensorDesc *input_desc =
@@ -1144,92 +1106,114 @@ bool ModelProcess::ResizeDynamicInputShapeRange(const std::vector<ShapeVector> &
     (void)CALL_ASCEND_API(aclDestroyTensorDesc, input_desc);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Acl set dataset tensor desc failed";
-      return false;
+      return Status(kLiteInputParamInvalid, "Acl set dataset tensor desc failed");
     }
   }
   MS_LOG(INFO) << "Resize dynamic input shape range success";
-  return true;
+  return kSuccess;
 }
-bool ModelProcess::ResizeDynamicBatchAndImageSize(const std::vector<ShapeVector> &new_shapes) {
-  if (model_desc_ == nullptr || inputs_ == nullptr) {
-    MS_LOG(ERROR) << "Model is not inited";
-    return false;
+Status ModelProcess::SetDynamicBatchConfig(size_t index) {
+  int32_t batch_size = 0;
+  auto status = dyn_shape_proc_.CheckAndGetBatchSize(cur_input_shapes_, &batch_size);
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "Failed to check batch size";
+    return status;
   }
+  MS_LOG(INFO) << "Set Batch size(" << batch_size << ") of input " << index << ".";
+  auto ret = CALL_ASCEND_API(aclmdlSetDynamicBatchSize, infer_id_, inputs_, index, batch_size);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Set dynamic batch size failed, model_id is " << infer_id_;
+    return Status(kLiteInputParamInvalid, "aclmdlSetDynamicBatchSize failed.");
+  }
+  return kSuccess;
+}
+
+Status ModelProcess::SetDynamicImageConfig(size_t index) {
+  int32_t height = 0;
+  int32_t width = 0;
+  auto status = dyn_shape_proc_.CheckAndGetImageSize(cur_input_shapes_, &height, &width);
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "Failed to check image size";
+    return status;
+  }
+  MS_LOG(INFO) << "Set Image size(" << height << "," << width << ") of input " << index << ".";
+  auto ret = CALL_ASCEND_API(aclmdlSetDynamicHWSize, infer_id_, inputs_, index, height, width);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Set Image size(H, W) of input " << index << " failed, model_id is " << infer_id_;
+    return Status(kLiteInputParamInvalid, "aclmdlSetDynamicHWSize failed.");
+  }
+  return kSuccess;
+}
+
+Status ModelProcess::SetDynamicDimsConfig(size_t index) {
+  aclmdlIODims dynamic_dims;
+  auto status = dyn_shape_proc_.CheckAndGetDynamicDims(cur_input_shapes_, &dynamic_dims);
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "CheckAndGetDynamicDims failed.";
+    return status;
+  }
+  auto ret = CALL_ASCEND_API(aclmdlSetInputDynamicDims, infer_id_, inputs_, index, &dynamic_dims);
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "aclmdlSetInputDynamicDims failed.";
+    return Status(kLiteInputParamInvalid, "aclmdlSetInputDynamicDims failed.");
+  }
+  return kSuccess;
+}
+
+Status ModelProcess::ResizeDynamicBatchAndImageSize(const std::vector<ShapeVector> &new_shapes) {
+  MS_CHECK_TRUE_MSG(model_desc_ != nullptr && inputs_ != nullptr, Status(kLiteNullptr, "Model desc is nullptr."),
+                    "Model desc is nullptr.");
   size_t index;
   auto ret = CALL_ASCEND_API(aclmdlGetInputIndexByName, model_desc_, ACL_DYNAMIC_TENSOR_NAME, &index);
   if (ret != ACL_SUCCESS) {
     MS_LOG(ERROR) << "Get index of dynamic tensor failed";
-    return false;
+    return Status(kLiteAclInitFailed, "aclmdlGetInputIndexByName failed.");
   }
+  cur_input_shapes_ = new_shapes;
+  Status status;
   if (IsDynamicBatchSize()) {
-    int32_t batch_size = 0;
-    if (!dyn_shape_proc_.CheckAndGetBatchSize(new_shapes, &batch_size)) {
-      MS_LOG(ERROR) << "Failed to check batch size";
-      return false;
-    }
-    MS_LOG(INFO) << "Set Batch size(" << batch_size << ") of input " << index << ".";
-    ret = CALL_ASCEND_API(aclmdlSetDynamicBatchSize, infer_id_, inputs_, index, batch_size);
-    if (ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Set dynamic batch size failed, model_id is " << infer_id_;
-      return false;
-    }
+    status = SetDynamicBatchConfig(index);
   } else if (IsDynamicImageSize()) {
-    int32_t height = 0;
-    int32_t width = 0;
-    if (!dyn_shape_proc_.CheckAndGetImageSize(new_shapes, &height, &width)) {
-      MS_LOG(ERROR) << "Failed to check image size";
-      return false;
-    }
-    MS_LOG(INFO) << "Set Image size(" << height << "," << width << ") of input " << index << ".";
-    ret = CALL_ASCEND_API(aclmdlSetDynamicHWSize, infer_id_, inputs_, index, height, width);
-    if (ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Set dynamic batch size failed, model_id is " << infer_id_;
-      return false;
-    }
+    status = SetDynamicImageConfig(index);
   } else if (IsDynamicDims()) {
-    aclmdlIODims dynamic_dims;
-    if (!dyn_shape_proc_.CheckAndGetDynamicDims(new_shapes, &dynamic_dims)) {
-      MS_LOG(ERROR) << "CheckAndGetDynamicDims failed.";
-      return false;
-    }
-    ret = aclmdlSetInputDynamicDims(infer_id_, inputs_, index, &dynamic_dims);
-    if (ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "aclmdlSetInputDynamicDims failed.";
-      return false;
-    }
+    status = SetDynamicDimsConfig(index);
   } else {
     MS_LOG(ERROR) << "Not support dynamic input";
-    return false;
+    return Status(kLiteInputParamInvalid, "Not support dynamic input.");
   }
-  if (!ResetInputSize(new_shapes)) {
+  if (status != kSuccess) {
+    return status;
+  }
+  status = ResetInputSize(new_shapes);
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Reset input size failed";
-    return false;
+    return status;
   }
-  if (!ResetOutputSize()) {
+  status = ResetOutputSize();
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Reset output size failed";
-    return false;
   }
-  return true;
+  return status;
 }
 
-bool ModelProcess::CheckInputTensors(const std::vector<MSTensor> &input_tensors) {
+Status ModelProcess::CheckInputTensors(const std::vector<MSTensor> &input_tensors) {
   if (data_input_num_ != input_tensors.size()) {
     MS_LOG(ERROR) << "Expect input size to be " << data_input_num_ << ", but got " << input_tensors.size();
-    return false;
+    return Status(kLiteInputParamInvalid, "The given inputs size != model inputs size expected.");
   }
   for (size_t i = 0; i < input_tensors.size(); ++i) {
     auto &tensor = input_tensors[i];
     auto &info = input_infos_[i];
     if (tensor.Shape() != info.dims) {
-      MS_LOG(WARNING) << "Note: input " << i << " shape not match, required " << ShapeToString(info.dims) << ", given "
-                      << ShapeToString(tensor.Shape()) << "."
+      MS_LOG(WARNING) << "Note: input " << i << " shape not match, required " << info.dims << ", given "
+                      << tensor.Shape() << "."
                       << "Please check input shape has been modified by DVPP method.";
     }
     if (static_cast<enum TypeId>(tensor.DataType()) != TransToDataType(info.data_type)) {
       MS_LOG(ERROR) << "Note: input " << i << " data type not match, required "
                     << static_cast<int>(TransToDataType(info.data_type)) << ", given "
                     << static_cast<int>(tensor.DataType());
-      return false;
+      return Status(kLiteInputParamInvalid, "Input data type is wrong.");
     }
     void *device_data_addr = static_cast<MSTensor>(tensor).GetDeviceData();
     auto host_data_addr = tensor.Data().get();
@@ -1237,153 +1221,85 @@ bool ModelProcess::CheckInputTensors(const std::vector<MSTensor> &input_tensors)
       if (!is_dynamic_input_ && !is_dynamic_shape_range_ && tensor.DataSize() != info.buffer_size) {
         MS_LOG(ERROR) << "Input " << i << " data size not match, required size " << info.buffer_size << ", given count "
                       << tensor.DataSize();
-        return false;
+        return Status(kLiteDataSizeError, "Input data size is wrong.");
       }
     } else if (host_data_addr != nullptr) {
       if (!is_dynamic_input_ && !is_dynamic_shape_range_ && tensor.DataSize() != info.buffer_size) {
         MS_LOG(ERROR) << "Input " << i << " data size not match, required size " << info.buffer_size << ", given count "
                       << tensor.DataSize();
-        return false;
+        return Status(kLiteDataSizeError, "Input data size is wrong.");
       }
     } else {
       MS_LOG(ERROR) << "Failed to get data from input " << i;
-      return false;
+      return Status(kLiteInputParamInvalid, "Failed to get data from input.");
     }
   }
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::CheckOutputTensors(const std::vector<MSTensor> *outputs) {
-  if (outputs->size() != output_infos_.size()) {
-    MS_LOG(ERROR) << "Actual tensor count not match, required count " << output_infos_.size() << ", given count "
-                  << outputs->size();
-    return false;
-  }
-  if (is_dynamic_output_) {
-    MS_LOG(INFO) << "This Model has dynamic output shape.";
-    return true;
-  }
-  for (size_t i = 0; i < outputs->size(); ++i) {
-    auto &tensor = outputs->at(i);
-    auto &info = output_infos_[i];
-    if (tensor.Shape() != info.dims) {
-      MS_LOG(WARNING) << "Note: output " << i << " shape not match, required " << ShapeToString(info.dims) << ", given "
-                      << ShapeToString(tensor.Shape()) << "."
-                      << "Please check output shape.";
+void *ModelProcess::GetInputBuffer(size_t i, const MSTensor &input) {
+  auto &info = input_infos_[i];
+  auto device_data_addr = static_cast<MSTensor>(input).GetDeviceData();
+  auto host_data_addr = const_cast<void *>(input.Data().get());
+  if (device_data_addr != nullptr) {
+    auto input_device_id = input.GetDeviceId();
+    if (input_device_id == static_cast<int>(device_id_)) {
+      return device_data_addr;
     }
-    if (static_cast<enum TypeId>(tensor.DataType()) != TransToDataType(info.data_type)) {
-      MS_LOG(ERROR) << "Note: output " << i << " data type not match, required "
-                    << static_cast<int>(TransToDataType(info.data_type)) << ", given "
-                    << static_cast<int>(static_cast<enum TypeId>(tensor.DataType()));
-      return false;
-    }
-    auto device_data_addr = static_cast<MSTensor>(tensor).GetDeviceData();
-    auto host_data_addr = tensor.Data().get();
-    if (device_data_addr != nullptr) {
-      if (tensor.DataSize() != info.buffer_size) {
-        MS_LOG(ERROR) << "Output " << i << " device data size not match, required size " << info.buffer_size
-                      << ", given count " << tensor.DataSize();
-        return false;
-      }
-    } else if (host_data_addr != nullptr) {
-      if (tensor.DataSize() != info.buffer_size) {
-        MS_LOG(ERROR) << "Output " << i << " host data size not match, required size " << info.buffer_size
-                      << ", given count " << tensor.DataSize();
-        return false;
-      }
-    } else {
-      MS_LOG(ERROR) << "Failed to get data from output " << i;
-      return false;
-    }
+    auto data_copy_size = input.DataSize();
+    auto copy_result = allocator_->CopyDeviceDataToDevice(device_data_addr, info.device_data, data_copy_size,
+                                                          info.buffer_size, input_device_id, device_id_);
+    MS_CHECK_TRUE_MSG(copy_result == kSuccess, nullptr, "Copy input data from device to current device failed.");
+    return info.device_data;
   }
-  return true;
+  auto data = host_data_addr;
+  auto size = input.DataSize();
+  if (!is_run_on_device_) {
+    auto ret = AclrtMemcpy(info.device_data, info.buffer_size, data, size, ACL_MEMCPY_HOST_TO_DEVICE);
+    if (ret != ACL_SUCCESS) {
+      MS_LOG(ERROR) << "Acl memcpy input " << i << " data to device failed, src input size: " << size
+                    << ", dst device buffer size: " << info.buffer_size;
+      return nullptr;
+    }
+    return info.device_data;
+  }
+  return data;
 }
 
-bool ModelProcess::CheckAndInitInput(const std::vector<MSTensor> &inputs) {
-  MS_CHECK_TRUE_MSG(allocator_ != nullptr, false, "allocator_ is nullptr!");
-  // check inputs
-  if (!CheckInputTensors(inputs)) {
+Status ModelProcess::CheckAndInitInput(const std::vector<MSTensor> &inputs) {
+  MS_CHECK_TRUE_MSG(allocator_ != nullptr, Status(kLiteNullptr, "allocator_ is nullptr!"), "allocator_ is nullptr!");
+  auto status = CheckInputTensors(inputs);
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Check input tensor failed.";
-    return false;
+    return status;
   }
-  aclError ret;
-  // copy inputs
   for (size_t i = 0; i < inputs.size(); ++i) {
     auto &info = input_infos_[i];
     auto input = inputs[i];
-    void *input_buffer = nullptr;
-    auto device_data_addr = static_cast<MSTensor>(input).GetDeviceData();
-    auto host_data_addr = const_cast<void *>(input.Data().get());
-    if (device_data_addr != nullptr) {
-      auto input_device_id = input.GetDeviceId();
-      if (input_device_id == static_cast<int>(device_id_)) {
-        input_buffer = device_data_addr;
-      } else {
-        // memcpy device data from src device to current device.
-        auto data_copy_size = input.DataSize();
-        if (allocator_->CopyDeviceDataToDevice(device_data_addr, info.device_data, data_copy_size, info.buffer_size,
-                                               input_device_id, device_id_) != kSuccess) {
-          MS_LOG(ERROR) << "Copy input data from device to current device failed.";
-          return false;
-        }
-        input_buffer = info.device_data;
-      }
-    } else {
-      auto data = host_data_addr;
-      auto size = input.DataSize();
-      if (!is_run_on_device_) {
-        ret = AclrtMemcpy(info.device_data, info.buffer_size, data, size, ACL_MEMCPY_HOST_TO_DEVICE);
-        if (ret != ACL_SUCCESS) {
-          MS_LOG(ERROR) << "Acl memcpy input " << i << " data to device failed, src input size: " << size
-                        << ", dst device buffer size: " << info.buffer_size;
-          return false;
-        }
-        input_buffer = info.device_data;
-      } else {
-        input_buffer = data;
-      }
+    auto *input_buffer = GetInputBuffer(i, input);
+    if (input_buffer == nullptr) {
+      return Status(kLiteDataSizeError, "input data size is wrong!");
     }
     auto data_buffer = CALL_ASCEND_API(aclmdlGetDatasetBuffer, inputs_, i);
     if (data_buffer == nullptr) {
       MS_LOG(ERROR) << "Failed to get dataset buffer of input " << i;
-      return false;
+      return Status(kLiteDeviceDataError, "Failed to get dataset buffer");
     }
-    ret = aclUpdateDataBuffer(data_buffer, input_buffer, info.buffer_size);
+    auto ret = CALL_ASCEND_API(aclUpdateDataBuffer, data_buffer, input_buffer, info.buffer_size);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Failed to update Data Buffer of input " << i << ", buffer size: " << info.buffer_size
                     << ", input shape: " << input.Shape();
-      return false;
+      return Status(kLiteDeviceDataError, "Failed to update Data Buffer of input.");
     }
   }
-  return true;
+  return kSuccess;
 }
 
-void ModelProcess::CheckAndInitDynOutputDeviceBuf(const MSTensor output, const AclTensorInfo &output_info,
-                                                  void **output_device_buffer, size_t *output_buf_size,
-                                                  size_t output_idx) {
-  auto device_data_addr = static_cast<MSTensor>(output).GetDeviceData();
-  auto host_data_addr = const_cast<void *>(output.Data().get());
-  if ((device_data_addr == nullptr) || (dyn_out_sys_buf_addr_.find(host_data_addr) != dyn_out_sys_buf_addr_.end()) ||
-      (output.DataSize() == 0)) {
-    MS_LOG(DEBUG) << "host_data->addr: " << host_data_addr
-                  << ", user not defined dynamic output buffer on host, using system defined buffer";
-    user_defined_output_buf_[output_idx] = false;
-  }
-  if (user_defined_output_buf_[output_idx]) {
-    *output_device_buffer = output_info.device_data;
-    auto addr = (host_data_addr != nullptr) ? host_data_addr : device_data_addr;
-    auto size = output.DataSize();
-    *output_buf_size = size;
-    MS_LOG(DEBUG) << "found user buffer with addr: " << addr << " with size: " << size
-                  << ". init output device addr: " << output_info.device_data;
-  }
-}
-
-bool ModelProcess::CheckAndInitOutput(const std::vector<MSTensor> *outputs) {
+Status ModelProcess::CheckAndInitOutput(const std::vector<MSTensor> *outputs) {
   aclError ret;
   if (!outputs->empty() && outputs->size() != output_infos_.size()) {
     MS_LOG(ERROR) << "outputs size wrong.";
-    return false;
+    return Status(kLiteOutputParamInvalid, "outputs size wrong.");
   }
   for (size_t i = 0; i < output_infos_.size(); ++i) {
     void *output_device_buffer = nullptr;
@@ -1399,17 +1315,43 @@ bool ModelProcess::CheckAndInitOutput(const std::vector<MSTensor> *outputs) {
     auto data_buffer = CALL_ASCEND_API(aclmdlGetDatasetBuffer, outputs_, i);
     if (data_buffer == nullptr) {
       MS_LOG(ERROR) << "Failed to get dataset buffer of output " << i;
-      return false;
+      return Status(kLiteDeviceDataError, "Failed to get dataset buffer of output.");
     }
     ret = CALL_ASCEND_API(aclUpdateDataBuffer, data_buffer, output_device_buffer, output_device_buffer_size);
     if (ret != ACL_SUCCESS) {
-      return false;
+      return Status(kLiteDeviceDataError, "Failed to update data buffer of output.");
     }
   }
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::ResetDynamicOutputTensor(const std::vector<MSTensor> *outputs) {
+Status GetTensorDescDim(aclTensorDesc *tensor_info, size_t j, int64_t *dim) {
+  MS_CHECK_TRUE_MSG(tensor_info != nullptr, kLiteError, "tensor_info is nullptr");
+  MS_CHECK_TRUE_MSG(dim != nullptr, kLiteError, "dim is nullptr");
+
+  if (HAS_ASCEND_API(aclGetTensorDescDimV2)) {
+    auto ret = CALL_ASCEND_API(aclGetTensorDescDimV2, tensor_info, j, dim);
+    MS_CHECK_TRUE_MSG(ret == ACL_SUCCESS, kLiteError, "Get tensor desc dim failed");
+  } else if (HAS_ASCEND_API(aclGetTensorDescDim)) {
+    *dim = CALL_ASCEND_API(aclGetTensorDescDim, tensor_info, j);
+    // -1 means tensor desc or index is invalid. see aclGetTensorDescDim API doc for more details.
+    if (*dim == -1) {
+      MS_LOG(ERROR) << "Get tensor desc dim failed";
+      return kLiteError;
+    }
+  } else {
+    MS_LOG(ERROR) << "Cannot find aclGetTensorDescDimV2 or aclGetTensorDescDim API.";
+    return kLiteError;
+  }
+  // 0 is a invalid dim
+  if (*dim == 0) {
+    MS_LOG(ERROR) << "dim is invalid value. got: 0";
+    return kLiteError;
+  }
+  return kSuccess;
+}
+
+Status ModelProcess::ResetDynamicOutputTensor(const std::vector<MSTensor> *outputs) {
   dyn_out_sys_buf_addr_.clear();
   FreeResourceOutput(&output_infos_, outputs);
   for (size_t i = 0; i < output_infos_.size(); ++i) {
@@ -1423,7 +1365,12 @@ bool ModelProcess::ResetDynamicOutputTensor(const std::vector<MSTensor> *outputs
     size_t dim_nums = CALL_ASCEND_API(aclGetTensorDescNumDims, tensor_info);
     ShapeVector shape;
     for (size_t j = 0; j < dim_nums; ++j) {
-      int64_t shape_j = aclGetTensorDescDim(tensor_info, j);
+      int64_t shape_j;
+      auto ret = GetTensorDescDim(tensor_info, j, &shape_j);
+      if (ret != kSuccess) {
+        MS_LOG(ERROR) << "Get tensor desc dim failed, output index: " << i << ", dim index: " << j;
+        return ret;
+      }
       shape.emplace_back(shape_j);
     }
     output_info.device_data = acl_device_data;
@@ -1432,78 +1379,130 @@ bool ModelProcess::ResetDynamicOutputTensor(const std::vector<MSTensor> *outputs
     output_info.malloc_buffer_size = output_desc_size;
     output_info.dims = shape;
   }
-  return true;
+  return kSuccess;
 }
 
-bool ModelProcess::PredictFromHost(const std::vector<MSTensor> &inputs, const std::vector<MSTensor> *outputs) {
-  if (!loaded_) {
-    MS_LOG(ERROR) << "Model has not been loaded";
-    return false;
+Status ModelProcess::ExecuteModel(uint32_t model_id, aclmdlDataset *input, aclmdlDataset *output) {
+  aclError ret = ACL_SUCCESS;
+  if (stream_ && exec_config_handle_) {
+    ret = CALL_ASCEND_API(aclmdlExecuteV2, model_id, input, output, stream_, exec_config_handle_);
+  } else {
+    ret = CALL_ASCEND_API(aclmdlExecute, model_id, input, output);
   }
-  if (!CheckAndInitInput(inputs)) {
-    MS_LOG(ERROR) << "Check or init input failed";
-    return false;
+  if (ret != ACL_SUCCESS) {
+    MS_LOG(ERROR) << "Execute Model Failed, ret = " << ret << ", detail:" << CALL_ASCEND_API(aclGetRecentErrMsg);
+    return kLiteError;
   }
-  if (!CheckAndInitOutput(outputs)) {
-    MS_LOG(ERROR) << "Check output tensor failed";
-    return false;
-  }
+  return kSuccess;
+}
 
-  aclError acl_ret;
-  struct timeval start_time;
+Status ModelProcess::ExecuteWithTiming() {
+  uint64_t start_time = 0;
   auto env = std::getenv("GLOG_v");
-  bool output_timecost = (env != nullptr && (env[0] == kINFOLogLevel || env[0] == kDEBUGLogLevel));
-  if (output_timecost) {
-    (void)gettimeofday(&start_time, nullptr);
+  bool print_time = (env != nullptr && (env[0] == kINFOLogLevel || env[0] == kDEBUGLogLevel));
+  if (print_time) {
+    start_time = lite::GetTimeUs();
   }
-
   if (is_sharing_workspace_) {
     MS_LOG(DEBUG) << "Need to lock before aclmdlExecute.";
-    AclMemManager::GetInstance().Lock(options_->device_id);
+    AclSharedMemoryManager::GetInstance().Lock(options_->device_id);
   }
-  acl_ret = CALL_ASCEND_API(aclmdlExecute, infer_id_, inputs_, outputs_);
+  auto model_ret = ExecuteModel(infer_id_, inputs_, outputs_);
   if (is_sharing_workspace_) {
     MS_LOG(DEBUG) << "Unlock after aclmdlExecute.";
-    AclMemManager::GetInstance().Unlock(options_->device_id);
+    AclSharedMemoryManager::GetInstance().Unlock(options_->device_id);
   }
-  if (output_timecost) {
-    struct timeval end_time;
-    (void)gettimeofday(&end_time, nullptr);
-    constexpr uint64_t kUSecondInSecond = 1000000;
-    uint64_t cost =
-      (kUSecondInSecond * static_cast<uint64_t>(end_time.tv_sec) + static_cast<uint64_t>(end_time.tv_usec)) -
-      (kUSecondInSecond * static_cast<uint64_t>(start_time.tv_sec) + static_cast<uint64_t>(start_time.tv_usec));
-    MS_LOG(INFO) << "Model execute in " << cost << " us";
+  if (print_time) {
+    auto end_time = lite::GetTimeUs();
+    MS_LOG(INFO) << "Model execute in " << end_time - start_time << " us";
   }
+  return model_ret;
+}
 
-  if (acl_ret != ACL_SUCCESS) {
-    MS_LOG(ERROR) << "Execute Model Failed, ret = " << acl_ret << ", detail:" << CALL_ASCEND_API(aclGetRecentErrMsg);
-    return false;
-  }
+Status ModelProcess::ProcessPredictOutputs(const std::vector<MSTensor> *outputs) {
   if (is_dynamic_output_) {
-    bool ret = ResetDynamicOutputTensor(outputs);
-    if (!ret) {
-      return false;
-    }
-  } else {
-    FreeResourceOutput(&output_infos_, outputs);
-    for (size_t i = 0; i < output_infos_.size(); ++i) {
-      auto &output_info = output_infos_[i];
-      aclDataBuffer *data_buffer = CALL_ASCEND_API(aclmdlGetDatasetBuffer, outputs_, i);
-      void *acl_device_data = CALL_ASCEND_API(aclGetDataBufferAddr, data_buffer);
-      output_info.device_data = acl_device_data;
-      output_info.cur_device_data = acl_device_data;
-    }
+    return ResetDynamicOutputTensor(outputs);
   }
-  auto status = GetOutputs(outputs);
+  FreeResourceOutput(&output_infos_, outputs);
+  for (size_t i = 0; i < output_infos_.size(); ++i) {
+    auto &output_info = output_infos_[i];
+    auto *data_buffer = CALL_ASCEND_API(aclmdlGetDatasetBuffer, outputs_, i);
+    void *acl_device_data = CALL_ASCEND_API(aclGetDataBufferAddr, data_buffer);
+    output_info.device_data = acl_device_data;
+    output_info.cur_device_data = acl_device_data;
+  }
+  return kSuccess;
+}
+
+Status ModelProcess::PredictFromHost(const std::vector<MSTensor> &inputs, const std::vector<MSTensor> *outputs) {
+  if (!loaded_) {
+    MS_LOG(ERROR) << "Model has not been loaded";
+    return Status(kLiteUninitializedObj, "Model has not been loaded!");
+  }
+  auto status = CheckAndInitInput(inputs);
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "Check or init input failed";
+    return status;
+  }
+  status = CheckAndInitOutput(outputs);
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "Check output tensor failed";
+    return status;
+  }
+  auto model_ret = ExecuteWithTiming();
+  if (model_ret != kSuccess) {
+    MS_LOG(ERROR) << "Execute Model Failed";
+    return model_ret;
+  }
+  status = ProcessPredictOutputs(outputs);
+  if (status != kSuccess) {
+    return status;
+  }
+  status = GetOutputs(outputs);
   if (status != kSuccess) {
     MS_LOG(ERROR) << "Get outputs failed";
-    return false;
+    return status;
   }
-  // The device_data is malloced by acl, user need to free the addr
   FreeResourceOutput(&output_infos_, outputs);
+  return kSuccess;
+}
 
-  return true;
+void *ModelProcess::GetWeightInputBuffer(size_t i, MSTensor &kernel_input) {
+  auto &info = weight_input_infos_[i];
+  auto device_data_addr = kernel_input.GetDeviceData();
+  auto host_data_addr = kernel_input.Data().get();
+  if (device_data_addr != nullptr) {
+    auto input_device_id = kernel_input.GetDeviceId();
+    if (input_device_id == static_cast<int>(device_id_)) {
+      return device_data_addr;
+    }
+    auto data_copy_size = kernel_input.DataSize();
+    auto copy_result = allocator_->CopyDeviceDataToDevice(device_data_addr, info.device_data, data_copy_size,
+                                                          info.buffer_size, input_device_id, device_id_);
+    MS_CHECK_TRUE_MSG(copy_result == kSuccess, nullptr, "Copy input data from device to current device failed!");
+    return info.device_data;
+  }
+  auto data = host_data_addr;
+  auto size = kernel_input.DataSize();
+  if (size != info.buffer_size) {
+    MS_LOG(ERROR) << "Buffer size: " << info.buffer_size << "!= input size: " << size
+                  << ", current only support data type fp16!";
+    return nullptr;
+  }
+  if (data == nullptr) {
+    MS_LOG(ERROR) << "Input data is null!";
+    return nullptr;
+  }
+  if (!is_run_on_device_) {
+    auto acl_ret = AclrtMemcpy(info.device_data, info.buffer_size, data, size, ACL_MEMCPY_HOST_TO_DEVICE);
+    if (acl_ret != ACL_SUCCESS) {
+      MS_LOG(ERROR) << "Acl memcpy input " << i << " data to device failed, src size: " << size
+                    << ", dst buffer size: " << info.buffer_size << "!";
+      return nullptr;
+    }
+    return info.device_data;
+  }
+  return const_cast<void *>(data);
 }
 
 bool ModelProcess::CreateWeightsInput(const std::vector<MSTensor> &kernel_inputs) {
@@ -1519,46 +1518,9 @@ bool ModelProcess::CreateWeightsInput(const std::vector<MSTensor> &kernel_inputs
   for (size_t i = 0; i < kernel_inputs.size(); ++i) {
     auto kernel_input = kernel_inputs.at(i);
     auto &info = weight_input_infos_[i];
-    void *input_buffer = nullptr;
-    auto device_data_addr = kernel_input.GetDeviceData();
-    auto host_data_addr = kernel_input.Data().get();
-    if (device_data_addr != nullptr) {
-      auto input_device_id = kernel_input.GetDeviceId();
-      if (input_device_id == static_cast<int>(device_id_)) {
-        input_buffer = device_data_addr;
-      } else {
-        // memcpy device data from src device to current device.
-        auto data_copy_size = kernel_input.DataSize();
-        if (allocator_->CopyDeviceDataToDevice(device_data_addr, info.device_data, data_copy_size, info.buffer_size,
-                                               input_device_id, device_id_) != kSuccess) {
-          MS_LOG(ERROR) << "Copy input data from device to current device failed!";
-          return false;
-        }
-        input_buffer = info.device_data;
-      }
-    } else {
-      auto data = host_data_addr;
-      auto size = kernel_input.DataSize();
-      if (size != info.buffer_size) {
-        MS_LOG(ERROR) << "Buffer size: " << info.buffer_size << "!="
-                      << "input size :" << size << ", current only support data type fp16!";
-        return false;
-      }
-      if (data == nullptr) {
-        MS_LOG(ERROR) << "Input data is null!";
-        return false;
-      }
-      if (!is_run_on_device_) {
-        auto acl_ret = AclrtMemcpy(info.device_data, info.buffer_size, data, size, ACL_MEMCPY_HOST_TO_DEVICE);
-        if (acl_ret != ACL_SUCCESS) {
-          MS_LOG(ERROR) << "Acl memcpy input " << i << " data to device failed, src input size: " << size
-                        << ", dst device buffer size: " << info.buffer_size << "!";
-          return false;
-        }
-        input_buffer = info.device_data;
-      } else {
-        input_buffer = const_cast<void *>(data);
-      }
+    auto *input_buffer = GetWeightInputBuffer(i, kernel_input);
+    if (input_buffer == nullptr) {
+      return false;
     }
     auto data_buffer = CALL_ASCEND_API(aclmdlGetDatasetBuffer, weight_inputs_, i);
     if (data_buffer == nullptr) {
@@ -1583,7 +1545,7 @@ void ModelProcess::DestoryUpdateWeightBuffer() {
     }
   } else {
     for (const auto &item : weight_input_infos_) {
-      if (item.device_data != nullptr) {
+      if (item.device_data != nullptr && !is_weight_input_from_external_device_mem_) {
         CALL_ASCEND_API(aclrtFree, item.device_data);
       }
     }
@@ -1615,7 +1577,7 @@ bool ModelProcess::InitUpdateWeightBuffer(const std::vector<MSTensor> &kernel_in
   }
   weight_outputs_ = CALL_ASCEND_API(aclmdlCreateDataset);
   if (weight_outputs_ == nullptr) {
-    MS_LOG(ERROR) << "Create input dataset failed!";
+    MS_LOG(ERROR) << "Create output dataset failed!";
     return false;
   }
   model_weight_desc_ = CALL_ASCEND_API(aclmdlCreateDesc);
@@ -1630,25 +1592,35 @@ bool ModelProcess::InitUpdateWeightBuffer(const std::vector<MSTensor> &kernel_in
                   << "variable node num " << input_size << "!";
     return false;
   }
+  bool all_device_tensor = std::all_of(kernel_inputs.begin(), kernel_inputs.end(), [](const MSTensor &tensor) {
+    return (const_cast<MSTensor &>(tensor).GetDeviceData() != nullptr);
+  });
+
   for (size_t i = 0; i < input_size; ++i) {
     auto kernel_input = kernel_inputs[i];
     auto shape = kernel_input.Shape();
     aclDataType data_type = CALL_ASCEND_API(aclmdlGetInputDataType, model_weight_desc_, i);
     if (data_type == aclDataType::ACL_DT_UNDEFINED) {
-      MS_LOG(ERROR) << "ModelProcess InitUpdateWeightBuffer ERROR" << data_type;
-      return false;
-    }
-    size_t type_size = 0;
-    if (!GetSizeByDtype(data_type, &type_size)) {
-      MS_LOG(ERROR) << "Get size of data type :" << data_type << " failed!";
+      MS_LOG(ERROR) << "ModelProcess InitUpdateWeightBuffer ERROR, data type is undefined";
       return false;
     }
     auto buffer_size = kernel_input.DataSize();
     void *data_mem_buffer = nullptr;
-    if (!CreateDataBuffer(&data_mem_buffer, buffer_size, weight_inputs_)) {
-      MS_LOG(ERROR) << "Add input data buffer failed, buffer size " << buffer_size << "!";
-      return false;
+    if (all_device_tensor) {
+      data_mem_buffer = kernel_input.GetDeviceData();
+      MS_LOG(INFO) << "Use existing device memory for input " << i << ", buffer size: " << buffer_size;
+      if (!CreateDataBuffer(&data_mem_buffer, buffer_size, weight_inputs_, true)) {
+        MS_LOG(ERROR) << "Add input data buffer (use device mem) failed, buffer size " << buffer_size << "!";
+        return false;
+      }
+    } else {
+      MS_LOG(INFO) << "Malloc new device memory for host tensor input " << i << ", buffer size: " << buffer_size;
+      if (!CreateDataBuffer(&data_mem_buffer, buffer_size, weight_inputs_)) {
+        MS_LOG(ERROR) << "Add input data buffer (malloc device mem) failed, buffer size " << buffer_size << "!";
+        return false;
+      }
     }
+
     std::string input_name = CALL_ASCEND_API(aclmdlGetInputNameByIndex, model_weight_desc_, i);
     aclFormat input_format = CALL_ASCEND_API(aclmdlGetInputFormat, model_weight_desc_, i);
     aclTensorDesc *desc = CALL_ASCEND_API(aclCreateTensorDesc, data_type, shape.size(), shape.data(), input_format);
@@ -1666,7 +1638,7 @@ bool ModelProcess::InitUpdateWeightBuffer(const std::vector<MSTensor> &kernel_in
       AclTensorInfo{data_mem_buffer, data_mem_buffer, buffer_size, buffer_size, data_type, shape, input_name});
   }
   inited_weights_ = true;
-  MS_LOG(INFO) << "Create model inputs success";
+  MS_LOG(INFO) << "Create model inputs success, all device tensor: " << (all_device_tensor ? "yes" : "no");
   return true;
 }
 
@@ -1675,7 +1647,10 @@ bool ModelProcess::UpdateWeights(const std::vector<MSTensor> &kernel_weights) {
     MS_LOG(ERROR) << "Model has not been loaded!";
     return false;
   }
-  if (!inited_weights_) {
+  bool all_device_tensor = std::all_of(kernel_weights.begin(), kernel_weights.end(), [](const MSTensor &tensor) {
+    return (const_cast<MSTensor &>(tensor).GetDeviceData() != nullptr);
+  });
+  if (!inited_weights_ || (inited_weights_ && is_weight_input_from_external_device_mem_ && !all_device_tensor)) {
     if (!InitUpdateWeightBuffer(kernel_weights)) {
       DestoryUpdateWeightBuffer();
       MS_LOG(ERROR) << "Init weight input buffer failed!";
@@ -1723,15 +1698,15 @@ void ModelProcess::FreeResourceInput(std::vector<AclTensorInfo> acl_tensor_info)
 void ModelProcess::FreeResourceOutput(std::vector<AclTensorInfo> *acl_tensor_info,
                                       const std::vector<MSTensor> *outputs) {
   for (size_t i = 0; i < acl_tensor_info->size(); i++) {
-    bool user_device_data = false;
+    void *user_device_data = nullptr;
     if (outputs->size() > i) {
       auto &user_output = const_cast<std::vector<MSTensor> *>(outputs)->at(i);
-      if (user_output.GetDeviceId() == device_id_ && user_output.GetDeviceData()) {
-        user_device_data = true;
+      if (user_output.GetDeviceId() == device_id_ && user_output.GetDeviceData() != nullptr) {
+        user_device_data = user_output.GetDeviceData();
       }
     }
     auto &item = (*acl_tensor_info)[i];
-    if (item.device_data != nullptr && !user_device_data) {
+    if (item.device_data != nullptr && user_device_data != item.device_data) {
       MS_LOG(DEBUG) << "freeing device buffer at addr: " << item.device_data;
       if (!is_run_on_device_) {
         CALL_ASCEND_API(aclrtFree, item.device_data);
@@ -1759,14 +1734,13 @@ MSTensor ModelProcess::GetOutputWithZeroCopy(const std::vector<MSTensor> *output
       auto ret = allocator_->CopyDeviceDataToDevice(output_info.cur_device_data, user_output.GetDeviceData(),
                                                     user_output.DataSize(), output_info.buffer_size, device_id_,
                                                     user_output.GetDeviceId());
-      if (ret != kSuccess) {
-        MS_LOG(ERROR) << "Copy output data from device to current device failed.";
-        return MSTensor(nullptr);
-      }
+      MS_CHECK_TRUE_MSG(ret == kSuccess, MSTensor(nullptr), "Copy output data from device to current device failed!");
     }
   } else if (user_output.Data() != nullptr) {
+    MS_CHECK_TRUE_MSG(user_output.DataSize() >= output_info.buffer_size, MSTensor(nullptr),
+                      "Memcpy output failed, user buffer size is less than output size.");
     aclrtMemcpyKind kind = ACL_MEMCPY_DEVICE_TO_HOST;
-    auto ret = AclrtMemcpy(user_output.MutableData(), output_info.buffer_size, output_info.cur_device_data,
+    auto ret = AclrtMemcpy(user_output.MutableData(), user_output.DataSize(), output_info.cur_device_data,
                            output_info.buffer_size, kind);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Memcpy output " << index << " from device to host failed, memory size "

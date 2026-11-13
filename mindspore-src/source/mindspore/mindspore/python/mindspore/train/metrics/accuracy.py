@@ -32,7 +32,8 @@ class Accuracy(EvaluationBase):
         {\text{true_positive} + \text{true_negative} + \text{false_positive} + \text{false_negative}}
 
     Args:
-        eval_type (str): The metric to calculate the accuracy over a dataset. Supports ``'classification'`` and
+        eval_type (str, optional): The metric to calculate the accuracy over a dataset.
+          Supports ``'classification'`` and
           ``'multilabel'``. ``'classification'`` means the dataset label is single.
           ``'multilabel'`` means the dataset has multiple labels. Default: ``'classification'`` .
 
@@ -55,7 +56,7 @@ class Accuracy(EvaluationBase):
         0.6666666666666666
     """
     def __init__(self, eval_type='classification'):
-        super(Accuracy, self).__init__(eval_type)
+        super().__init__(eval_type)
         self.clear()
 
     def clear(self):
@@ -68,7 +69,7 @@ class Accuracy(EvaluationBase):
     def update(self, *inputs):
         """
         Updates the local variables. For ``'classification'``, if the index of the maximum of the predict value
-        matches the label, the predict result is correct. For ``'multilabel'``, the predict value match the label,
+        matches the label, the predict result is correct. For ``'multilabel'``, the predict value matches the label,
         the predict result is correct.
 
         Args:
@@ -84,7 +85,7 @@ class Accuracy(EvaluationBase):
 
         Raises:
             ValueError: If the number of the inputs is not 2.
-            ValueError: class numbers of last input predicted data and current predicted data not match.
+            ValueError: class numbers of last input predicted data and current predicted data do not match.
 
         """
         if len(inputs) != 2:
@@ -112,6 +113,9 @@ class Accuracy(EvaluationBase):
             y_pred = y_pred.swapaxes(1, dimension_index).reshape(-1, self._class_num)
             y = y.swapaxes(1, dimension_index).reshape(-1, self._class_num)
             result = np.equal(y_pred, y).all(axis=1) * 1
+        else:
+            raise ValueError(f"For 'Accuracy.update', the type '{self._type}' is not supported, "
+                             "please check whether your inputs(predicted value, true value) are correct.")
 
         self._correct_num += result.sum()
         self._total_num += result.shape[0]
@@ -121,7 +125,7 @@ class Accuracy(EvaluationBase):
         Computes the accuracy.
 
         Returns:
-            np.float64, the computed result.
+            numpy.float64, the computed result.
 
         Raises:
             RuntimeError: If the sample size is 0.

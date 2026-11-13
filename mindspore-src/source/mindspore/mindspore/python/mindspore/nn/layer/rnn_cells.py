@@ -65,12 +65,12 @@ def _check_lstmcell_init(func):
     """Internal function, used to check init args."""
     @wraps(func)
     def wrapper(*args, **kwargs):
-        logger.warning(f"LSTMCell has been changed from 'single LSTM layer' to 'single LSTM cell', "
-                       f"if you still need use single LSTM layer, please use `nn.LSTM` instead.")
+        logger.warning("LSTMCell has been changed from 'single LSTM layer' to 'single LSTM cell', "
+                       "if you still need use single LSTM layer, please use `nn.LSTM` instead.")
         if len(args) > 4 or 'batch_size' in kwargs or \
             'dropout' in kwargs or 'bidirectional' in kwargs:
-            raise ValueError(f"The arguments of `nn.LSTMCell` from old MindSpore version(<1.6) are detected, "
-                             f"if you still need use single LSTM layer, please use `nn.LSTM` instead.")
+            raise ValueError("The arguments of `nn.LSTMCell` from old MindSpore version(<1.6) are detected, "
+                             "if you still need use single LSTM layer, please use `nn.LSTM` instead.")
         return func(*args, **kwargs)
     return wrapper
 
@@ -175,9 +175,12 @@ class RNNCell(RNNCellBase):
     previous layer at time :math:`t-1` or the initial hidden state at time `0`.
     If `nonlinearity` is `relu`, then `relu` is used instead of `tanh`.
 
+    .. warning::
+        Starting after version 2.9.0, `has_bias` will be renamed to `bias`.
+
     Args:
         input_size (int): Number of features of input.
-        hidden_size (int):  Number of features of hidden layer.
+        hidden_size (int): Number of features of hidden layer.
         has_bias (bool): Whether the cell has bias :math:`b_{ih}` and :math:`b_{hh}`. Default: ``True`` .
         nonlinearity (str): The non-linearity to use. Can be either ``"tanh"`` or ``"relu"`` .
             Default: ``"tanh"`` .
@@ -260,6 +263,10 @@ class LSTMCell(RNNCellBase):
     .. math::
         h^{'},c^{'} = LSTMCell(x, (h_0, c_0))
 
+    .. warning::
+        Starting after version 2.9.0, `has_bias` will be renamed to `bias`, and the default `dtype` will change
+        from ``mstype.float32`` to ``None``.
+
     Args:
         input_size (int): Number of features of input.
         hidden_size (int):  Number of features of hidden layer.
@@ -315,10 +322,10 @@ class LSTMCell(RNNCellBase):
     def _check_construct_args(self, *inputs, **kwargs):
         if len(inputs) == 4:
             raise ValueError(f"For '{self.cls_name}', the number of input args of construct is {len(inputs)}, if you "
-                             f"are using the implementation of `nn.LSTMCell` from old MindSpore version(<1.6), "
-                             f"please notice that: LSTMCell has been changed from 'single LSTM layer' to "
-                             f"'single LSTM cell', if you still need use single LSTM layer, "
-                             f"please use `nn.LSTM` instead.")
+                             "are using the implementation of `nn.LSTMCell` from old MindSpore version(<1.6), "
+                             "please notice that: LSTMCell has been changed from 'single LSTM layer' to "
+                             "'single LSTM cell', if you still need use single LSTM layer, "
+                             "please use `nn.LSTM` instead.")
         return super()._check_construct_args(*inputs, **kwargs)
 
 
@@ -337,11 +344,15 @@ class GRUCell(RNNCellBase):
 
     Here :math:`\sigma` is the sigmoid function, and :math:`*` is the Hadamard product. :math:`W, b`
     are learnable weights between the output and the input in the formula. :math:`h` is hidden state.
-    :math:`r` is reset gate. :math:`z` is update gate. :math:`n` is n-th layer. For instance,
+    :math:`r` is reset gate. :math:`z` is update gate. :math:`n` is a new memory state. For instance,
     :math:`W_{ir}, b_{ir}` are the weight and bias used to transform from input :math:`x` to :math:`r`.
     Details can be found in paper
     `Learning Phrase Representations using RNN Encoder-Decoder for Statistical Machine Translation
     <https://aclanthology.org/D14-1179.pdf>`_.
+
+    .. warning::
+        Starting after version 2.9.0, `has_bias` will be renamed to `bias`, and the default `dtype` will change
+        from ``mstype.float32`` to ``None``.
 
     Args:
         input_size (int): Number of features of input.

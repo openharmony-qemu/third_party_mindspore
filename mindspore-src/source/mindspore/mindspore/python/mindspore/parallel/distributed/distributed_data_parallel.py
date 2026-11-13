@@ -26,7 +26,7 @@ from mindspore import Tensor, mint
 from mindspore.common import dtype as mstype
 from mindspore.mint.distributed import get_world_size
 from mindspore.communication import GlobalComm
-from mindspore.common.api import _pynative_executor
+from mindspore.graph.api import _pynative_executor
 from mindspore.mint.distributed import broadcast, get_global_rank
 from mindspore.parallel.distributed.flatten_grad_buffer import FlattenGradBuffer
 from mindspore._c_expression import Reducer, _find_unused_parameters
@@ -102,7 +102,7 @@ class DistributedDataParallel(nn.Cell):
         >>> ms.set_context(mode=ms.PYNATIVE_MODE)
         >>> init_process_group()
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> net = DistributedDataParallel(module=net,
         ...                              bucket_cap_mb=None,
@@ -119,7 +119,7 @@ class DistributedDataParallel(nn.Cell):
         >>> grad_fn = ms.value_and_grad(forward_fn, None, net.trainable_params(), has_aux=True)
         >>>
         >>> # Create the dataset taking MNIST as an example. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         >>> dataset = create_dataset()
         >>> for epoch in range(1):
         ...     step = 0
@@ -134,7 +134,7 @@ class DistributedDataParallel(nn.Cell):
     def __init__(self, module, init_sync=True, process_group=None, bucket_cap_mb: Optional[int] = None,
                  find_unused_parameters=False, average_in_collective: bool = False, static_graph=False,
                  reducer_mode="CppReducer"):
-        super(DistributedDataParallel, self).__init__(auto_prefix=False)
+        super().__init__(auto_prefix=False)
         self.init_sync = init_sync
         self.bucket_cap_mb = bucket_cap_mb
         self.average_in_collective = average_in_collective

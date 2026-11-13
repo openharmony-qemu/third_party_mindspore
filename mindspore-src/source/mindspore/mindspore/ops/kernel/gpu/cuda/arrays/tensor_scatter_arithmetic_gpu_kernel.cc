@@ -16,9 +16,9 @@
 
 #include "kernel/gpu/cuda/arrays/tensor_scatter_arithmetic_gpu_kernel.h"
 #include <functional>
-#include "mindspore/ops/op_def/array_ops.h"
+#include "primitive/array_ops.h"
 #include "kernel/gpu/cuda_impl/cuda_ops/complex.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 
 namespace mindspore {
 namespace kernel {
@@ -107,8 +107,8 @@ int TensorScatterArithmeticGpuKernelMod::Resize(const std::vector<KernelTensor *
     std::accumulate(update_shape_.begin(), update_shape_.end(), int64_t(1), std::multiplies<int64_t>()));
 
   output_shape_ = outputs.at(kIndex0)->GetShapeVector();
-  output_size_ =
-    static_cast<size_t>(std::accumulate(output_shape_.begin(), output_shape_.end(), 1, std::multiplies<int64_t>()));
+  output_size_ = static_cast<size_t>(
+    std::accumulate(output_shape_.begin(), output_shape_.end(), static_cast<int64_t>(1), std::multiplies<int64_t>()));
   UpdateSize();
   return KRET_OK;
 }

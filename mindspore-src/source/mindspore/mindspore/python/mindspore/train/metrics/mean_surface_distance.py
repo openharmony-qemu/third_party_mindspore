@@ -49,12 +49,12 @@ class MeanSurfaceDistance(Metric):
         \left | S(B) \right |}
 
     Args:
-        distance_metric (str): Three measurement methods are supported: ``"euclidean"`` (Euclidean Distance) ,
+        distance_metric (str, optional): Three measurement methods are supported: ``"euclidean"`` (Euclidean Distance) ,
                                 ``"chessboard"`` (Chessboard Distance, Chebyshev Distance) or
                                 ``"taxicab"`` (Taxicab Distance, Manhattan Distance) Default: ``"euclidean"`` .
-        symmetric (bool): Whether to calculate the Mean Surface Distance between y_pred and y.
+        symmetric (bool, optional): Whether to calculate the Mean Surface Distance between y_pred and y.
                           If False, it only calculates :math:`AvgSurDis(y\_pred \rightarrow y)`,
-                          otherwise, the mean of  distance from `y_pred` to `y` and from `y` to `y_pred`, i.e.
+                          otherwise, the mean of distance from `y_pred` to `y` and from `y` to `y_pred`, i.e.
                           :math:`MeanSurDis(y\_pred \leftrightarrow y)`, will be returned. Default: ``False`` .
 
     Supported Platforms:
@@ -75,7 +75,7 @@ class MeanSurfaceDistance(Metric):
     """
 
     def __init__(self, symmetric=False, distance_metric="euclidean"):
-        super(MeanSurfaceDistance, self).__init__()
+        super().__init__()
         self.distance_metric_list = ["euclidean", "chessboard", "taxicab"]
         distance_metric = validator.check_value_type("distance_metric", distance_metric, [str])
         self.distance_metric = validator.check_string(distance_metric, self.distance_metric_list, "distance_metric")
@@ -95,7 +95,7 @@ class MeanSurfaceDistance(Metric):
         """
         Calculate the surface distances from `y_pred_edges` to `y_edges`.
 
-         Args:
+        Args:
             y_pred_edges (np.ndarray): the edge of the predictions.
             y_edges (np.ndarray): the edge of the ground truth.
         """
@@ -107,6 +107,9 @@ class MeanSurfaceDistance(Metric):
                 dis = morphology.distance_transform_edt(~y_edges)
             elif self.distance_metric in self.distance_metric_list[-2:]:
                 dis = morphology.distance_transform_cdt(~y_edges, metric=self.distance_metric)
+            else:
+                raise ValueError(f"For 'MeanSurfaceDistance', the distance_metric '{self.distance_metric}' "
+                                 "is not supported.")
         else:
             dis = np.full(y_edges.shape, np.inf)
 

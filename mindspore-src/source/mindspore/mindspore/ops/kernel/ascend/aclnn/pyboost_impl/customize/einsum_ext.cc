@@ -15,15 +15,13 @@
  */
 
 #include "kernel/ascend/aclnn/pyboost_impl/customize/einsum_ext.h"
-#include "mindspore/ccsrc/pyboost/customize/einsum_ext.h"
+#include "include/pynative/utils/pyboost/customize/einsum_ext.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
-tensor::TensorPtr EinsumExtAscendCustomize(const std::shared_ptr<OpRunner> &op, const StringImmPtr &equation,
-                                           const ValueTuplePtr &operands) {
-  EinsumExtCustomize(op, equation, operands);
-  return op->output(0);
+tensor::TensorPtr EinsumExtAscendCustomize(const StringImmPtr &equation, const ValueTuplePtr &operands) {
+  return EinsumExtCustomize(equation, operands);
 }
 }  // namespace pyboost
 }  // namespace kernel

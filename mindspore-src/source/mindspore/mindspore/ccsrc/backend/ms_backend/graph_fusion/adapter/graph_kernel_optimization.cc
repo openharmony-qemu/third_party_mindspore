@@ -20,10 +20,11 @@
 #include <string>
 #include <memory>
 
-#include "mindspore/ops/op_def/array_ops.h"
+#include "primitive/array_ops.h"
 #include "ir/func_graph.h"
 #include "utils/ms_context.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
+#include "include/utils/callback.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
 #include "backend/ms_backend/graph_fusion/add_atomic_clean.h"
 #include "backend/ms_backend/graph_fusion/add_stitch_atomic_clean_gpu.h"
 #include "backend/ms_backend/graph_fusion/core/arithmetic_simplify.h"
@@ -33,7 +34,6 @@
 #include "backend/ms_backend/graph_fusion/adapter/graph_kernel_splitter_with_py.h"
 #include "backend/ms_backend/graph_fusion/adapter/graph_kernel_expander_cloud.h"
 #include "backend/ms_backend/graph_fusion/adapter/callback_impl.h"
-#include "backend/ms_backend/graph_fusion/cast_matmul_fusion.h"
 #include "backend/ms_backend/graph_fusion/raise_reduction_precision.h"
 #include "backend/ms_backend/graph_fusion/graph_kernel_cse.h"
 #include "backend/ms_backend/graph_fusion/core/shape_ops_splitter.h"
@@ -44,11 +44,7 @@
 #include "backend/ms_backend/graph_fusion/reorder_ops.h"
 #include "backend/ms_backend/graph_fusion/core/update_state_formatter.h"
 #include "backend/ms_backend/graph_fusion/axis_normalizer.h"
-#include "backend/ms_backend/graph_fusion/decrease_compute_precision.h"
-#include "backend/ms_backend/graph_fusion/decrease_transfer_precision.h"
 #include "backend/ms_backend/graph_fusion/csr_atomic_add.h"
-#include "backend/ms_backend/graph_fusion/tsa_atomic_add_to_first_tensor.h"
-#include "backend/ms_backend/graph_fusion/uss_atomic_add.h"
 #include "backend/common/pass/getitem_tuple.h"
 #include "backend/ms_backend/graph_fusion/core/graph_kernel_pass_manager.h"
 #include "backend/ms_backend/graph_fusion/core/transform_op_optimizer.h"
@@ -64,10 +60,9 @@
 #include "backend/ms_backend/graph_fusion/adapter/symbol_engine_builder.h"
 #include "backend/ms_backend/graph_fusion/kernel_packet/symbol_engine_extender.h"
 #include "backend/ms_backend/graph_fusion/convert_call_to_prim.h"
-#include "backend/ms_backend/graph_fusion/core/graph_kernel_op_combiner.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/set_infershape_functor.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/set_infershape_functor.h"
 #include "backend/ms_backend/graph_fusion/convert_input_and_attr.h"
-#include "backend/ms_backend/graph_fusion/convert_bfloat16.h"
+#include "backend/ms_backend/graph_fusion/convert_data_type.h"
 #include "backend/ms_backend/graph_fusion/deal_with_side_effect.h"
 #include "backend/ms_backend/graph_fusion/fold_updatestate.h"
 #include "backend/ms_backend/graph_fusion/transpose_matmul_fusion.h"
@@ -80,8 +75,8 @@
 #include "backend/ms_backend/graph_fusion/adapter/split_model_ascend.h"
 #include "backend/ms_backend/graph_fusion/adapter/split_model_cpu.h"
 #include "backend/ms_backend/graph_fusion/adapter/split_model_gpu.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "include/backend/optimizer/graph_optimizer.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "include/backend/common/pass_manager/graph_optimizer.h"
 namespace mindspore::graphkernel {
 using opt::CommonSubexpressionElimination;
 using opt::GetitemTuple;
@@ -144,12 +139,11 @@ PassManagerPtr GraphKernelOptimizer::Cluster() const {
   // Expand complex basic kernels to composite kernels
   pm->Add(std::make_shared<GraphKernelExpanderCloud>(), OptLevel_1);
 
-  // Combine supported parallel ops that with common inputs
-  pm->Add(std::make_shared<GraphKernelOpCombiner>(),
-          GetPassLevelByFlag(GraphKernelFlags::GetInstance().enable_parallel_op_combine));
-
   // Cluster basic kernels and composite kernels
   pm->Add(std::make_shared<StaticShapeCluster>(), OptLevel_1);
+
+  // Add Cast for op's inputs in mix precision case
+  pm->Add(std::make_shared<ConvertMixType>(), OptLevel_1);
 
   // Eliminate the outputs without external user
   pm->Add(std::make_shared<EliminateRedundantOutput>(), OptLevel_1);
@@ -158,9 +152,6 @@ PassManagerPtr GraphKernelOptimizer::Cluster() const {
 
 PassManagerPtr GraphKernelOptimizer::HighLevelOpt1() const {
   auto pm = std::make_shared<GraphKernelPassManager>(2, "highlevelopt1");
-
-  // Remove redundant Cast(bias, fp16) for Matmul input
-  pm->Add(std::make_shared<CastMatmulFusion>(), OptLevel_2, is_ascend);
 
   // Reorder Cast and Type-insensitive node
   pm->Add(std::make_shared<ReorderOps>(), OptLevel_2);
@@ -230,18 +221,10 @@ PassManagerPtr GraphKernelOptimizer::HighLevelOpt2() const {
   auto level = GetPassLevelByFlag(GraphKernelFlags::GetInstance().enable_stitch_fusion);
   pm->Add(std::make_shared<StitchAtomicCleanInserter>(), level, is_gpu);
 
-  // Enable low precision
-  auto level_low_precision = GetPassLevelByFlag(GraphKernelFlags::GetInstance().enable_low_precision);
-  pm->Add(std::make_shared<DecreaseTransferPrecision>(), level_low_precision);
-  pm->Add(std::make_shared<DecreaseComputePrecision>(), level_low_precision, is_ascend);
-
   // Optimize memory
   auto memory_optimize_level = GetPassLevelByFlag(GraphKernelFlags::GetInstance().enable_auto_tensor_inplace);
   pm->Add(std::make_shared<TensorInplace>(), memory_optimize_level);
 
-  // Enable tsa and uss
-  pm->Add(std::make_shared<TsaAtomicAddToFirstTensor>(), OptLevel_1, is_gpu);
-  pm->Add(std::make_shared<UssAtomicAdd>(), OptLevel_1, is_gpu);
   pm->Add(std::make_shared<CsrAtomicAdd>(), OptLevel_1, is_gpu);
 
   // Replace original output(which is input of Assign) with overridden parameters
@@ -374,25 +357,11 @@ void GraphKernelOptimize(const KernelGraphPtr &kernel_graph) {
   graph_kernel_optimizer.Run(kernel_graph);
   PROF_END(GraphKernelOptimize);
 }
+REGISTER_COMMON_CALLBACK(GraphKernelOptimize);
 
 void KernelPacketOptimize(const KernelGraphPtr &kernel_graph) {
   GraphKernelOptimizer graph_kernel_optimizer;
   graph_kernel_optimizer.RunKernelPacket(kernel_graph);
 }
-
-bool GraphKernelSupported(const std::vector<AnfNodePtr> &nodes) {
-  static std::vector<PrimitivePtr> supported_nodes;
-  if (supported_nodes.empty()) {
-    supported_nodes = GraphKernelExpanderCloud::GetExpanderOps();
-    auto cluster_nodes = StaticShapeCluster::GetClusterOps();
-    (void)std::copy(cluster_nodes.begin(), cluster_nodes.end(), std::back_inserter(supported_nodes));
-  }
-  for (const auto &node : nodes) {
-    if (node != nullptr && !std::any_of(supported_nodes.begin(), supported_nodes.end(),
-                                        [&node](const PrimitivePtr &prim) { return IsPrimitiveCNode(node, prim); })) {
-      return false;
-    }
-  }
-  return true;
-}
+REGISTER_COMMON_CALLBACK(KernelPacketOptimize);
 }  // namespace mindspore::graphkernel

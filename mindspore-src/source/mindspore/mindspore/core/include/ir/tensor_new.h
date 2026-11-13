@@ -18,12 +18,12 @@
 #define MINDSPORE_MINDSPORE_CORE_INCLUDE_IR_TENSOR_NEW_H_
 #include <memory>
 #include <vector>
-#include "ir/device_type.h"
+#include "device_address/device_type.h"
 #include "mindapi/base/shape_vector.h"
 #include "mindapi/base/type_id.h"
 #include "mindapi/base/macros.h"
 #include "ir/tensor.h"
-#include "ir/device_address_maker.h"
+#include "device_address/device_address_maker.h"
 
 namespace mindspore {
 namespace tensor {
@@ -59,8 +59,12 @@ TypeId GetTypeId() {
     return kNumberTypeUInt8;
   } else if constexpr (std::is_same_v<T, bool>) {
     return kNumberTypeBool;
+  } else if constexpr (std::is_same_v<T, std::complex<float>>) {
+    return kNumberTypeComplex64;
+  } else if constexpr (std::is_same_v<T, std::complex<double>>) {
+    return kNumberTypeComplex128;
   } else {
-    MS_LOG(EXCEPTION) << "Not support type " << typeid(T);
+    MS_LOG(EXCEPTION) << "Not support type " << typeid(T).name();
   }
 }
 

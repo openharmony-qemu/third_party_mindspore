@@ -15,18 +15,20 @@
  */
 
 #include "backend/common/expander/fallback/fallback_irbuilder.h"
-#include "utils/shape_utils.h"
-#include "utils/check_convert_utils.h"
-#include "mindapi/base/types.h"
-#include "ops_utils/op_utils.h"
-#include "mindspore/ops/op_def/nn_ops.h"
+#include "infer/ops_func_impl/clamp_scalar.h"
+#include "infer/ops_func_impl/clamp_tensor.h"
 #include "infer/renorm.h"
 #include "infer/scatter_update.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
+#include "mindapi/base/types.h"
+#include "ops_utils/op_utils.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "utils/check_convert_utils.h"
+#include "utils/shape_utils.h"
+#include "primitive/nn_ops.h"
 
 namespace mindspore {
 namespace expander {
@@ -61,6 +63,14 @@ std::vector<int64_t> GetTransposeAxis(const std::vector<int64_t> &x_shape, int64
   reverse_axis[LongToSize(axis)] = rk - 1;
   reverse_axis[LongToSize(rk - 1)] = axis;
   return reverse_axis;
+}
+
+// Returns the dtype TypeId of `node`, or `kMetaTypeNone` when the dtype is TypeNone
+// (i.e. the optional input was not provided). Avoids calling `ib->GetDtype(...)` twice
+// for the common "isa<TypeNone>() ? ... : type_id()" pattern.
+TypeId GetNodeTypeIdOrNone(FallbackIRBuilder *ib, const NodePtr &node) {
+  const auto type = ib->GetDtype(node);
+  return type->isa<TypeNone>() ? kMetaTypeNone : type->type_id();
 }
 }  // namespace
 
@@ -413,51 +423,53 @@ REG_FALLBACK_BUILDER("ScatterValue").SetBody(BODYFUNC(ib) {
 
 REG_FALLBACK_BUILDER("ClampTensor").SetBody(BODYFUNC(ib) {
   // clamp equation: output = minimum(maximum(x, min), max)
-  auto x = ib->GetInput(kIndex0);
-  auto min = ib->GetInput(kIndex1);
-  auto max = ib->GetInput(kIndex2);
+  // Output dtype promotion is shared with ClampTensorFuncImpl::InferType via
+  // ops::ClampTensorPromoteType.
+  const auto x = ib->GetInput(kIndex0);
+  const auto min = ib->GetInput(kIndex1);
+  const auto max = ib->GetInput(kIndex2);
 
-  auto min_type_none = ib->GetDtype(min)->isa<TypeNone>();
-  auto max_type_none = ib->GetDtype(max)->isa<TypeNone>();
+  const TypeId x_type_id = GetNodeTypeIdOrNone(ib, x);
+  const TypeId min_type_id = GetNodeTypeIdOrNone(ib, min);
+  const TypeId max_type_id = GetNodeTypeIdOrNone(ib, max);
+  const TypeId out_type_id = ops::ClampTensorPromoteType(x_type_id, min_type_id, max_type_id, "ClampTensor");
+  const TypePtr out_type = TypeIdToType(out_type_id);
 
-  auto output = x;
-  if (!min_type_none) {
-    if (ib->GetDtype(x)->type_id() != ib->GetDtype(min)->type_id()) {
-      min = ib->Cast(min, ib->GetDtype(x)->type_id());
-    }
-    output = ib->Maximum(output, min);
+  auto align_to_out = [&](const NodePtr &node, TypeId cur_type_id) {
+    return (cur_type_id == out_type_id) ? node : ib->Cast(node, out_type);
+  };
+
+  auto output = align_to_out(x, x_type_id);
+  if (min_type_id != kMetaTypeNone) {
+    output = ib->Maximum(output, align_to_out(min, min_type_id));
   }
-
-  if (!max_type_none) {
-    if (ib->GetDtype(x)->type_id() != ib->GetDtype(max)->type_id()) {
-      max = ib->Cast(max, ib->GetDtype(x)->type_id());
-    }
-    output = ib->Minimum(output, max);
+  if (max_type_id != kMetaTypeNone) {
+    output = ib->Minimum(output, align_to_out(max, max_type_id));
   }
-
   return {output};
 });
 
 REG_FALLBACK_BUILDER("ClampScalar").SetBody(BODYFUNC(ib) {
   // clamp equation: output = minimum(maximum(x, min), max)
-  auto x = ib->GetInput(kIndex0);
-  auto min = ib->GetInput(kIndex1);
-  auto max = ib->GetInput(kIndex2);
+  // Output dtype promotion is shared with ClampScalarFuncImpl::InferType via
+  // ops::ClampScalarPromoteType.
+  const auto x = ib->GetInput(kIndex0);
+  const auto min = ib->GetInput(kIndex1);
+  const auto max = ib->GetInput(kIndex2);
 
-  auto min_type_none = ib->GetDtype(min)->isa<TypeNone>();
-  auto max_type_none = ib->GetDtype(max)->isa<TypeNone>();
+  const TypeId x_type_id = GetNodeTypeIdOrNone(ib, x);
+  const TypeId min_type_id = GetNodeTypeIdOrNone(ib, min);
+  const TypeId max_type_id = GetNodeTypeIdOrNone(ib, max);
+  const TypeId out_type_id = ops::ClampScalarPromoteType(x_type_id, min_type_id, max_type_id);
+  const TypePtr out_type = TypeIdToType(out_type_id);
 
-  auto output = x;
-  if (!min_type_none) {
-    min = ib->ScalarToTensor(min, ib->GetDtype(x));
-    output = ib->Maximum(output, min);
+  auto output = (x_type_id == out_type_id) ? x : ib->Cast(x, out_type);
+  if (min_type_id != kMetaTypeNone) {
+    output = ib->Maximum(output, ib->ScalarToTensor(min, out_type));
   }
-
-  if (!max_type_none) {
-    max = ib->ScalarToTensor(max, ib->GetDtype(x));
-    output = ib->Minimum(output, max);
+  if (max_type_id != kMetaTypeNone) {
+    output = ib->Minimum(output, ib->ScalarToTensor(max, out_type));
   }
-
   return {output};
 });
 
@@ -712,9 +724,10 @@ REG_FALLBACK_BUILDER("GroupNorm").SetBody(BODYFUNC(ib) {
   auto x_shape = x->shape();
   const int64_t batch = x_shape[0];
   const int64_t channel = x_shape[1];
-  const int64_t HxW = (x_shape.size() == kNumberTwo)
-                        ? 1
-                        : std::accumulate(x_shape.begin() + kIndex2, x_shape.end(), 1, std::multiplies<int64_t>());
+  const int64_t HxW =
+    (x_shape.size() == kNumberTwo)
+      ? 1
+      : std::accumulate(x_shape.begin() + kIndex2, x_shape.end(), static_cast<int64_t>(1), std::multiplies<int64_t>());
   const int64_t g = channel / num_groups;
 
   auto x_reshape = ib->Reshape(x, ShapeVector{batch, num_groups, g * HxW});
@@ -759,9 +772,10 @@ REG_FALLBACK_BUILDER("GroupNormGrad").SetBody(BODYFUNC(ib) {
   auto num_groups = GetValue<int64_t>(groups->BuildValue());
   const int64_t batch = x_shape[0];
   const int64_t channel = x_shape[1];
-  const int64_t HxW = (x_shape.size() == kNumber2)
-                        ? 1
-                        : std::accumulate(x_shape.begin() + kIndex2, x_shape.end(), 1, std::multiplies<int64_t>());
+  const int64_t HxW =
+    (x_shape.size() == kNumber2)
+      ? 1
+      : std::accumulate(x_shape.begin() + kIndex2, x_shape.end(), static_cast<int64_t>(1), std::multiplies<int64_t>());
   const int64_t g = channel / num_groups;
   auto ds = ib->ReduceSum(ib->Reshape(ib->Mul(dy, x), ShapeVector{batch, channel, HxW}), ShapeVector{kNumber2});
   auto db = ib->ReduceSum(ib->Reshape(dy, ShapeVector{batch, channel, HxW}), ShapeVector{kNumber2});

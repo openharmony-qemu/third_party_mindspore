@@ -27,13 +27,13 @@
 #include "tools/profiler/profiling.h"
 #include "tools/profiler/mstx/mstx_impl.h"
 #include "include/runtime/memory/mem_pool/mem_tracker.h"
-#include "include/common/utils/comm_manager.h"
+#include "include/utils/comm_manager.h"
 #include "plugin/ascend/res_manager/mem_manager/ascend_vmm_adapter.h"
 #include "plugin/ascend/res_manager/stream_manager/ascend_stream_manager.h"
 #include "utils/log_adapter.h"
 #include "utils/ms_context.h"
 #include "utils/ms_utils.h"
-#include "runtime/pipeline/pipeline.h"
+#include "include/runtime/pipeline/pipeline.h"
 #include "include/runtime/utils/runtime_conf/runtime_conf.h"
 #include "include/runtime/utils/runtime_conf/runtime_env.h"
 #include "utils/distributed_meta.h"
@@ -343,6 +343,11 @@ void DefaultEnhancedAscendMemoryPool::FreeTensorMem(const DeviceMemPtr &device_a
   DoFreeTensorMem(device_addr);
 }
 
+bool DefaultEnhancedAscendMemoryPool::IsNotEventUsedTensorMem(const DeviceMemPtr &device_addr) {
+  LockGuard lock(instance_->lock());
+  return instance_->IsNotEventUsedTensorMem(device_addr);
+}
+
 bool DefaultEnhancedAscendMemoryPool::DoFreeTensorMem(const DeviceMemPtr &device_addr) {
   void *enhanced_device_addr = device_addr;
   bool ret = instance_->DoFreeTensorMem(device_addr);
@@ -412,7 +417,10 @@ void DefaultEnhancedAscendMemoryPool::FreePartTensorMems(const std::vector<Devic
                                      ActualPeakStatistics(), TotalUsedMemStatistics(), mem_buf->stream_id_,
                                      is_persistent, is_small);
       } else {
-        MS_LOG(DEBUG) << "Find mem buf address: " << mem_buf->addr_ << " failed.";
+        MS_LOG(DEBUG) << "Mem buf address: " << mem_buf->addr_ << " has been freed, add to memory tracker.";
+        tracker::CALL_MEMORY_TRACKER(AllocMemBlock, mem_buf->addr_, mem_buf->size_, GetMemoryPoolType(),
+                                     ActualPeakStatistics(), TotalUsedMemStatistics(), mem_buf->stream_id_, false,
+                                     false);
       }
     }
   }
@@ -464,8 +472,38 @@ const std::pair<size_t, size_t> DefaultEnhancedAscendMemoryPool::FreeIdleMemsByE
   return {eager_free_size, real_free_size};
 }
 
+// Element in vector : <memory_stream_id, addr>
+bool DefaultEnhancedAscendMemoryPool::RecordEvent(
+  int64_t task_id_on_stream, uint32_t user_stream_id,
+  const std::vector<std::pair<uint32_t, DeviceMemPtr>> &memory_stream_addresses, const DeviceEventPtr &event) {
+  MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Record event for task id on stream : " << task_id_on_stream
+                                       << ", user stream id : " << user_stream_id << " event : " << event << ".";
+  LockGuard lock(instance_->lock());
+  for (auto &[memory_stream_id, addr] : memory_stream_addresses) {
+    auto &&it = instance_->addr_mem_buf_allocators().find(addr);
+    if (it != instance_->addr_mem_buf_allocators().end()) {
+      auto mem_buf = it->second.first;
+      if (mem_buf->IsEventNotUsed()) {
+        instance_->mem_stat_ptr()->used_by_event_size_ += mem_buf->size_;
+      }
+      (void)mem_buf->RecordEvent(task_id_on_stream, user_stream_id, event);
+      (void)instance_->stream_pair_mem_bufs()[std::make_pair(user_stream_id, memory_stream_id)].emplace(mem_buf);
+      MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY)
+        << "Record event for : " << mem_buf->ToJson() << ", memory_stream_id : " << memory_stream_id
+        << ", events : " << mem_buf->Events() << ".";
+    } else {
+      // Output of somas sub graph may be used by somas sub graph inner node, address may not be kept in mem pool.
+      MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Unknown address : " << addr << ".";
+    }
+  }
+  return true;
+}
+
 bool DefaultEnhancedAscendMemoryPool::WaitEvent(int64_t task_id_on_stream, uint32_t user_stream_id,
                                                 uint32_t memory_stream_id) {
+  MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Wait event for task id on stream : " << task_id_on_stream
+                                       << ", user stream id : " << user_stream_id
+                                       << ", memory stream id : " << memory_stream_id << ".";
   LockGuard lock(instance_->lock());
   auto key = std::make_pair(user_stream_id, memory_stream_id);
   auto iter = instance_->stream_pair_mem_bufs().find(key);
@@ -475,8 +513,9 @@ bool DefaultEnhancedAscendMemoryPool::WaitEvent(int64_t task_id_on_stream, uint3
 
   auto mem_bufs_ = iter->second;
   for (const auto &mem_buf : mem_bufs_) {
-    MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Wait event for : " << mem_buf->ToJson() << ".";
     mem_buf->WaitEvent(task_id_on_stream, user_stream_id);
+    MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Wait event for : " << mem_buf->ToJson()
+                                         << ", events : " << mem_buf->Events() << ".";
     // Remove event and try to free memory.
     if (mem_buf->IsEventNotUsed()) {
       instance_->mem_stat_ptr()->used_by_event_size_ -= mem_buf->size_;
@@ -493,6 +532,8 @@ bool DefaultEnhancedAscendMemoryPool::WaitEvent(int64_t task_id_on_stream, uint3
 }
 
 bool DefaultEnhancedAscendMemoryPool::WaitEvent(int64_t task_id_on_stream, uint32_t memory_stream_id) {
+  MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Wait event for task id on stream : " << task_id_on_stream
+                                       << ", memory stream id : " << memory_stream_id << ".";
   LockGuard lock(instance_->lock());
   for (auto &stream_pair_mem_bufs : instance_->stream_pair_mem_bufs()) {
     const auto &[user_stream, memory_stream] = stream_pair_mem_bufs.first;
@@ -501,8 +542,9 @@ bool DefaultEnhancedAscendMemoryPool::WaitEvent(int64_t task_id_on_stream, uint3
     }
     auto mem_bufs = stream_pair_mem_bufs.second;
     for (const auto &mem_buf : mem_bufs) {
-      MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Wait event for : " << mem_buf->ToJson() << ".";
       mem_buf->WaitEvent(task_id_on_stream, user_stream);
+      MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY)
+        << "Wait event for : " << mem_buf->ToJson() << ", events : " << mem_buf->Events() << ".";
       // Remove event and try to free memory.
       if (mem_buf->IsEventNotUsed()) {
         instance_->mem_stat_ptr()->used_by_event_size_ -= mem_buf->size_;
@@ -520,25 +562,9 @@ bool DefaultEnhancedAscendMemoryPool::WaitEvent(int64_t task_id_on_stream, uint3
 }
 
 bool DefaultEnhancedAscendMemoryPool::SyncAllEvents() {
-  LockGuard lock(instance_->lock());
-  if (stream_pair_mem_bufs().empty()) {
-    return false;
-  }
-
-  std::set<MemBuf *> carry_event_mem_bufs;
-  for (const auto &stream_pair_mem_buf : instance_->stream_pair_mem_bufs()) {
-    for (const auto &mem_buf : stream_pair_mem_buf.second) {
-      (void)carry_event_mem_bufs.emplace(mem_buf);
-    }
-  }
-  for (auto &mem_buf : carry_event_mem_bufs) {
-    if (mem_buf->SyncAllEvents() && mem_buf->status_ == DynamicMemBufStatus::kMemBufUsedByEvent) {
-      (void)DoFreeTensorMem(mem_buf->addr_);
-    }
-  }
-
-  instance_->stream_pair_mem_bufs().clear();
-  return true;
+  MS_VLOG(VL_RUNTIME_FRAMEWORK_MEMORY) << "Sync all events, stream_pair_addresses_ size : "
+                                       << instance_->stream_pair_mem_bufs().size() << ".";
+  return instance_->SyncAllEvents();
 }
 
 void DefaultEnhancedAscendMemoryPool::SetRankIdGetter(const std::function<size_t()> &rank_id_getter) {

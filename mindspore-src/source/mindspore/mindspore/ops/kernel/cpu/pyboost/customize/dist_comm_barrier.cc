@@ -19,9 +19,9 @@
 #include <utility>
 #include <string>
 #include "ir/tensor_new.h"
-#include "mindspore/ccsrc/pyboost/customize/op_common.h"
+#include "include/pynative/utils/pyboost/customize/op_common.h"
 #if defined(__linux__) && defined(WITH_BACKEND)
-#include "include/backend/distributed/collective/collective_manager.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 #include "utils/misc.h"
 #endif
 
@@ -31,7 +31,10 @@ namespace kernel {
 using device::CollectiveOpReduceType;
 #endif
 namespace pyboost {
-void DistCommBarrierCPUCustomize(const std::shared_ptr<OpRunner> &op, const StringImmPtr &group) {
+void DistCommBarrierCPUCustomize(const std::shared_ptr<OpRunner> &op, const StringImmPtr &group,
+                                 const BoolImmPtr &async_op) {
+  // CPU collective is blocking; async_op has no effect on this path.
+  (void)async_op;
 #if defined(__linux__) && defined(WITH_BACKEND)
   MS_LOG(DEBUG) << "Call start";
   const auto &group_str = GetValue<std::string>(group);

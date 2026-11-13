@@ -33,6 +33,7 @@
 #ifdef USE_GLOG
 #define GLOG_NO_ABBREVIATED_SEVERITIES
 #define google mindspore_private
+#define GLOG_USE_GLOG_EXPORT
 #include "glog/logging.h"
 #undef google
 #endif
@@ -201,6 +202,7 @@ enum SubModuleId : int {
   SM_TRACE,              // JIT trace
   SM_INTERNAL_KERNEL,    // internal kernel
   SM_EXTENSION,          // MindSpore Extension interfaces
+  SM_HYPER_OFFLOAD,      // Hyper Offload
   NUM_SUBMODUES,         // number of submodules
 };
 
@@ -277,11 +279,16 @@ enum VLogLevel : int {
   VL_SYMBOLIC_SHAPE = COMPONENT_START + (SM_SYMBOLIC_SHAPE - 1) * COMPONENT_RANGE,  // 32. symbolic shape
   VL_GRAPH_KERNEL = COMPONENT_START + (SM_GRAPH_KERNEL - 1) * COMPONENT_RANGE,      // 33. graph kernel fusion
 
+  VL_HYPER_OFFLOAD = COMPONENT_START + (SM_HYPER_OFFLOAD - 1) * COMPONENT_RANGE,  // 37. Hyper offload
+
   VL_USER_CUSTOM = NUM_ALIGN(COMPONENT_START + (NUM_SUBMODUES - 1) * COMPONENT_RANGE,
                              COMPONENT_START),  // start of user defined vlog level
   VL_DISP_VLOG_TAGS = VL_USER_CUSTOM,           // print already used vlog tags
   VL_CUSTOM_OP,                                 // index 20001
   VL_ACLNN_OP,                                  // index 20002
+  VL_HYPER_OFFLOAD_DEBUG,                       // Hyper offload debug log
+  VL_HYPER_OFFLOAD_INFO,                        // Hyper offload info log
+  VL_HYPER_OFFLOAD_WARNING,                     // Hyper offload warning log
 };
 
 /// \brief Get sub-module name by the module id.

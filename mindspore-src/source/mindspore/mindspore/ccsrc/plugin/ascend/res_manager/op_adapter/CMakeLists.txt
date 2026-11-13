@@ -1,4 +1,8 @@
 set(ADAPTER_PATH ${CMAKE_CURRENT_SOURCE_DIR})
+
+# avoid cpp error as CANN is deprecating current version of ops protos by Dec 2026
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-error=cpp")
+
 if(ENABLE_D OR ENABLE_ACL)
     set(op_proto_src_gen_script "${CMAKE_CURRENT_BINARY_DIR}/op_proto/generate_op_proto.cmake")
     file(WRITE ${op_proto_src_gen_script} ""
@@ -31,7 +35,7 @@ function(op_proto_generate path c_var op_proto_include_file)
 endfunction()
 
 if(ENABLE_D OR ENABLE_ACL)
-    set(OPS_INC_DIR ${ASCEND_PATH}/latest/opp/built-in/op_proto/inc/)
+    set(OPS_INC_DIR ${ASCEND_PATH}/opp/built-in/op_proto/inc/)
     file(GLOB_RECURSE CUSTOM_OPS_INC_LIST ${ADAPTER_PATH}/custom_op_proto/*.h)
     message("CANN ops include path: " ${OPS_INC_DIR})
     file(GLOB_RECURSE OPS_INC_LIST ${OPS_INC_DIR}/*.h)
@@ -49,6 +53,13 @@ if(ENABLE_D OR ENABLE_ACL)
     list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/experiment_ops.h")
     list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/flash_attention_score_proto.h")
     list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/flash_attention_score_grad_proto.h")
+    list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/ops_proto_cv.h")
+    list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/ops_proto_legacy.h")
+    list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/ops_proto_math.h")
+    list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/ops_proto_nn.h")
+    list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/ops_proto_transformer.h")
+    list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/ops_proto_hccl.h")
+    list(REMOVE_ITEM OPS_INC_LIST "${OPS_INC_DIR}/experiment_ops.h")
     #append custom op
     list(APPEND OPS_INC_LIST ${CUSTOM_OPS_INC_LIST})
     set(OPS_PROTO_OBJECTS)

@@ -1,16 +1,20 @@
-# Copyright 2020-2025 Huawei Technologies Co., Ltd
+# Copyright 2020-2026 Huawei Technologies Co., Ltd
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
-# http://www.apache.org/licenses/LICENSE-2.0
+#    http://www.apache.org/licenses/LICENSE-2.0
 #
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
+# The code implementation refers to the following files from pytorch:
+# - https://github.com/pytorch/pytorch/blob/v2.7.1/torch/nn/modules/module.py
+# Additional modifications are made by Huawei Technologies Co., Ltd in 2020-2026.
 # ============================================================================
 """cell"""
 from __future__ import absolute_import
@@ -34,39 +38,42 @@ from typing import (
     Iterator,
     Any,
     TypeVar,
-    Mapping
+    Mapping,
+    Union
 )
 
 import weakref
 import mindspore as ms
-import mindspore.ops as ops
 from mindspore._checkparam import args_type_check, check_hook_fn
-from mindspore.common.dynamic_shape._auto_dynamic import is_auto_dynamic, convert_inputs_to_dynamic
+from mindspore.graph.dynamic_shape._auto_dynamic import is_auto_dynamic, convert_inputs_to_dynamic
 from mindspore import log as logger
 from mindspore.common.hook_handle import HookHandle, _update_hook_version
-from mindspore import context
+from mindspore import context, ops
 from mindspore._c_expression import init_pipeline, update_func_graph_hyper_params, Cell_, FuncGraph, MixedPrecisionType
 from mindspore import _checkparam as Validator
 from mindspore.common import dtype as mstype
-from mindspore.common.api import _cell_graph_executor, _pynative_executor, _get_args_for_run, cells_compile_cache, \
-    _no_grad, _get_mutable_flags
-from mindspore.common.api import _convert_python_data
-from mindspore.common.api import _process_dyn_args, _generate_dyn_compile_args
+from mindspore.graph.api import _cell_graph_executor, _pynative_executor, cells_compile_cache, \
+    _get_mutable_flags
+from mindspore.graph.api import _convert_python_data
+from mindspore.graph.api import _process_dyn_args, _generate_dyn_compile_args
+from mindspore.graph.api import _register_parameter_forward_hook
+from mindspore.ops.functional_overload import empty_like
+from mindspore.graph.jit_config import _DEFAULT_JIT_CONFIG
 from mindspore.common.parameter import _Buffer, Parameter, ParameterTuple, _is_parameter_generated
 from mindspore.common.tensor import Tensor
 from mindspore.ops.primitive import Primitive
 from mindspore.ops.operations import _inner_ops as inner
 from mindspore.parallel.shard import Shard
 from mindspore.parallel._utils import _init_auto_parallel_context, _clear_auto_parallel_context
-from mindspore._check_jit_forbidden_api import jit_forbidden_register
+from mindspore.graph._utils.check_jit_forbidden_api import jit_forbidden_register
 from mindspore.common._register_for_recompute import recompute_registry
-from mindspore.common.jit_config import JitConfig
+from mindspore._c_expression import _cell_parse_to_args
 
 _global_buffer_registration_hooks: Dict[int, Callable] = OrderedDict()
 _EXTRA_STATE_KEY_SUFFIX = "_extra_state"
 
 
-class _IncompatibleKeys(namedtuple("IncompatibleKeys", ["missing_keys", "unexpected_keys"]),):
+class _IncompatibleKeys(namedtuple("IncompatibleKeys", ["missing_keys", "unexpected_keys"]), ):
     def __repr__(self):
         if not self.missing_keys and not self.unexpected_keys:
             return "<All keys matched successfully>"
@@ -75,7 +82,7 @@ class _IncompatibleKeys(namedtuple("IncompatibleKeys", ["missing_keys", "unexpec
     __str__ = __repr__
 
 
-def register_cell_buffer_registration_hook(hook: Callable[..., None],):
+def register_cell_buffer_registration_hook(hook: Callable[..., None], ):
     r"""Register a buffer registration hook common to all cells.
 
     .. warning ::
@@ -103,18 +110,19 @@ class Cell(Cell_):
     The basic building block of neural networks in MindSpore. The model or neural network layer should inherit this
     base class.
 
-    Layers in `mindspore.nn` are also the subclass of Cell, such as :class:`mindspore.nn.Conv2d`,
+    Layers in `mindspore.nn` are also the subclasses of Cell, such as :class:`mindspore.nn.Conv2d`,
     and :class:`mindspore.nn.ReLU`, etc. Cell will be compiled into a calculation
     graph in GRAPH_MODE (static graph mode) and used as the basic module of neural networks in
     PYNATIVE_MODE (dynamic graph mode).
 
     .. note::
-        Cell is the inference mode by default. For a class that inherits a Cell,
+        Cell is in the inference mode by default. For a class that inherits a Cell,
         if the training and inference have different structures, the subclass performs the inference branch by default.
         To set the training mode, refer to :func:`mindspore.nn.Cell.set_train` .
 
     .. warning::
-        In the subclass of Cell, it's not allowed to define a method named 'cast' and not allowed to define an attribute
+        In the subclass of Cell, it's not allowed to define
+        a method named 'cast' and not allowed to define an attribute
         named 'phase' or 'cells', otherwise, an error will be raised.
 
     Args:
@@ -122,7 +130,7 @@ class Cell(Cell_):
                       affects the names of parameters in the `Cell`. If set to ``True`` , the parameter name will be
                       automatically prefixed, otherwise not. In general, the backbone network should be set to
                       ``True`` , otherwise the duplicate name problem will appear. The cell to train the backbone
-                      network, such as optimizer and :class:`mindspore.nn.TrainOneStepCell`, should be set to
+                      network, such as an optimizer and :class:`mindspore.nn.TrainOneStepCell`, should be set to
                       ``False`` , otherwise the parameter name in backbone will be changed by mistake.
                       Default: ``True`` .
         flags (dict, optional): Network configuration information, currently it is used for the binding of network
@@ -227,6 +235,7 @@ class Cell(Cell_):
         super().__setattr__("_lazy_backward_hook", None)
         super().__setattr__("_lazy_forward_pre_hook_with_kwargs", None)
         super().__setattr__("_lazy_forward_hook_with_kwargs", None)
+        super().__setattr__("_lazy_forward_hook_always_called", None)
         super().__setattr__("_cell_backward_pre_hook", None)
         super().__setattr__("_cell_backward_hook", None)
         super().__setattr__("_is_recursion_hook", False)
@@ -236,7 +245,7 @@ class Cell(Cell_):
         super().__setattr__("_lazy_user_parameters", None)
         super().__setattr__("_dynamic_shape_inputs", None)
         super().__setattr__("_has_mutable_args_list", None)
-        super().__setattr__("_jit_config_dict", dict())
+        super().__setattr__("_jit_config_dict", {})
         super().__setattr__("grad_ops_label", False)
         super().__setattr__("_is_check_and_refresh", False)
         super().__setattr__("_amp_level", "")
@@ -245,6 +254,9 @@ class Cell(Cell_):
         super().__setattr__("_in_strategy", None)
         super().__setattr__("_out_strategy", None)
         super().__setattr__("has_bprop", False)
+        super().__setattr__("_saved_tensors_pack_hook", None)
+        super().__setattr__("_saved_tensors_unpack_hook", None)
+
         if hasattr(self, "bprop"):
             super().__setattr__("has_bprop", True)
 
@@ -315,7 +327,7 @@ class Cell(Cell_):
     def phase_cache(self):
         """phase_cache"""
         if self._phase_cache is None:
-            super().__setattr__("_phase_cache", dict())
+            super().__setattr__("_phase_cache", {})
         return self._phase_cache
 
     @property
@@ -359,6 +371,13 @@ class Cell(Cell_):
         if self._lazy_forward_hook_with_kwargs is None:
             super().__setattr__("_lazy_forward_hook_with_kwargs", OrderedDict())
         return self._lazy_forward_hook_with_kwargs
+
+    @property
+    def _forward_hook_always_called(self):
+        """_forward_hook_always_called"""
+        if self._lazy_forward_hook_always_called is None:
+            super().__setattr__("_lazy_forward_hook_always_called", OrderedDict())
+        return self._lazy_forward_hook_always_called
 
     @property
     def _user_parameters(self):
@@ -767,8 +786,8 @@ class Cell(Cell_):
         r"""Return an iterator over cell buffers, yielding both the name of the buffer as well as the buffer itself.
 
         Args:
-            prefix (str, optional): prefix to prepend to all buffer names. Default ``""``.
-            recurse (bool, optional): if ``True`` , then yields buffers of this cell
+            prefix (str, optional): Prefix to prepend to all buffer names. Default ``""``.
+            recurse (bool, optional): If ``True`` , then yields buffers of this cell
                 and all sub cells. Otherwise, yields only buffers that
                 are direct members of this cell. Default ``True``.
             remove_duplicate (bool, optional): Whether to remove the duplicated buffers in the result. Default ``True``.
@@ -1015,7 +1034,7 @@ class Cell(Cell_):
             # while deepcopy a cell instance, the copied cell instance can't be added to cells_compile_cache
             # here using pop(id(self), None) to avoid KeyError exception
             cells_compile_cache.pop(id(self), None)
-        if hasattr(self, "compile_cache") and self.compile_cache:
+        if getattr(self, "compile_cache", False):
             _cell_graph_executor.del_net_res(self, self.compile_cache)
         Cell.total_instance_count -= 1
         Cell.global_cells.pop(self, None)
@@ -1039,7 +1058,7 @@ class Cell(Cell_):
         .. warning::
             This interface will be deprecated in future versions.
         """
-        logger.warning(f"'cast_inputs' will be deprecated in future versions.")
+        logger.warning("'cast_inputs' will be deprecated in future versions.")
 
     def run_construct(self, cast_inputs, kwargs):
         """
@@ -1062,33 +1081,63 @@ class Cell(Cell_):
 
     def _run_construct(self, *args, **kwargs):
         """Run the construct function"""
-        if self._forward_pre_hook:
-            args, kwargs = self._run_forward_pre_hook(args, kwargs)
+        called_always_called_forward_hook = set()
+        output = None
 
-        if self._backward_hook:
-            args = self._cell_backward_hook(args)
+        def _run_construct_inner():
+            nonlocal args, kwargs, output
+            if self._forward_pre_hook:
+                args, kwargs = self._run_forward_pre_hook(args, kwargs)
 
-        if self._shard_fn is not None:
-            output = self._shard_fn(*args, **kwargs)
-        elif _pynative_executor.requires_grad():
-            if self._recompute_cell is not None:
-                output = self._recompute_cell(*args, **kwargs)
-            elif self.has_bprop:
-                output = self._call_custom_bprop(*args, **kwargs)
+            if self._backward_hook:
+                args = self._cell_backward_hook(args)
+
+            if self._shard_fn is not None:
+                output = self._shard_fn(*args, **kwargs)
+            elif _pynative_executor.requires_grad():
+                if self._saved_tensors_pack_hook is not None:
+                    with ms.saved_tensors_hooks(self._saved_tensors_pack_hook, self._saved_tensors_unpack_hook):
+                        output = self._run_grad_construct(*args, **kwargs)
+                else:
+                    output = self._run_grad_construct(*args, **kwargs)
             else:
                 output = self.construct(*args, **kwargs)
+
+            if self._forward_hook:
+                output = self._run_forward_hook(args, kwargs, output, called_always_called_forward_hook)
+
+            if self._backward_hook:
+                output = self._cell_backward_hook(output)
+
+            if self._backward_pre_hook:
+                output = self._cell_backward_pre_hook(output)
+            return output
+
+        try:
+            return _run_construct_inner()
+        except Exception:
+            for hook_id, hook_fn in self._forward_hook.items():
+                if hook_id in self._forward_hook_always_called and hook_id not in called_always_called_forward_hook:
+                    try:
+                        if hook_id in self._forward_hook_with_kwargs:
+                            ret = hook_fn(self, args, kwargs, output)
+                        else:
+                            ret = hook_fn(self, args, output)
+                        if ret is not None:
+                            output = ret
+                    except Exception as e:  # pylint: disable=broad-exception-caught
+                        warnings.warn("cell forward hook with ``always_call=True`` raised an exception that was "
+                                      f"silenced because another error was already raised in forward: {str(e)}")
+                        continue
+            raise
+
+    def _run_grad_construct(self, *args, **kwargs):
+        if self._recompute_cell is not None:
+            output = self._recompute_cell(*args, **kwargs)
+        elif self.has_bprop:
+            output = self._call_custom_bprop(*args, **kwargs)
         else:
             output = self.construct(*args, **kwargs)
-
-        if self._forward_hook:
-            output = self._run_forward_hook(args, kwargs, output)
-
-        if self._backward_hook:
-            output = self._cell_backward_hook(output)
-
-        if self._backward_pre_hook:
-            output = self._cell_backward_pre_hook(output)
-
         return output
 
     def _check_construct_args(self, *args):
@@ -1116,14 +1165,14 @@ class Cell(Cell_):
         if len(args) > positional_args + default_args:
             construct_inputs_names = self.construct.__code__.co_varnames
             if 'self' not in construct_inputs_names:
-                raise TypeError(f"For 'Cell', the method 'construct' must have parameter 'self'. ")
+                raise TypeError("For 'Cell', the method 'construct' must have parameter 'self'. ")
 
             raise TypeError(f"For 'Cell', the function construct requires {positional_args} positional argument and "
                             f"{default_args} default argument, total {positional_args + default_args}, "
                             f"but got {len(args)}.")
 
     def _get_prims_recursively(self):
-        all_prims = list()
+        all_prims = []
         for _, value in self._primitives.items():
             if value:
                 all_prims.append(value)
@@ -1163,16 +1212,18 @@ class Cell(Cell_):
 
         Args:
             backward_prefetch(Union[str, int], optional): The timing for prefetching activations in advance in backward
-                                                          pass. Default: ``"Auto"``. If set it to ``"Auto"``, framework
+                                                          pass. Default: ``"Auto"``.
+                                                          If it is set to ``"Auto"``, framework
                                                           will start to prefetch activations one operator in advance.
-                                                          If set it to a positive int value, framework will start to
+                                                          If it is set to a positive int value,
+                                                          framework will start to
                                                           prefetch activations ``backward_prefetch`` operators in
                                                           advance, such as 1, 20, 100.
         Examples:
             >>> import mindspore.nn as nn
             >>> from mindspore import ops
             >>> from mindspore.common import Tensor, Parameter
-            >>> from mindspore.common.lazy_inline import lazy_inline
+            >>> from mindspore.graph.lazy_inline import lazy_inline
             >>>
             >>> class Block(nn.Cell):
             ...     def __init__(self):
@@ -1293,17 +1344,17 @@ class Cell(Cell_):
 
         if self._in_strategy is not None:  # pylint: disable=E0203
             msg = (
-                "For '%s', 'Shard' has been configured more than once. "
-                "The existing in_strategy is %s and the existing out_strategy is %s. "
-                "The new in_strategy %s and out_strategy %s may not take effect. "
-                "It is recommended to configure 'Shard' only once."
-            ) % (
-                self._cell_tag,
-                self._in_strategy,  # pylint: disable=E0203
-                self._out_strategy,  # pylint: disable=E0203
-                shard_fn.in_strategy,
-                shard_fn.out_strategy,
-            )
+                      "For '%s', 'Shard' has been configured more than once. "
+                      "The existing in_strategy is %s and the existing out_strategy is %s. "
+                      "The new in_strategy %s and out_strategy %s may not take effect. "
+                      "It is recommended to configure 'Shard' only once."
+                  ) % (
+                      self._cell_tag,
+                      self._in_strategy,  # pylint: disable=E0203
+                      self._out_strategy,  # pylint: disable=E0203
+                      shard_fn.in_strategy,
+                      shard_fn.out_strategy,
+                  )
             logger.warning(msg)
         self._in_strategy = shard_fn.in_strategy
         self._out_strategy = shard_fn.out_strategy
@@ -1328,11 +1379,11 @@ class Cell(Cell_):
         if not hasattr(self, "phase"):
             return False, None
         if (self.phase == "prefill" or self.phase == 'increment') and self.phase in self.phase_cache:
-            new_args = _get_args_for_run(self, args, kwargs, self._has_mutable_args_list, True)
-            if self.jit_config_dict:
-                jit_config_dict = self.jit_config_dict
-            else:
-                jit_config_dict = JitConfig().jit_config_dict
+            mutable_flags = list(self._has_mutable_args_list) if self._has_mutable_args_list else []
+            sequence_modified_list = self.sequence_modified if self.sequence_modified else []
+            new_args = _cell_graph_executor._graph_executor.get_args_for_run(
+                self, args, kwargs, mutable_flags, sequence_modified_list, True, True)
+            jit_config_dict = self.jit_config_dict or _DEFAULT_JIT_CONFIG
             _cell_graph_executor._graph_executor.set_jit_config(jit_config_dict)
             res = _cell_graph_executor._graph_executor(tuple(new_args), self.phase_cache[self.phase])
             res = _convert_python_data(res)
@@ -1379,7 +1430,7 @@ class Cell(Cell_):
         self._call_pre_process(*args, **kwargs)
 
         if not (self._forward_pre_hook or self._forward_hook or self._backward_pre_hook or self._backward_hook or
-                self._shard_fn or self._recompute_cell or self.has_bprop):
+                self._shard_fn or self._recompute_cell or self.has_bprop or self._saved_tensors_pack_hook):
             output = self.construct(*args, **kwargs)
         else:
             output = self._run_construct(*args, **kwargs)
@@ -1421,13 +1472,20 @@ class Cell(Cell_):
         """
         Call custom bprop for cell bprop.
         """
+        from mindspore.graph.api import _no_grad
+
         with _no_grad():
             output = self.construct(*args, **kwargs)
+        if self.construct.__defaults__ or self.construct.__kwdefaults__:
+            bound_arguments = self._construct_sig.bind(*args, **kwargs)
+            bound_arguments.apply_defaults()
+            args = bound_arguments.args
+            kwargs = bound_arguments.kwargs
         return _pynative_executor.call_custom_bprop(self, output, *args, **kwargs)
 
     def _add_attr(self, name, value):
         if name and name[:2] != '__' and name not in Cell.IGNORE_LIST:
-            super(Cell, self)._add_attr(name, value)
+            super()._add_attr(name, value)
 
     def _set_attr_for_param_or_param_tuple(self, name, value):
         """Set attr for param and tensor."""
@@ -1575,16 +1633,16 @@ class Cell(Cell_):
 
     def set_inputs(self, *inputs, **kwargs):
         """
-        Save set inputs for computation graph. The number of inputs should be the same with that of the datasets. When
+        Save set inputs for computation graph. The number of inputs should be the same as that of the datasets. When
         using Model for dynamic shape, please make sure that all networks and loss functions passed to the Model are
-        configured with set_inputs. The shape of input Tensor can be either dynamic or static.
+        configured using set_inputs. The shape of input Tensor can be either dynamic or static.
 
         .. note::
-            There are two mode:
+            There are two modes:
 
-            - Full mode: arguments will be used as all compile inputs for graph-compiling.
+            - Full mode: arguments will be used as all compilation inputs for graph compilation.
             - Incremental mode: arguments will set to some of the Cell inputs, which will be substituted into the input
-              at the corresponding position for graph-compiling.
+              at the corresponding position for graph compilation.
 
             Only one of inputs or kwargs can be set. Inputs for full mode and kwargs for incremental mode.
 
@@ -1619,8 +1677,8 @@ class Cell(Cell_):
             >>> output = net2(input)
         """
         if self.grad_ops_label:
-            logger.warning(f'For Cell, set_inputs must be set before the gradient function of the network is '
-                           f'generated.')
+            logger.warning('For Cell, set_inputs must be set before the gradient function of the network is '
+                           'generated.')
         if kwargs and inputs:
             raise ValueError('For Cell, set_inputs should only set inputs or kwargs(inputs: %s, kwargs: %s)!'
                              % (inputs, kwargs))
@@ -1628,7 +1686,7 @@ class Cell(Cell_):
         if not kwargs:
             self._dynamic_shape_inputs = inputs
             if context._get_mode() == context.PYNATIVE_MODE:
-                _pynative_executor.set_dynamic_input(self, *self._dynamic_shape_inputs)
+                _pynative_executor.set_dynamic_input(self)
             else:
                 self._check_construct_args(*inputs)
         else:
@@ -1636,7 +1694,7 @@ class Cell(Cell_):
 
     def get_inputs(self):
         """
-        Returns the dynamic_inputs of a cell object in one network.
+        Returns the dynamic_inputs of a cell object within a network.
 
         Returns:
             inputs (tuple), Inputs of the Cell object.
@@ -1704,7 +1762,7 @@ class Cell(Cell_):
             compile_args = _generate_dyn_compile_args(args, self._dynamic_shape_inputs)
             _cell_graph_executor._graph_executor.check_argument_consistency(compile_args, args, "set_inputs")
             self._check_parameter_consistency(compile_args, args)
-            Validator.check_symbolic_shape(compile_args, args)
+            _cell_graph_executor._graph_executor.check_symbolic_shape(compile_args, args)
             return compile_args
         return args
 
@@ -1719,6 +1777,7 @@ class Cell(Cell_):
         _init_auto_parallel_context(self)
         compile_args = self._get_compile_args(args)
         self._has_mutable_args_list = _get_mutable_flags(compile_args)
+        self.sequence_modified = []
         _cell_graph_executor.set_real_args(args, kwargs)
         _cell_graph_executor.compile(self, *compile_args, phase=self.phase,
                                      jit_config_dict=self._jit_config_dict, **kwargs)
@@ -1739,18 +1798,16 @@ class Cell(Cell_):
             Object, the result of executing.
         """
         self.compile(*args, **kwargs)
-        new_args = _get_args_for_run(self, args, kwargs, self._has_mutable_args_list, False)
-        if self.jit_config_dict:
-            jit_config_dict = self.jit_config_dict
-        else:
-            jit_config_dict = JitConfig().jit_config_dict
+        mutable_flags = list(self._has_mutable_args_list) if self._has_mutable_args_list else []
+        sequence_modified_list = self.sequence_modified if self.sequence_modified else []
+        new_args = _cell_graph_executor._graph_executor.get_args_for_run(
+            self, args, kwargs, mutable_flags, sequence_modified_list, False, False)
+        jit_config_dict = getattr(self, "jit_config_dict", None) or _DEFAULT_JIT_CONFIG
         _cell_graph_executor._graph_executor.set_jit_config(jit_config_dict)
         return _cell_graph_executor(self, *new_args, phase=self.phase)
 
     def insert_param_to_cell(self, param_name, param, check_name_contain_dot=True):
         """
-        Adds a parameter to the current cell.
-
         Inserts a parameter with given name to the cell. The method is currently used in
         `mindspore.nn.Cell.__setattr__`.
 
@@ -1781,11 +1838,11 @@ class Cell(Cell_):
             Parameter(name=bias, shape=(3,), dtype=Int64, requires_grad=True)
         """
         if not param_name:
-            raise KeyError(f"For 'insert_param_to_cell', the argument 'param_name' should not be None.")
+            raise KeyError("For 'insert_param_to_cell', the argument 'param_name' should not be None.")
         if check_name_contain_dot and '.' in param_name:
-            raise KeyError(f"For 'insert_param_to_cell', the argument 'param_name' should not contain'.' ")
+            raise KeyError("For 'insert_param_to_cell', the argument 'param_name' should not contain'.' ")
         if '_params' not in self.__dict__:
-            raise AttributeError(f"For 'insert_param_to_cell', please call Cell.__init__() firstly.")
+            raise AttributeError("For 'insert_param_to_cell', please call Cell.__init__() firstly.")
         if hasattr(self, param_name) and param_name not in self._params:
             raise KeyError(f"For 'insert_param_to_cell', the {param_name} parameter already exists in the network."
                            f"Cannot insert another parameter with the same name.")
@@ -1825,7 +1882,7 @@ class Cell(Cell_):
             raise TypeError(f"For 'insert_child_to_cell', the type of parameter 'child_name' must be str, "
                             f"but got {type(child_name)}.")
         if not child_name or '.' in child_name:
-            raise KeyError(f"For 'insert_child_to_cell', the parameter 'child_name' can not be None and "
+            raise KeyError("For 'insert_child_to_cell', the parameter 'child_name' can not be None and "
                            "can not contain '.' ")
         if hasattr(self, child_name) and child_name not in self._cells:
             raise KeyError(f"For 'insert_child_to_cell', the {child_name} child cell already exists in the network."
@@ -1858,7 +1915,7 @@ class Cell(Cell_):
         .. warning::
             This interface will be deprecated in future versions.
         """
-        logger.warning(f"'remove_redundant_parameters' will be deprecated in future versions.")
+        logger.warning("'remove_redundant_parameters' will be deprecated in future versions.")
 
     def _get_cell_parallel_mode(self):
         """Determine whether the current cell is in parallel mode."""
@@ -1874,11 +1931,11 @@ class Cell(Cell_):
         Initialize all parameters and replace the original saved parameters in cell.
 
         Note:
-            trainable_params() and other similar interfaces may return different parameter instance after
+            trainable_params() and other similar interfaces may return different parameter instances after
             `init_parameters_data`. It is not recommended to save these results.
 
         Args:
-            auto_parallel_mode (bool): If running in auto_parallel_mode. Default: ``False`` .
+            auto_parallel_mode (bool): Whether running in auto_parallel_mode. Default: ``False`` .
 
         Returns:
             Dict[Parameter, Parameter], returns a dict of original parameter and replaced parameter.
@@ -1902,7 +1959,7 @@ class Cell(Cell_):
              Parameter (name=dense.bias, shape=(2,), dtype=Float32, requires_grad=True):
              Parameter (name=dense.bias, shape=(2,), dtype=Float32, requires_grad=True)}
         """
-        replace = dict()
+        replace = {}
 
         def _updata(param):
             if param in replace:
@@ -2220,8 +2277,7 @@ class Cell(Cell_):
                 cells_name_prefix = name
                 if name_prefix:
                     cells_name_prefix = name_prefix + '.' + cells_name_prefix
-                for ele in cell.cells_and_names(t_cells, cells_name_prefix):
-                    yield ele
+                yield from cell.cells_and_names(t_cells, cells_name_prefix)
 
     def cells(self):
         """
@@ -2359,6 +2415,164 @@ class Cell(Cell_):
         fn(self)
         return self
 
+    @jit_forbidden_register
+    def _apply(self, fn, recurse=True):
+        r"""
+        Core recursion engine: apply fn to every Parameter / Buffer of self and
+        (optionally) all subcells.
+
+        Strategy routing:
+
+        - **swap_tensors**: fn output is a traceable Tensor wrapper subclass
+          with __tensor_flatten__ / __tensor_unflatten__ protocol.
+          Wraps as Parameter and swaps with the original via ``swap_tensors``.
+        - **.data=**: fn output is a plain Tensor. Assigns to ``param.data``;
+          the Parameter object identity is preserved.
+
+        Args:
+            fn (function): function applied to each Parameter and Buffer; takes
+                a Tensor and returns a Tensor.
+            recurse (bool, optional): whether to recurse into ``self.cells()``.
+                Default: ``True``.
+
+        Returns:
+            Cell: self.
+
+        Note:
+            - fn is invoked inside ``_no_grad()`` context.
+            - Buffers are directly replaced in ``self._buffers`` dict;
+              external references to buffers are not preserved.
+            - Shared parameters (same Parameter object in multiple submodules)
+              are not deduplicated — fn is applied multiple times.
+        """
+        from mindspore.graph.api import _no_grad
+        from mindspore.common.tensor import swap_tensors
+
+        if recurse:
+            for cell in self.cells():
+                if cell is not None and cell is not self:
+                    cell._apply(fn)  # pylint: disable=W0212
+
+        for key, param in self._params.items():
+            if param is None:
+                continue
+
+            with _no_grad():
+                param_applied = fn(param)
+
+            if _is_traceable_tensor_subclass(param_applied):
+                try:
+                    wrapped = Parameter(param_applied, requires_grad=param.requires_grad)
+                    swap_tensors(param, wrapped)
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Cell._apply(): Couldn't swap {type(self).__name__}.{key}"
+                    ) from exc
+            else:
+                param.data = param_applied
+
+        for key, buf in self._buffers.items():
+            if buf is not None:
+                self._buffers[key] = fn(buf)
+
+        return self
+
+    @jit_forbidden_register
+    def to(self, *args, **kwargs):
+        r"""
+        Move and/or cast the parameters and buffers of this Cell (and all subcells).
+
+        Supported calling forms:
+
+        - to(device=None, dtype=None, non_blocking=False)
+        - to(dtype, non_blocking=False)
+        - to(tensor, non_blocking=False)
+
+        Args:
+            device (str, optional): Target device, e.g. ``"Ascend"``, ``"CPU"``
+                or ``"meta"``. An invalid or unavailable ``device`` (e.g.
+                ``"Ascend"`` on a CPU-only build) raises at the underlying op
+                level. Default: ``None``.
+            dtype (mindspore.dtype, optional): Target dtype. Must be floating
+                point or complex; integral/bool dtypes raise ``TypeError``.
+                Integral parameters and buffers are not cast (``device`` still applies).
+                Default: ``None``.
+            tensor (Tensor, optional): When given, device and dtype are taken
+                from this Tensor; its data is not copied. Default: ``None``.
+            non_blocking (bool, optional): If ``True``, the copy is performed
+                asynchronously with respect to the host where possible (e.g.
+                host-to-device transfers from pinned memory may overlap with
+                computation); if ``False``, the call blocks until the copy
+                completes. Default: ``False``.
+
+        Returns:
+            Cell, the cell itself.
+
+        Raises:
+            TypeError: ``dtype`` is not floating/complex, or arguments don't match
+                any of the 3 overloads.
+            RuntimeError: Source tensor is on meta device and target is real;
+                includes hint to use :func:`mindspore.nn.Cell.to_empty` instead.
+
+        Note:
+            - External references to ``Parameter`` objects (e.g. optimizer
+              ``param_groups``) transparently see the new data/device.
+            - Complex dtypes issue a ``UserWarning`` about experimental status.
+            - Must be called outside of :func:`mindspore.nn.Cell.construct`.
+
+        Examples:
+            >>> import mindspore as ms
+            >>> import mindspore.nn as nn
+            >>> net = nn.Dense(4, 4)
+            >>> net.to(device="CPU", dtype=ms.float16)
+        """
+        device, dtype, non_blocking = _cell_parse_to_args(*args, **kwargs)
+
+        if dtype is not None:
+            _validate_to_dtype(dtype)
+
+        def convert(tensor):
+            target_dtype = dtype if _is_float_or_complex(tensor.dtype) else None
+            if tensor.is_meta and device is not None and not str(device).startswith("meta"):
+                raise RuntimeError(
+                    "Cannot copy from tensor which is on meta device. "
+                    "Please use Cell.to_empty() instead of Cell.to() "
+                    "when moving module from meta to a different device."
+                )
+            return tensor.to(device=device, dtype=target_dtype, non_blocking=non_blocking)
+
+        return self._apply(convert)
+
+    @jit_forbidden_register
+    def to_empty(self, *, device=None, recurse=True):
+        r"""
+        Reallocate uninitialized storage for each ``Parameter`` and ``Buffer`` on target device.
+
+        Unlike :func:`mindspore.nn.Cell.to`, this method does not read source
+        tensor data, so it can process tensors on the meta device. Main use case:
+        initialize a model on the meta device, then allocate storage on a real device.
+
+        Keyword Args:
+            device (str, optional): Target device. ``None`` uses the current
+                :func:`mindspore.set_device` setting. Default: ``None``.
+            recurse (bool, optional): Whether to recursively apply to subcells.
+                Default: ``True``.
+
+        Returns:
+            Cell, the cell itself.
+
+        Examples:
+            >>> import mindspore as ms
+            >>> import mindspore.nn as nn
+            >>> with ms.DeviceCtx("meta"):
+            ...     model = nn.Dense(1024, 1024)      # parameters on meta, zero memory
+            >>> model.to_empty(device="Ascend")       # allocate uninitialized storage on Ascend
+            >>> # then load_state_dict or init_weights to fill with actual data
+        """
+        def fn(tensor):
+            return empty_like(tensor, device=device)
+        return self._apply(fn, recurse=recurse)
+
     def add_flags(self, **flags):
         """
         Add customized attributes for cell.
@@ -2367,7 +2581,7 @@ class Cell(Cell_):
 
         Args:
             flags (dict): Network configuration information, currently it is used for the binding of network and
-                dataset. Users can also customize network attributes by this parameter.
+                dataset. Users can also customize network attributes using this parameter.
 
         Examples:
             >>> import mindspore as ms
@@ -2399,7 +2613,7 @@ class Cell(Cell_):
 
         Args:
             flags (dict): Network configuration information, currently it is used for the binding of network and
-                dataset. Users can also customize network attributes by this parameter.
+                dataset. Users can also customize network attributes using this parameter.
 
         Examples:
             >>> import mindspore as ms
@@ -2454,13 +2668,13 @@ class Cell(Cell_):
 
     def to_float(self, dst_type):
         """
-        Add cast on all inputs of cell and child cells to run with certain float type.
+        Add cast on all inputs of cell and child cells to run with a certain float type.
 
         If `dst_type` is `mindspore.dtype.float16`, all the inputs of Cell, including input, Parameter and Tensor, will
         be cast to float16. Please refer to the usage in source code of :func:`mindspore.amp.build_train_network`.
 
         Note:
-            Multiple calls will overwrite.
+            Multiple calls will overwrite previous settings.
 
         Args:
             dst_type (:class:`mindspore.dtype`): Transfer cell to run with dst_type.
@@ -2499,7 +2713,7 @@ class Cell(Cell_):
         accelerate the algorithm in the algorithm library.
 
         If `boost_type` is not in the algorithm library, please view the algorithm in the algorithm library through
-        `algorithm library <https://gitee.com/mindspore/mindspore/tree/master/mindspore/python/mindspore/boost>`_.
+        `algorithm library <https://atomgit.com/mindspore/mindspore/tree/master/mindspore/python/mindspore/boost>`_.
 
         Note:
             Some acceleration algorithms may affect the accuracy of the network, please choose carefully.
@@ -2603,7 +2817,7 @@ class Cell(Cell_):
             self._jit_config_dict = jit_config.jit_config_dict
 
     @jit_forbidden_register
-    def register_forward_pre_hook(self, hook_fn, with_kwargs=False):
+    def register_forward_pre_hook(self, hook_fn, *, prepend=False, with_kwargs=False):
         """
         Register forward pre hook function for Cell object.
 
@@ -2611,7 +2825,7 @@ class Cell(Cell_):
 
         The hook function should be one of the following signatures:
 
-        - `hook_fn(cell, args) -> None or new_args` , when `with_kwargs` is ``Flase`` .
+        - `hook_fn(cell, args) -> None or new_args` , when `with_kwargs` is ``False`` .
         - `hook_fn(cell, args, kwargs) -> None or (new_args, new_kwargs)` , when `with_kwargs` is ``True`` .
 
         where:
@@ -2622,16 +2836,21 @@ class Cell(Cell_):
           `with_kwargs` is ``True`` .
 
         Note:
-            - The `hook_fn` can modify the forward inputs by returning new inputs. If `with_kwargs` is ``Flase`` , a
-              single value (whick will be wrapped into a tuple unless already a tuple) or a tuple of args should be
+            - The `hook_fn` can modify the forward inputs by returning new inputs. If `with_kwargs` is ``False`` , a
+              single value (which will be wrapped into a tuple unless already a tuple) or a tuple of args should be
               returned. If `with_kwargs` is ``True`` , both `args` and `kwargs` should be returned.
-            - In order to prevent running failed when switching to graph mode, it is not recommended to call it in the
+            - In order to prevent running failures when switching to graph mode,
+              it is not recommended to call it in the
               `construct` function of Cell object.
             - In the pynative mode, if this method is called inside the `construct` function of the Cell object, a
-              `hook_fn` will be added at each run time of Cell object.
+              `hook_fn` will be added at each runtime of Cell object.
 
         Args:
-            hook_fn (function): Python function. Forward pre hook function.
+            hook_fn (function): Forward pre hook function.
+
+        Keyword Args:
+            prepend (bool, optional): Whether to insert this hook before existing forward pre-hooks.
+                Default: ``False`` .
             with_kwargs (bool, optional): Specifies whether hook_fn will be passed the kwargs given to the `construct`
                 function. Default: ``False`` .
 
@@ -2675,6 +2894,8 @@ class Cell(Cell_):
         check_hook_fn(hook_fn)
         handle = HookHandle(self._forward_pre_hook, extra_dict=self._forward_pre_hook_with_kwargs)
         self._forward_pre_hook[handle.handle_id] = hook_fn
+        if prepend:
+            self._forward_pre_hook.move_to_end(handle.handle_id, last=False)
         if with_kwargs:
             self._forward_pre_hook_with_kwargs[handle.handle_id] = True
         _update_hook_version()
@@ -2733,7 +2954,7 @@ class Cell(Cell_):
         return forward_pre_hook_inputs
 
     @jit_forbidden_register
-    def register_forward_hook(self, hook_fn, with_kwargs=False):
+    def register_forward_hook(self, hook_fn, *, prepend=False, with_kwargs=False, always_call=False):
         """
         Register forward hook function for Cell object.
 
@@ -2754,15 +2975,25 @@ class Cell(Cell_):
 
         Note:
             - The `hook_fn` can modify the forward outputs by returning new outputs.
-            - In order to prevent running failed when switching to graph mode, it is not recommended to call it in the
+            - In order to prevent running failures when switching to graph mode,
+              it is not recommended to call it in the
               `construct` function of Cell object.
             - In the pynative mode, if this method is called inside the `construct` function of the Cell object, a
-              `hook_fn` will be added at each run time of Cell object.
+              `hook_fn` will be added at each runtime of Cell object.
 
         Args:
             hook_fn (function): Python function. Forward hook function.
+
+        Keyword Args:
+            prepend (bool, optional): Whether to insert this hook before existing forward hooks.
+                Default: ``False`` .
             with_kwargs (bool, optional): Specifies whether hook_fn will be passed the kwargs given to the `construct`
                 function. Default: ``False`` .
+            always_call (bool, optional): If ``True``, the hook will still be called when an exception is raised
+                during the forward execution of the Cell. The original exception will still be raised. If the hook
+                itself raises an exception while another exception is already being handled, the hook exception will
+                be silenced and a warning will be emitted. Default: ``False`` .
+
 
         Returns:
             A handle corresponding to the `hook_fn` . The handle can be used to remove the added `hook_fn` by calling
@@ -2806,10 +3037,15 @@ class Cell(Cell_):
         if self.has_bprop:
             return HookHandle()
         check_hook_fn(hook_fn)
-        handle = HookHandle(self._forward_hook, extra_dict=self._forward_hook_with_kwargs)
+        handle = HookHandle(self._forward_hook,
+                            extra_dict=[self._forward_hook_with_kwargs, self._forward_hook_always_called])
         self._forward_hook[handle.handle_id] = hook_fn
+        if prepend:
+            self._forward_hook.move_to_end(handle.handle_id, last=False)
         if with_kwargs:
             self._forward_hook_with_kwargs[handle.handle_id] = True
+        if always_call:
+            self._forward_hook_always_called[handle.handle_id] = True
         _update_hook_version()
         return handle
 
@@ -2843,11 +3079,13 @@ class Cell(Cell_):
         return forward_hook_output
 
     @jit_forbidden_register
-    def _run_forward_hook(self, args, kwargs, output):
+    def _run_forward_hook(self, args, kwargs, output, called_always_called_hook_set):
         """
         Running forward hook function registered on Cell object.
         """
         for hook_id, hook_fn in self._forward_hook.items():
+            if hook_id in self._forward_hook_always_called:
+                called_always_called_hook_set.add(hook_id)
             if hook_id in self._forward_hook_with_kwargs:
                 ret = hook_fn(self, args, kwargs, output)
             else:
@@ -2866,11 +3104,12 @@ class Cell(Cell_):
               `cell` is the Cell object. `grad_output` is the gradient passed to the Cell.
             - The 'hook_fn' should have the following signature:
               hook_fn(cell, grad_output) -> New grad_output gradient or None.
-            - The 'hook_fn' is executed in the python environment. In order to prevent running failed when switching to
+            - The 'hook_fn' is executed in the python environment.
+              In order to prevent running failures when switching to
               graph mode, it is not recommended to write it in the `construct` function of Cell object.
             - In the pynative
               mode, if the `register_backward_pre_hook` function is called in the `construct` function of the Cell
-              object, a hook function will be added at each run time of Cell object.
+              object, a hook function will be added at each runtime of Cell object.
 
         Args:
             hook_fn (function): Python function. Backward pre hook function.
@@ -2929,8 +3168,8 @@ class Cell(Cell_):
         if you need to store extra state.
 
         Note that extra state should be picklable to ensure working serialization
-        of the state_dict. Only provide backwards compatibility guarantees
-        for serializing tensors; other objects may break backwards compatibility if
+        of the state_dict. Only provide backward compatibility guarantees
+        for serializing tensors; other objects may break backward compatibility if
         their serialized pickled form changes.
 
         Returns:
@@ -3060,7 +3299,7 @@ class Cell(Cell_):
     def state_dict(self, *args, destination=None, prefix="", keep_vars=False):
         r"""Return a dictionary containing references to the whole state of the cell.
 
-        Both parameters and persistent buffers (e.g. running averages) are
+        Both parameters and persistent buffers (e.g., running averages) are
         included. Keys are corresponding parameter and buffer names.
         Parameters and buffers set to ``None`` are not included.
 
@@ -3087,7 +3326,7 @@ class Cell(Cell_):
             keep_vars (bool, optional): Whether the state_dict returns a copy. Default: ``False`` , returns a reference.
 
         Returns:
-            Dict, a dictionary containing a whole state of the cell.
+            Dict, a dictionary containing the complete state of the cell.
 
         Examples:
             >>> import mindspore
@@ -3345,7 +3584,7 @@ class Cell(Cell_):
 
         Note:
             If `strict` is ``True`` and a parameter or buffer is registered as ``None``, but its corresponding key
-            exists in :attr:`state_dict`, and :func:`mindspore.nn.Cell.load_state_dict` will raise a ``RuntimeError``.
+            exists in :attr:`state_dict`. :func:`mindspore.nn.Cell.load_state_dict` will raise a ``RuntimeError``.
 
         Examples:
             >>> import mindspore
@@ -3445,14 +3684,15 @@ class Cell(Cell_):
         Note:
             - The 'hook_fn' must be defined as the following code.
               `cell` is the registered Cell object. `grad_input` is the gradient computed and passed to
-              the next Cell or primitive, which can be return a new gradient or None. `grad_output` is the gradient
+              the next Cell or primitive, which can return a new gradient or None. `grad_output` is the gradient
               passed to the Cell.
             - The 'hook_fn' should have the following signature:
               hook_fn(cell, grad_input, grad_output) -> New grad_input gradient or none.
-            - The 'hook_fn' is executed in the python environment. In order to prevent running failed when switching to
+            - The 'hook_fn' is executed in the python environment.
+              In order to prevent running failures when switching to
               graph mode, it is not recommended to write it in the `construct` function of Cell object. In the pynative
               mode, if the `register_backward_hook` function is called in the `construct` function of the Cell object,
-              a hook function will be added at each run time of Cell object.
+              a hook function will be added at each runtime of Cell object.
 
         Args:
             hook_fn (function): Python function. Backward hook function.
@@ -3465,7 +3705,7 @@ class Cell(Cell_):
             TypeError: If the `hook_fn` is not a function of python.
 
         Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+            ``Ascend`` ``GPU`` ``CPU``
 
         Examples:
             >>> import numpy as np
@@ -3505,6 +3745,23 @@ class Cell(Cell_):
         _update_hook_version()
         return handle
 
+    @jit_forbidden_register
+    def register_saved_tensors_hooks(self, pack_hook, unpack_hook):
+        """
+        Register hook functions for packing and unpacking saved tensors.
+
+        The effective scope of this method is limited to the :func:`mindspore.nn.Cell.construct` function.
+        For more details, please refer to :class:`mindspore.saved_tensors_hooks` .
+
+        Args:
+            pack_hook (Callable): A function that defines how to process a tensor
+                                  before it is saved during the forward pass.
+            unpack_hook (Callable): A function that defines how to recover the tensor
+                                    when it is needed during the backward computation.
+        """
+        self._saved_tensors_pack_hook = pack_hook
+        self._saved_tensors_unpack_hook = unpack_hook
+
     def set_comm_fusion(self, fusion_type, recurse=True):
         """
         Set `comm_fusion` for all the parameters in this cell. Please refer to the description of
@@ -3522,15 +3779,12 @@ class Cell(Cell_):
             param.comm_fusion = fusion_type
         return self
 
-    def _set_recompute_scope(self, mode):
+    def _set_recompute_scope(self):
         prefix = 'recompute_'
-        if mode:
-            if self._scope is None:
-                self._scope = prefix
-            elif not self._scope.startswith(prefix):
-                self._scope = prefix + self._scope
-        elif self._scope is not None and self._scope.startswith(prefix):
-            self._scope = self._scope[len(prefix):]
+        if self._scope is None:
+            self._scope = prefix
+        elif not self._scope.startswith(prefix):
+            self._scope = prefix + self._scope
 
     def _mp_comm_recompute(self, mp_comm_recompute=True):
         """
@@ -3559,11 +3813,10 @@ class Cell(Cell_):
         for cell in self.cells():
             cell._recompute_slice_activation(slice_activation)
 
-    def _recompute(self, mode=True, output_recompute=False):
+    def _recompute(self, should_add_flag=True, output_recompute=False):
         """
         Set the cell recomputed.
         """
-        Validator.check_bool(mode)
         Validator.check_bool(output_recompute)
         if not self._has_config_recompute:  # pylint: disable=E0203
             self._has_config_recompute = True
@@ -3571,46 +3824,75 @@ class Cell(Cell_):
             logger.info("The recompute interface can be configured only once."
                         " When the parent cell is configured, the child cell should not be configured")
             return
-        self._set_recompute_scope(mode)
-        if mode and not output_recompute:
-            self.add_flags(output_no_recompute=True)
+        self._set_recompute_scope()
+        if should_add_flag:
+            self.add_flags(output_recompute=output_recompute)
         for cell in self.cells():
-            cell._recompute(mode, True)
+            cell._recompute(False, True)  # pylint: disable=protected-access
 
     @args_type_check(mp_comm_recompute=bool, parallel_optimizer_comm_recompute=bool)
-    def recompute(self, **kwargs):
-        """
+    def recompute(self, *, use_reentrant=True, output_recompute=False, early_stop=True, context_fn=None, **kwargs):
+        r"""
         Set the cell recomputed. All the primitive in the cell except the outputs will be set recomputed.
         If a primitive set recomputed feeds into some backward nodes for computing gradient, rather than
         storing the intermediate activation computed in forward pass, we will recompute it in backward pass.
 
         Note:
 
-            - If the computation involves something like randomization or global variable, the equivalence
+            - If the computation involves something like randomization or global variables, the equivalence
               is not guaranteed currently.
             - If the recompute api of a primitive in this cell is also called, the recompute mode of this
               primitive is subject to the recompute api of the primitive.
             - The interface can be configured only once.
               Therefore, when the parent cell is configured, the child cell should not be configured.
             - The outputs of cell are excluded from recomputation by default, which is based on our configuration
-              experience to reduce memory footprint. If a cell has only one primitive and the primitive is wanted
-              to be set recomputed, use the recompute api of the primtive.
+              experience to reduce memory footprint. If a cell has only one primitive and the primitive needs to be
+              to be set recomputed, use the recompute api of the primitive.
             - When the memory remains after applying the recomputation, configuring 'mp_comm_recompute=False'
               to improve performance if necessary.
-            - When the memory still not enough after applying the recompute, configuring
+            - When the memory is still insufficient after applying the recompute, configure
               'parallel_optimizer_comm_recompute=True' to save more memory if necessary.
-              Cells in the same fusion group should have the same parallel_optimizer_comm_recompute configures.
+              Cells in the same fusion group should have the same parallel_optimizer_comm_recompute configurations.
 
-        Args:
-            mp_comm_recompute (bool): Specifies whether the model parallel communication operators
-                in the cell are recomputed in auto parallel or semi auto parallel mode. Default: ``True`` .
-            parallel_optimizer_comm_recompute (bool): Specifies whether the communication operator allgathers
-                introduced by optimizer shard are recomputed in auto parallel or semi auto parallel mode.
+        Keyword Arguments:
+            use_reentrant (bool, optional): This keyword is only valid in PyNative mode.
+                If use_reentrant=True is set, we will implement recomputation through a custom bprop function,
+                which does not support differentiation of complex types such as List/Tuple; if use_reentrant=False is
+                set, we will use the saved_tensors_hook functionality to implement recomputation, which supports
+                differentiation of tensors inside complex types. Default: ``True`` .
+            output_recompute (bool, optional): If output_recompute=True is set, we will implement recomputation by
+                saved_tensors_hook functionality by default. The output of this cell will not be stored by subsequent
+                operations for backward. When there are two adjacent cells both requiring recomputation (where the
+                output of one cell serves as the input to the other), the recomputation of these two operators will
+                be merged. In this case, the output activation values of the first cell will not be saved. If
+                output_recompute=False, we will not merge adjacent cells.
                 Default: ``False`` .
+            early_stop (bool, optional): This keyword is only valid in PyNative mode when use_reentrant=False.
+                If ``True``, non-reentrant recompute stops recomputation as soon as it has computed all needed Tensors.
+                This can reduce unnecessary computation when the forward function contains operations that don't save
+                tensors at the end (e.g., clone, view operations). This argument is ignored if ``use_reentrant=True``.
+                Note: When ``early_stop=True``, higher-order differentiation is not supported.
+                Higher-order differentiation is only supported when ``early_stop=False``. Default: ``True``.
+            context_fn (Callable, optional): A callable returning a tuple of two context managers.
+                The first context manager is applied during the forward pass, and the second is applied during
+                recomputation. This is useful for applying different settings (e.g., enabling/disabling gradient
+                computation, mixed precision) during forward and recomputation phases.
+                If ``None``, it returns two null contexts by default.
+                This argument is ignored if ``use_reentrant=True``. Default: ``None``.
+            \*\*kwargs: Other arguments
+
+                - mp_comm_recompute (bool, optional): Specifies whether the model parallel communication operators
+                  in the cell are recomputed in auto parallel or semi auto parallel mode. Default: ``True`` .
+                - parallel_optimizer_comm_recompute (bool, optional): Specifies whether the communication operator
+                  allgathers introduced by optimizer shard are recomputed in auto parallel or semi auto parallel mode.
+                  Default: ``False`` .
         """
-        self._recompute_cell = recompute_registry.get()(self.construct)
-        self._recompute()
-        if 'mp_comm_recompute' in kwargs.keys():
+        if output_recompute:
+            use_reentrant = False
+        self._recompute_cell = recompute_registry.get()(
+            self.construct, use_reentrant, output_recompute, early_stop, context_fn)
+        self._recompute(True, output_recompute)
+        if 'mp_comm_recompute' in kwargs:
             self._mp_comm_recompute(kwargs.get('mp_comm_recompute', False))
         if 'parallel_optimizer_comm_recompute' in kwargs:
             if kwargs.get('parallel_optimizer_comm_recompute', False):
@@ -3619,7 +3901,7 @@ class Cell(Cell_):
         if 'recompute_slice_activation' in kwargs:
             self._recompute_slice_activation(kwargs.get('recompute_slice_activation', False))
 
-        for key, _ in kwargs.items():
+        for key in kwargs:
             if key not in ('mp_comm_recompute', 'parallel_optimizer_comm_recompute', 'recompute_slice_activation'):
                 raise ValueError("For 'recompute', keyword '%s' is not recognized! "
                                  "the key kwargs must be 'mp_comm_recompute', "
@@ -3628,10 +3910,12 @@ class Cell(Cell_):
     def _get_attr_from_cell(self, network):
         if not isinstance(network, Cell):
             return
-        if hasattr(network, "jit_config_dict"):
-            self._jit_config_dict = network.jit_config_dict
-        if hasattr(network, "_amp_level"):
-            self._amp_level = getattr(network, "_amp_level")
+        jit_config = getattr(network, "jit_config_dict", None)
+        if jit_config is not None:
+            self._jit_config_dict = jit_config
+        amp_level = getattr(network, "_amp_level", None)
+        if amp_level is not None:
+            self._amp_level = amp_level
 
     def _set_jit_graph_name(self, key):
         """
@@ -3698,6 +3982,85 @@ class Cell(Cell_):
                     len(backward_hook_input), len(grad_input)))
         return backward_hook_input
 
+    def register_parameter_forward_hook(self, hook: Union[Callable, List[Dict[str, Any]]]) -> None:
+        """
+        Register parameter forward hooks for current cell instance.
+
+        This function attaches forward hooks to either the entire network (if `hook` is a callable)
+        or to specific parameters (if `hook` is a list of dictionaries specifying parameter-hook pairs).
+
+        .. warning::
+            This is an experimental API that is subject to change or deletion.
+
+        .. note::
+            - This api only supports graph mode or a function decorated by :func:`mindspore.jit`.
+            - Parameter forward hooks are not supported when parameters are shared across different cells.
+              Example of **unsupported** pattern:
+
+              .. code-block:: python
+
+                  class InnerBlock(nn.Cell):
+                      def __init__(self):
+                          super().__init__()
+                          self.shared_weight = ms.Parameter(ms.Tensor([1.0]), name="shared_weight")
+                      def construct(self, x):
+                          return x * self.shared_weight
+
+                  class OuterNet(nn.Cell):
+                      def __init__(self):
+                          super().__init__()
+                          self.inner = InnerBlock()
+                      def construct(self, x):
+                          out = self.inner(x)
+                          # Cross-cell parameter sharing (not supported with parameter forward hooks)
+                          out = out * self.inner.shared_weight
+                          return out
+
+        Args:
+            hook (Union[Callable, List[Dict[str, Any]]]): The hook(s) to register.
+
+                - If it is a callable function, it will be set as the network-wide parameter forward hook.
+                - If it is a list of dictionaries, each dictionary must contain exactly two keys:
+
+                  - ``"params"``: A list of :class:`mindspore.Parameter` objects.
+                  - ``"hook"``: A callable hook function. The hook will be individually registered on each specified
+                    parameter.
+
+        Raises:
+            ValueError: If any dictionary in the `hook` list does not contain both ``"params"`` and ``"hook"`` keys.
+            TypeError: If any item in ``"params"`` is not a :class:`mindspore.Parameter`,
+                or if the ``"hook"`` value is not callable.
+
+        Supported Platforms:
+            ``Ascend`` ``GPU`` ``CPU``
+
+        Examples:
+            >>> import mindspore as ms
+            >>> from mindspore import nn
+            >>>
+            >>> class SimpleCell(nn.Cell):
+            ...     def __init__(self):
+            ...         super().__init__()
+            ...         self.weight = ms.Parameter(ms.Tensor(2.0))
+            ...     def construct(self, x):
+            ...         return x * self.weight
+            >>>
+            >>> def param_hook_fn(param):
+            ...     return param * 10
+            >>>
+            >>> net = SimpleCell()
+            >>> params_hooks = [{"params": [net.weight], "hook": param_hook_fn}]
+            >>> net.register_parameter_forward_hook(params_hooks)
+            >>> data = ms.Tensor(3.0)
+            >>> out, grad = ms.jit(ms.value_and_grad(net), backend="ms_backend")(data)
+            >>> print("out:", out)
+            out: 60.0
+            >>> print("grad:", grad)
+            grad: 20.0
+        """
+        _register_parameter_forward_hook(self, hook)
+
+
 class GraphCell(Cell):
     """
     Base class for running the graph loaded from a MindIR.
@@ -3743,7 +4106,7 @@ class GraphCell(Cell):
     """
 
     def __init__(self, graph, params_init=None, obf_random_seed=None):
-        super(GraphCell, self).__init__(auto_prefix=True)
+        super().__init__(auto_prefix=True)
         if obf_random_seed is not None:
             raise NotImplementedError("Dynamic structure obfuscation is not supported now.")
         if not isinstance(graph, FuncGraph):
@@ -3796,3 +4159,39 @@ def _addindent(s_, num_spaces):
     s = "\n".join(s)
     s = first + "\n" + s
     return s
+
+
+def _is_float_or_complex(dtype) -> bool:
+    """Whether dtype is floating-point or complex."""
+    return dtype in mstype.float_type or dtype in mstype.complex_type
+
+
+def _is_complex(dtype) -> bool:
+    """Whether dtype is complex."""
+    return dtype in mstype.complex_type
+
+
+def _validate_to_dtype(dtype) -> None:
+    """Validate Cell.to target dtype: must be floating point or complex."""
+    if not _is_float_or_complex(dtype):
+        raise TypeError(
+            "Cell.to only accepts floating point or complex "
+            f"dtypes, but got desired dtype={dtype}"
+        )
+    if _is_complex(dtype):
+        warnings.warn(
+            "Complex modules are a new feature under active development whose "
+            "design may change, and some modules might not work as expected "
+            "when using complex tensors as parameters or buffers.",
+            stacklevel=2,
+        )
+
+
+def _is_traceable_tensor_subclass(t) -> bool:
+    """Identify Tensor subclasses that expose traceable flatten/unflatten state."""
+    return (
+        isinstance(t, Tensor)
+        and t.__class__ is not Tensor
+        and hasattr(t, "__tensor_flatten__")
+        and hasattr(t, "__tensor_unflatten__")
+    )

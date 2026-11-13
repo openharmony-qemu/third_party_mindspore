@@ -14,83 +14,37 @@
  * limitations under the License.
  */
 
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
 #include <algorithm>
 #include <map>
 #include <set>
 #include <utility>
 #include "include/runtime/hardware_abstract/kernel_base/kernel_info.h"
-#include "include/common/utils/anfalgo.h"
-#include "include/common/utils/convert_utils.h"
+#include "include/utils/anfalgo.h"
+#include "utils/convert_utils.h"
 #include "include/runtime/hardware_abstract/kernel_base/common_utils.h"
 #include "ir/format_utils.h"
 #include "include/runtime/hardware_abstract/kernel_base/oplib/oplib.h"
 #include "ir/graph_utils.h"
 #include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/kernel_packet/kernel_packet_kernel_mod.h"
 #include "mindapi/base/type_id.h"
-#include "mindspore/ccsrc/include/common/debug/common.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
+#include "include/utils/common.h"
+#include "include/utils/compile_cache_context.h"
+#include "primitive/framework_ops.h"
+#include "primitive/nn_ops.h"
+#include "primitive/sequence_ops.h"
 #include "utils/file_utils.h"
 #include "utils/ms_context.h"
 #include "utils/trace_base.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 
 namespace mindspore {
-namespace {
-constexpr char kKernelObjectTypeNotSupportedStr[] = "KernelObjectTypeNotSupported";
-}
 namespace kernel {
-std::string GetCompilerCachePath() { return Common::GetUserDefineCachePath(); }
-
-KernelPackPtr SearchCache(const std::string &kernel_name, const std::string &processor) {
-  // search cache.
-  KernelMeta *bin_map = KernelMeta::GetInstance();
-  if (bin_map == nullptr) {
-    MS_LOG(DEBUG) << "kernel cache is invalid, kernel_name: " << kernel_name;
-    return nullptr;
-  }
-
-  std::string kernel_json = bin_map->Search(kernel_name);
-  if (!kernel_json.empty()) {
-    KernelPackPtr kernel_pack = std::make_shared<KernelPack>();
-    // just a tmp solution.
-    if (!kernel_pack->ReadFromJsonFile(kernel_json, processor)) {
-      MS_LOG(ERROR) << "Read cache json and bin file failed[" << kernel_json << "].";
-      return nullptr;
-    } else {
-      return kernel_pack;
-    }
-  } else {
-    MS_LOG(INFO) << "The cache kernel not found[" << kernel_name << "].";
-    return nullptr;
-  }
-}
-
-KernelPackPtr InsertCache(const std::string &kernel_name, const std::string &processor) {
-  MS_LOG(INFO) << "Insert cache for kernel:" << kernel_name << ", processr:" << processor;
-  KernelMeta *bin_map = KernelMeta::GetInstance();
-  if (bin_map == nullptr) {
-    MS_LOG(DEBUG) << "Kernel cache is invalid, kernel name :" << kernel_name;
-    return nullptr;
-  }
-  std::string kernel_json = bin_map->kernel_meta_path();
-  (void)kernel_json.append(kernel_name).append(kJsonSuffix);
-  KernelPackPtr kernel_pack = std::make_shared<KernelPack>();
-  if (!kernel_pack->ReadFromJsonFile(kernel_json, processor)) {
-    MS_LOG(ERROR) << "Read json and bin file failed[" << kernel_json << "].";
-    return nullptr;
-  }
-  if (bin_map->Insert(kernel_name, kernel_json)) {
-    MS_LOG(INFO) << "Kernel insert cache success[" << kernel_json << "], kernel name[" << kernel_name << "].";
-  }
-  return kernel_pack;
-}
+std::string GetCompilerCachePath() { return CompileCacheContext::GetInstance().GetUserDefineCachePath(); }
 
 void KernelMeta::Initialize(const std::string &backend) {
   auto config_path = GetCompilerCachePath();
@@ -136,33 +90,6 @@ void SaveJsonInfo(const std::string &json_name, const std::string &info, const s
   filewrite << info << std::endl;
   filewrite.close();
   ChangeFileMode(realpath.value(), S_IRUSR);
-}
-
-std::vector<std::pair<AnfNodePtr, size_t>> GetOutputIndex(const std::vector<AnfNodePtr> &node_list,
-                                                          const std::vector<AnfNodePtr> &input_list,
-                                                          const std::vector<AnfNodePtr> &output_list) {
-  std::vector<std::pair<AnfNodePtr, size_t>> output_index;
-  for (size_t i = 0; i < output_list.size(); ++i) {
-    auto const &output = output_list[i];
-    MS_EXCEPTION_IF_NULL(output);
-    bool found = false;
-    auto pree_node = common::AnfAlgo::VisitKernel(output, 0);
-    auto pos = std::find(std::begin(node_list), std::end(node_list), pree_node.first);
-    if (pos != std::end(node_list)) {
-      output_index.push_back(pree_node);
-      continue;
-    }
-    auto ret = std::find(std::begin(input_list), std::end(input_list), pree_node.first);
-    if (ret != std::end(input_list)) {
-      output_index.push_back(std::make_pair(pree_node.first, 0));
-      found = true;
-    }
-    if (!found) {
-      MS_EXCEPTION(ArgumentError) << "Output [" << i << "][" << output->DebugString(AnfNode::DebugStringLevel::kLevel2)
-                                  << "] of [" << output->func_graph()->ToString() << "] found no related kernel info.";
-    }
-  }
-  return output_index;
 }
 
 void GetValidKernelNodes(const FuncGraphPtr &func_graph, std::vector<AnfNodePtr> *node_list) {
@@ -225,50 +152,19 @@ void GetFuncGraphOutputNodes(const FuncGraphPtr &func_graph, std::vector<AnfNode
   }
 }
 
-Processor GetProcessorFromContext() {
-  kernel::Processor processor = kernel::Processor::UNKNOWN;
+std::string GetStrProcessorFromContext() {
+  string str_processor = kernel::kProcessorUnknown;
   auto context_ptr = MsContext::GetInstance();
   MS_EXCEPTION_IF_NULL(context_ptr);
   auto device_info = context_ptr->get_param<std::string>(MS_CTX_DEVICE_TARGET);
   if (device_info == kGPUDevice) {
-    processor = kernel::Processor::CUDA;
-  } else if (device_info == kAscendDevice) {
-    processor = kernel::Processor::AICORE;
-  } else if (device_info == kCPUDevice) {
-    processor = kernel::Processor::CPU;
-  }
-  return processor;
-}
-
-std::string GetStrProcessorFromContext() {
-  auto processor = GetProcessorFromContext();
-  string str_processor = kernel::kProcessorUnknown;
-  if (processor == kernel::Processor::CUDA) {
     str_processor = kernel::kProcessorCuda;
-  } else if (processor == kernel::Processor::AICORE) {
+  } else if (device_info == kAscendDevice) {
     str_processor = kernel::kProcessorAiCore;
-  } else if (processor == kernel::Processor::CPU) {
+  } else if (device_info == kCPUDevice) {
     str_processor = kernel::kProcessorCpu;
   }
   return str_processor;
-}
-
-bool GetShapeSize(const ShapeVector &shape, const TypePtr &type_ptr, int64_t *size_i) {
-  MS_EXCEPTION_IF_NULL(type_ptr);
-  size_t type_byte = GetTypeByte(type_ptr);
-  if (type_byte == 0) {
-    return false;
-  }
-  for (size_t j = 0; j < shape.size(); j++) {
-    if (shape[j] <= 0) {
-      MS_LOG(DEBUG) << "shape[" << shape << "] has invalid value(less equal 0), set size to 0";
-      size_i[0] = 0;
-      return true;
-    }
-    size_i[0] = LongMulWithOverflowCheck(size_i[0], shape[j]);
-  }
-  size_i[0] = LongMulWithOverflowCheck(size_i[0], SizeToInt(type_byte));
-  return true;
 }
 
 bool IsDynamicParamKernel(const std::string &op_name) {
@@ -290,10 +186,6 @@ bool IsDynamicParamKernel(const std::string &op_name) {
   }
 
   return true;
-}
-
-bool IsKernelObjectTypeNotSupportedError(const std::string &error_str) {
-  return error_str.find(kKernelObjectTypeNotSupportedStr) != std::string::npos;
 }
 
 // In compile stage, run resize when kernel is not dynamic shape or has no value depend list.

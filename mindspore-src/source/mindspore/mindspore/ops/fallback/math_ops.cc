@@ -1,5 +1,5 @@
 /**
- * Copyright 2024-2025 Huawei Technologies Co., Ltd
+ * Copyright 2024-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,8 +18,9 @@
 #include "utils/shape_utils.h"
 #include "utils/ms_context.h"
 #include "infer/ops_func_impl/matmul_ext.h"
+#include "infer/ops_func_impl/divs.h"
 #include "ops_utils/op_utils.h"
-#include "mindspore/ops/op_def/op_enum.h"
+#include "include/op_enum.h"
 
 namespace mindspore {
 namespace expander {
@@ -73,8 +74,9 @@ REG_FALLBACK_BUILDER("AddScalar").SetBody(BODYFUNC(ib) {
   }
   auto x_cast = ib->Cast(x, promote_type);
   auto y_cast = ib->ScalarToTensor(y, promote_type);
+  auto alpha_cast = ib->ScalarToTensor(alpha, promote_type);
 
-  return {ib->Emit("AddExt", {x_cast, y_cast, alpha})};
+  return {ib->Add(x_cast, ib->Mul(y_cast, alpha_cast))};
 });
 
 REG_FALLBACK_BUILDER("SubScalar").SetBody(BODYFUNC(ib) {
@@ -101,8 +103,49 @@ REG_FALLBACK_BUILDER("SubScalar").SetBody(BODYFUNC(ib) {
   }
   auto x_cast = ib->Cast(x, promote_type);
   auto y_cast = ib->ScalarToTensor(y, promote_type);
+  auto alpha_cast = ib->ScalarToTensor(alpha, promote_type);
 
-  return {ib->Emit("SubExt", {x_cast, y_cast, alpha})};
+  return {ib->Sub(x_cast, ib->Mul(y_cast, alpha_cast))};
+});
+
+REG_FALLBACK_BUILDER("GreaterEqualScalar").SetBody(BODYFUNC(ib) {
+  auto x = ib->GetInput(kIndex0);
+  auto y = ib->GetInput(kIndex1);
+
+  auto x_type = ib->GetDtype(x)->type_id();
+  auto y_type = ib->GetDtype(y)->type_id();
+  if ((y_type == kNumberTypeFloat32 || y_type == kNumberTypeInt64) &&
+      (x_type == kNumberTypeUInt16 || x_type == kNumberTypeUInt32 || x_type == kNumberTypeUInt64)) {
+    MS_EXCEPTION(TypeError) << "Type implicit conversion between Tensor[" << TypeIdToString(x_type) << "] and "
+                            << TypeIdToString(y_type) << " is not supported.";
+  }
+
+  std::set<TypeId> kSet = {kNumberTypeUInt8, kNumberTypeInt8, kNumberTypeInt16, kNumberTypeInt32, kNumberTypeInt64};
+  auto promote_type = TypeIdToType(kNumberTypeFloat32);
+  if ((kSet.find(x_type) != kSet.end()) && y_type == kNumberTypeFloat32) {
+    promote_type = TypeIdToType(kNumberTypeFloat32);
+  } else if (x_type == kNumberTypeBool && (y_type == kNumberTypeFloat32 || y_type == kNumberTypeInt64)) {
+    promote_type = TypeIdToType(y_type);
+  } else {
+    promote_type = TypeIdToType(x_type);
+  }
+  auto x_cast = ib->Cast(x, promote_type);
+  auto y_cast = ib->ScalarToTensor(y, promote_type);
+
+  return {ib->GreaterEqual(x_cast, y_cast)};
+});
+
+REG_FALLBACK_BUILDER("EqScalar").SetBody(BODYFUNC(ib) {
+  auto x = ib->GetInput(kIndex0);
+  auto y = ib->GetInput(kIndex1);
+  auto x_type = ib->GetDtype(x)->type_id();
+  auto y_type = ib->GetDtype(y)->type_id();
+  TypeId promote_type_id = ops::PromoteTensorScalarType(x_type, y_type);
+  auto promote_type = TypeIdToType(promote_type_id);
+  MS_EXCEPTION_IF_NULL(promote_type);
+  auto x_cast = ib->Cast(x, promote_type);
+  auto y_cast = ib->ScalarToTensor(y, promote_type);
+  return {ib->Equal(x_cast, y_cast)};
 });
 
 REG_FALLBACK_BUILDER("InplaceAddExt").SetBody(BODYFUNC(ib) {
@@ -144,7 +187,8 @@ REG_FALLBACK_BUILDER("InplaceSubScalar").SetBody(BODYFUNC(ib) {
 REG_FALLBACK_BUILDER("InplaceMul").SetBody(BODYFUNC(ib) {
   auto x = ib->GetInput(kIndex0);
   auto y = ib->GetInput(kIndex1);
-  return {x * y};
+  auto y_cast = ib->Cast(y, x->dtype());
+  return {x * y_cast};
 });
 
 REG_FALLBACK_BUILDER("InplaceMuls").SetBody(BODYFUNC(ib) {
@@ -157,7 +201,8 @@ REG_FALLBACK_BUILDER("InplaceMuls").SetBody(BODYFUNC(ib) {
 REG_FALLBACK_BUILDER("InplaceDiv").SetBody(BODYFUNC(ib) {
   auto x = ib->GetInput(kIndex0);
   auto y = ib->GetInput(kIndex1);
-  return {x / y};
+  auto y_cast = ib->Cast(y, x->dtype());
+  return {x / y_cast};
 });
 
 REG_FALLBACK_BUILDER("InplaceDivs").SetBody(BODYFUNC(ib) {
@@ -167,17 +212,11 @@ REG_FALLBACK_BUILDER("InplaceDivs").SetBody(BODYFUNC(ib) {
   return {x / other_tensor};
 });
 
-REG_FALLBACK_BUILDER("Divs").SetBody(BODYFUNC(ib) {
-  auto x = ib->GetInput(kIndex0);
-  auto y = ib->GetInput(kIndex1);
-  auto other_tensor = ib->ScalarToTensor(y, x->dtype());
-  return {x / other_tensor};
-});
-
 REG_FALLBACK_BUILDER("InplaceFloorDivide").SetBody(BODYFUNC(ib) {
   auto x = ib->GetInput(kIndex0);
   auto y = ib->GetInput(kIndex1);
-  return {ib->Emit("FloorDiv", {x, y})};
+  auto y_cast = ib->Cast(y, x->dtype());
+  return {ib->Emit("FloorDiv", {x, y_cast})};
 });
 
 REG_FALLBACK_BUILDER("InplaceFloorDivides").SetBody(BODYFUNC(ib) {
@@ -202,21 +241,13 @@ REG_FALLBACK_BUILDER("Muls").SetBody(BODYFUNC(ib) {
   auto x = ib->GetInput(kIndex0);
   auto y = ib->GetInput(kIndex1);
   auto x_type = ib->GetDtype(x)->type_id();
+  if (x_type == kNumberTypeUInt16 || x_type == kNumberTypeUInt32 || x_type == kNumberTypeUInt64) {
+    MS_EXCEPTION(TypeError) << "Muls does not support input x with type " << TypeIdToString(x_type) << ".";
+  }
   auto y_type = ib->GetDtype(y)->type_id();
-  if ((x_type == kNumberTypeUInt16 || x_type == kNumberTypeUInt32 || x_type == kNumberTypeUInt64) &&
-      (y_type == kNumberTypeFloat32 || y_type == kNumberTypeInt64)) {
-    MS_EXCEPTION(TypeError) << "Type implicit conversion between Tensor[" << TypeIdToString(x_type) << "] and "
-                            << TypeIdToString(y_type) << " is not supported.";
-  }
-  std::set<TypeId> kSet = {kNumberTypeUInt8, kNumberTypeInt8, kNumberTypeInt16, kNumberTypeInt32, kNumberTypeInt64};
-  auto promote_type = TypeIdToType(kNumberTypeFloat32);
-  if ((kSet.find(x_type) != kSet.end()) && y_type == kNumberTypeFloat32) {
-    promote_type = TypeIdToType(kNumberTypeFloat32);
-  } else if (x_type == kNumberTypeBool && (y_type == kNumberTypeFloat32 || y_type == kNumberTypeInt64)) {
-    promote_type = TypeIdToType(y_type);
-  } else {
-    promote_type = TypeIdToType(x_type);
-  }
+  TypeId promote_type_id = ops::PromoteTensorScalarType(x_type, y_type);
+  auto promote_type = TypeIdToType(promote_type_id);
+  MS_EXCEPTION_IF_NULL(promote_type);
   auto x_cast = ib->Cast(x, promote_type);
   auto y_cast = ib->ScalarToTensor(y, promote_type);
   return {ib->Mul(x_cast, y_cast)};
@@ -312,15 +343,20 @@ REG_FALLBACK_BUILDER("MatMulExt").SetBody(BODYFUNC(ib) {
     const ShapeVector shape2_orig = other->shape();
     auto output_dtype = ib->GetDtype(input);
     auto shape_backbone = ops::CheckMatMulShapes(shape1_orig, shape2_orig);
-    bool is_empty_tensor =
-      std::any_of(shape1_orig.begin(), shape1_orig.end(), [](const auto &element) { return element == 0; });
-    if (is_empty_tensor) {
-      return {ib->Tensor(0, input->dtype())};
-    }
     auto input_rank = input->shape().size();
     auto other_rank = other->shape().size();
     bool transpose_b = other_rank == 1;
     auto shape_out = ops::InferShapeRem(shape_backbone, shape1_orig, shape2_orig, transpose_b);
+    bool has_zero_dim =
+      std::any_of(shape1_orig.begin(), shape1_orig.end(), [](const auto &element) { return element == 0; }) ||
+      std::any_of(shape2_orig.begin(), shape2_orig.end(), [](const auto &element) { return element == 0; });
+    if (has_zero_dim) {
+      if (shape_out.empty()) {
+        return {ib->Tensor(0, output_dtype)};
+      }
+      auto dtype = ib->Value(static_cast<int64_t>(output_dtype->type_id()));
+      return {ib->Zeros(ib->Value(shape_out), dtype)};
+    }
     input = input_rank == 1 ? Expand(ib, input, 2) : input;
     other = other_rank == 1 ? Expand(ib, other, 2) : other;
     if (input->shape().size() == 2 && other->shape().size() == 2) {
@@ -496,6 +532,41 @@ REG_FALLBACK_BUILDER("Max").SetBody(BODYFUNC(ib) { return {BuilderForMaxorMin(ib
 
 REG_FALLBACK_BUILDER("Min").SetBody(BODYFUNC(ib) { return {BuilderForMaxorMin(ib, "ReduceMin")}; });
 
+REG_FALLBACK_BUILDER("Divs").SetBody(BODYFUNC(ib) {
+  auto x = ib->GetInput(kIndex0);
+  auto y = ib->GetInput(kIndex1);
+  auto x_type_id = ib->GetDtype(x)->type_id();
+  auto y_type_id = ib->GetDtype(y)->type_id();
+
+  auto get_type_level = [](TypeId t) {
+    if (t == kNumberTypeBool) return 0;
+    if (t == kNumberTypeUInt8 || t == kNumberTypeInt8 || t == kNumberTypeInt16 || t == kNumberTypeInt32 ||
+        t == kNumberTypeInt64 || t == kNumberTypeUInt16 || t == kNumberTypeUInt32 || t == kNumberTypeUInt64) {
+      return 1;
+    }
+    if (t == kNumberTypeFloat16 || t == kNumberTypeFloat32 || t == kNumberTypeFloat64 || t == kNumberTypeBFloat16) {
+      return 2;
+    }
+    if (t == kNumberTypeComplex64 || t == kNumberTypeComplex128) {
+      return 3;
+    }
+    return 4;
+  };
+
+  auto x_level = get_type_level(x_type_id);
+  auto y_level = get_type_level(y_type_id);
+  auto promote_type_id = (x_level < y_level) ? y_type_id : x_type_id;
+
+  if (get_type_level(promote_type_id) < 2) {
+    promote_type_id = kNumberTypeFloat32;
+  }
+  auto promote_type = TypeIdToType(promote_type_id);
+  MS_EXCEPTION_IF_NULL(promote_type);
+  auto y_tensor = ib->ScalarToTensor(y, promote_type);
+  auto x_cast = ib->Cast(x, promote_type);
+  return {ib->Div(x_cast, y_tensor)};
+});
+
 REG_FALLBACK_BUILDER("DivMod").SetBody(BODYFUNC(ib) {
   auto input_x = ib->GetInput(kIndex0);
   auto input_y = ib->GetInput(kIndex1);
@@ -504,17 +575,53 @@ REG_FALLBACK_BUILDER("DivMod").SetBody(BODYFUNC(ib) {
   auto mode_type = rounding_mode->abstract()->BuildType();
   MS_EXCEPTION_IF_NULL(mode_type);
   if (mode_type->isa<TypeNone>()) {
-    return {ib->Div(input_x, input_y)};
+    return {ib->Emit("Div", {input_x, input_y})};
   }
 
   auto mode_value_ptr = rounding_mode->BuildValue();
   auto mode_opt = mindspore::GetScalarValue<int64_t>(mode_value_ptr);
-
   if (mode_opt.value() == ops::RoundingMode::FLOOR) {
     return {ib->Emit("FloorDiv", {input_x, input_y})};
   } else if (mode_opt.value() == ops::RoundingMode::TRUNC) {
-    auto div_out = ib->Cast(ib->Div(input_x, input_y), ib->GetDtype(input_x)->type_id());
-    return {ib->Emit("Trunc", {div_out})};
+    // For integer division with rounding_mode=TRUNC, use TruncateDiv directly to keep integer output.
+    auto x_type_id = ib->GetDtype(input_x)->type_id();
+    auto y_type_id = ib->GetDtype(input_y)->type_id();
+    auto is_integral_or_bool = [](TypeId t) {
+      return t == kNumberTypeBool || t == kNumberTypeInt8 || t == kNumberTypeInt16 || t == kNumberTypeInt32 ||
+             t == kNumberTypeInt64 || t == kNumberTypeUInt8 || t == kNumberTypeUInt16 || t == kNumberTypeUInt32 ||
+             t == kNumberTypeUInt64;
+    };
+    auto is_complex = [](TypeId t) {
+      return t == kNumberTypeComplex || t == kNumberTypeComplex64 || t == kNumberTypeComplex128;
+    };
+    if (is_complex(x_type_id) || is_complex(y_type_id)) {
+      MS_EXCEPTION(TypeError) << "For DivMod, rounding_mode=TRUNC does not support complex input.";
+    }
+    if (is_integral_or_bool(x_type_id) && is_integral_or_bool(y_type_id)) {
+      auto promote_type = mindspore::ops::PromoteType(ib->GetDtype(input_x), ib->GetDtype(input_y), "DivMod");
+      MS_EXCEPTION_IF_NULL(promote_type);
+      auto x_cast = ib->Cast(input_x, promote_type);
+      auto y_cast = ib->Cast(input_y, promote_type);
+      auto div_out = ib->Emit("Div", {x_cast, y_cast});
+      auto trunc_out = ib->Emit("Trunc", {div_out});
+      trunc_out = ib->Cast(trunc_out, promote_type->type_id());
+      return {trunc_out};
+    }
+
+    // Floating: trunc(div(x, y)).
+    auto div_out = ib->Emit("Div", {input_x, input_y});
+    auto div_dtype = ib->GetDtype(div_out);
+    auto original_type_id = div_dtype->type_id();
+
+    if (original_type_id == kNumberTypeFloat64) {
+      auto trunc_input = ib->Cast(div_out, kNumberTypeFloat32);
+      auto trunc_out = ib->Emit("Trunc", {trunc_input});
+      trunc_out = ib->Cast(trunc_out, original_type_id);
+      return {trunc_out};
+    }
+
+    auto trunc_out = ib->Emit("Trunc", {div_out});
+    return {trunc_out};
   } else {
     MS_LOG(EXCEPTION) << "DivMod abstract failed.";
   }
@@ -523,29 +630,76 @@ REG_FALLBACK_BUILDER("DivMod").SetBody(BODYFUNC(ib) {
 REG_FALLBACK_BUILDER("InplaceRemainderTensorTensor").SetBody(BODYFUNC(ib) {
   auto input = ib->GetInput(kIndex0);
   auto other = ib->GetInput(kIndex1);
-  auto promote_type =
-    mindspore::ops::PromoteType(ib->GetDtype(input), ib->GetDtype(other), "InplaceRemainderTensorTensor");
-  MS_EXCEPTION_IF_NULL(promote_type);
-  auto input_cast = ib->Cast(input, promote_type);
-  auto other_cast = ib->Cast(other, promote_type);
-  return {ib->Emit("FloorMod", {input_cast, other_cast})};
+  auto other_cast = ib->Cast(other, input->dtype());
+  return {ib->Emit("FloorMod", {input, other_cast})};
 });
 
 REG_FALLBACK_BUILDER("InplaceRemainderTensorScalar").SetBody(BODYFUNC(ib) {
   auto input = ib->GetInput(kIndex0);
   auto other = ib->GetInput(kIndex1);
-  auto input_type = ib->GetDtype(input);
-  auto promote_type = input_type;
-  if (input_type->type_id() == kNumberTypeBool) {
-    promote_type = other->dtype();
-  } else if (kIntergralSet.find(input_type->type_id()) != kIntergralSet.end() &&
-             kFloatSet.find(other->dtype()->type_id()) != kFloatSet.end()) {
-    promote_type = TypeIdToType(kNumberTypeFloat32);
+  auto other_cast = ib->ScalarToTensor(other, input->dtype());
+  return {ib->Emit("FloorMod", {input, other_cast})};
+});
+
+REG_FALLBACK_BUILDER("DivMods").SetBody(BODYFUNC(ib) {
+  auto input_x = ib->GetInput(kIndex0);
+  auto input_y = ib->GetInput(kIndex1);
+  auto rounding_mode = ib->GetInput(kIndex2);
+
+  auto mode_type = rounding_mode->abstract()->BuildType();
+  MS_EXCEPTION_IF_NULL(mode_type);
+
+  auto x_type = ib->GetDtype(input_x);
+  // Align promote type with DivMods inferType (tensor-scalar): bool < integral < floating < complex.
+  auto x_type_id = x_type->type_id();
+  auto y_type_id = input_y->dtype()->type_id();
+  auto type_to_level = [](TypeId t) -> int {
+    if (t == kNumberTypeBool) {
+      return 0;
+    }
+    if (t == kNumberTypeInt8 || t == kNumberTypeInt16 || t == kNumberTypeInt32 || t == kNumberTypeInt64 ||
+        t == kNumberTypeUInt8 || t == kNumberTypeUInt16 || t == kNumberTypeUInt32 || t == kNumberTypeUInt64) {
+      return 1;
+    }
+    if (t == kNumberTypeFloat || t == kNumberTypeFloat16 || t == kNumberTypeFloat32 || t == kNumberTypeFloat64 ||
+        t == kNumberTypeBFloat16 || t == kNumberTypeDouble) {
+      return 2;
+    }
+    if (t == kNumberTypeComplex || t == kNumberTypeComplex64 || t == kNumberTypeComplex128) {
+      return 3;
+    }
+    MS_EXCEPTION(TypeError) << "For DivMods, unsupported dtype: " << TypeIdToString(t);
+  };
+  auto promote_type_id = (type_to_level(x_type_id) < type_to_level(y_type_id)) ? y_type_id : x_type_id;
+  if (mode_type->isa<TypeNone>()) {
+    // true division: integers/bool promote to float32
+    if (kIntergralSet.find(promote_type_id) != kIntergralSet.end() || promote_type_id == kNumberTypeBool) {
+      promote_type_id = kNumberTypeFloat32;
+    }
   }
+  auto promote_type = TypeIdToType(promote_type_id);
   MS_EXCEPTION_IF_NULL(promote_type);
-  auto input_cast = ib->Cast(input, promote_type);
-  auto other_cast = ib->ScalarToTensor(other, promote_type);
-  return {ib->Emit("FloorMod", {input_cast, other_cast})};
+  auto input_x_cast = ib->Cast(input_x, promote_type);
+  auto input_y_cast = ib->ScalarToTensor(input_y, promote_type);
+
+  if (mode_type->isa<TypeNone>()) {
+    return {ib->Emit("Div", {input_x_cast, input_y_cast})};
+  }
+  auto mode_value_ptr = rounding_mode->BuildValue();
+  auto mode_opt = mindspore::GetScalarValue<int64_t>(mode_value_ptr);
+
+  if (mode_opt.value() == ops::RoundingMode::FLOOR) {
+    return {ib->Emit("FloorDiv", {input_x_cast, input_y_cast})};
+  } else if (mode_opt.value() == ops::RoundingMode::TRUNC) {
+    auto div_out = ib->Emit("Div", {input_x_cast, input_y_cast});
+    auto div_dtype = ib->GetDtype(div_out);
+    auto trunc_input = div_out;
+    auto trunc_out = ib->Emit("Trunc", {trunc_input});
+    trunc_out = ib->Cast(trunc_out, promote_type_id);
+    return {trunc_out};
+  } else {
+    MS_LOG(EXCEPTION) << "DivMod abstract failed.";
+  }
 });
 
 REG_FALLBACK_BUILDER("RemainderTensorTensor").SetBody(BODYFUNC(ib) {
@@ -635,8 +789,14 @@ REG_FALLBACK_BUILDER("PowTensorScalar").SetBody(BODYFUNC(ib) {
   auto input = ib->GetInput(kIndex0);
   auto exponent = ib->GetInput(kIndex1);
 
-  auto exp_tensor = ib->ScalarToTensor(exponent, exponent->dtype());
-  auto out = ib->Pow(input, exp_tensor);
+  auto input_type = ib->GetDtype(input)->type_id();
+  auto exponent_type = ib->GetDtype(exponent)->type_id();
+  TypeId promote_type_id = ops::PromoteTensorScalarType(input_type, exponent_type);
+  auto promote_type = TypeIdToType(promote_type_id);
+  MS_EXCEPTION_IF_NULL(promote_type);
+  auto input_cast = ib->Cast(input, promote_type);
+  auto exp_tensor = ib->ScalarToTensor(exponent, promote_type);
+  auto out = ib->Pow(input_cast, exp_tensor);
   return {out};
 });
 
@@ -644,8 +804,14 @@ REG_FALLBACK_BUILDER("PowScalarTensor").SetBody(BODYFUNC(ib) {
   auto input = ib->GetInput(kIndex0);
   auto exponent = ib->GetInput(kIndex1);
 
-  auto input_tensor = ib->ScalarToTensor(input, input->dtype());
-  auto out = ib->Pow(input_tensor, exponent);
+  auto exponent_type = ib->GetDtype(exponent)->type_id();
+  auto input_type = ib->GetDtype(input)->type_id();
+  TypeId promote_type_id = ops::PromoteTensorScalarType(exponent_type, input_type);
+  auto promote_type = TypeIdToType(promote_type_id);
+  MS_EXCEPTION_IF_NULL(promote_type);
+  auto input_tensor = ib->ScalarToTensor(input, promote_type);
+  auto exponent_cast = ib->Cast(exponent, promote_type);
+  auto out = ib->Pow(input_tensor, exponent_cast);
   return {out};
 });
 
@@ -662,6 +828,19 @@ REG_FALLBACK_BUILDER("BitwiseAndTensor").SetBody(BODYFUNC(ib) {
     out = ib->Emit("BitwiseAnd", {input, other});
   }
   return {out};
+});
+
+REG_FALLBACK_BUILDER("LessScalar").SetBody(BODYFUNC(ib) {
+  auto x = ib->GetInput(kIndex0);
+  auto y = ib->GetInput(kIndex1);
+  auto x_type = ib->GetDtype(x)->type_id();
+  auto y_type = ib->GetDtype(y)->type_id();
+  TypeId promote_type_id = ops::PromoteTensorScalarType(x_type, y_type);
+  auto promote_type = TypeIdToType(promote_type_id);
+  MS_EXCEPTION_IF_NULL(promote_type);
+  auto x_cast = ib->Cast(x, promote_type);
+  auto y_cast = ib->ScalarToTensor(y, promote_type);
+  return {ib->Less(x_cast, y_cast)};
 });
 }  // namespace expander
 }  // namespace mindspore

@@ -1,5 +1,5 @@
 /**
- * Copyright 2021 Huawei Technologies Co., Ltd
+ * Copyright 2025 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -39,7 +39,9 @@ enum class DataType : int {
   kNumberTypeFloat32 = 43,
   kNumberTypeFloat64 = 44,
   kNumberTypeBFloat16 = 45,
-  kNumberTypeEnd = 52,
+  kNumberTypeComplex64 = 51,
+  kNumberTypeComplex128 = 52,
+  kNumberTypeEnd = 53,
   // add new enum here
   kInvalidType = INT32_MAX,
 };

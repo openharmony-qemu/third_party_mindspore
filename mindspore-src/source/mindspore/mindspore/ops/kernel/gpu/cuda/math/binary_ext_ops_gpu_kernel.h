@@ -26,13 +26,13 @@
 #include <algorithm>
 
 #include "kernel/gpu/gpu_kernel.h"
-#include "mindspore/ops/op_def/math_ops.h"
-#include "mindspore/ops/op_def/comparison_ops.h"
+#include "primitive/math_ops.h"
+#include "primitive/comparison_ops.h"
 #include "kernel/gpu/gpu_kernel_factory.h"
 #include "kernel/gpu/cuda_impl/cuda_ops/binary_ops_impl.cuh"
 #include "kernel/gpu/kernel_constants.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
 #include "kernel/gpu/cuda_impl/cuda_ops/binary_types.cuh"
 
 namespace mindspore {

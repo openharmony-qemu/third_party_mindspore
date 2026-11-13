@@ -22,8 +22,8 @@
 #include <tuple>
 #include "ir/tensor.h"
 #include "ir/value.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
-#include "mindspore/ccsrc/pyboost/op_runner.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/pynative/utils/pyboost/op_runner.h"
 
 namespace mindspore {
 namespace kernel {
@@ -32,7 +32,7 @@ void DistCommReduceScatterTensorUnevenAscendCustomize(const std::shared_ptr<OpRu
                                                       const TensorPtr &other_tensor, const TensorPtr &input_tensor,
                                                       const ValueTuplePtr &input_split_sizes,
                                                       const Int64ImmPtr &rank_size, const StringImmPtr &op_type,
-                                                      const StringImmPtr &group);
+                                                      const StringImmPtr &group, const BoolImmPtr &async_op);
 }  // namespace pyboost
 }  // namespace kernel
 }  // namespace mindspore

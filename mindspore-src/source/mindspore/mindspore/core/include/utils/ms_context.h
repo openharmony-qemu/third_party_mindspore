@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2024 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -70,6 +70,7 @@ const int kPynativeMode = 1;
 const char kDeviceUnDefined[] = "DeviceUnDefined";
 const char kCPUDevice[] = "CPU";
 const char kGPUDevice[] = "GPU";
+const char kMetaDevice[] = "meta";
 const char kAscendDevice[] = "Ascend";
 const char kAscendVM[] = "AscendVM";
 const char kDavinciInferenceDevice[] = "AscendInference";
@@ -86,6 +87,8 @@ constexpr auto kAscendVersion910 = "ascend910";
 constexpr auto kAscendVersion910b = "ascend910b";
 constexpr auto kAscendVersion910_93 = "ascend910_93";
 constexpr auto kAscendVersion310p = "ascend310p";
+constexpr auto kAscendVersion310b = "ascend310b";
+constexpr auto kAscendVersion950 = "ascend950";
 
 const std::set<std::string> kTargetSet = {kCPUDevice, kGPUDevice, kAscendDevice, kDavinciDevice};
 // The default max available device memory is 1024GB.
@@ -110,13 +113,10 @@ enum MsCtxParam : unsigned {
   MS_CTX_IR_FUSION_FLAG,
   MS_CTX_IS_MULTI_GRAPH_SINK,
   MS_CTX_IS_PYNATIVE_GE_INIT,
-  MS_CTX_PRECOMPILE_ONLY,
   MS_CTX_ENABLE_PROFILING,
   MS_CTX_ENABLE_PROF_MEM,
   MS_CTX_ENABLE_PARALLEL_SPLIT,
   MS_CTX_ENABLE_INFER_OPT,
-  MS_CTX_GRAD_FOR_SCALAR,
-  MS_CTX_ENABLE_MINDRT,
   MS_CTX_ENABLE_PYNATIVE_SYNCHRONIZE,
   MS_CTX_ENABLE_PYNATIVE_OP_GRAPH_CACHE,
   MS_CTX_ENABLE_RECOVERY,
@@ -245,6 +245,7 @@ class MS_CORE_API MsContext {
   bool set_backend_policy(const std::string &policy);
   std::string ascend_soc_version() const;
   void set_ascend_soc_version(const std::string &soc_version);
+  bool AscendSocSupportsFeature(const std::string &feature_name) const;
   std::string ascend_soc_name() const;
   void set_ascend_soc_name(const std::string &soc_name);
   void set_ascend_soc_func(const std::function<void(MsContext *)> &ascend_soc_func);
@@ -310,6 +311,8 @@ class MS_CORE_API MsContext {
   std::string GetBackend();
   bool IsKByKExecutorMode();
 
+  void SetJitInferBoost(const std::string &infer_boost);
+
   std::string GetLoadPluginErrorStr() const { return load_plugin_error_(); }
 
   void set_not_convert_jit(bool not_convert_jit) { not_convert_jit_ = not_convert_jit; }
@@ -320,6 +323,7 @@ class MS_CORE_API MsContext {
 
   void set_graph_pipeline_compiled(bool graph_pipeline_compiled) { graph_pipeline_compiled_ = graph_pipeline_compiled; }
   bool graph_pipeline_compiled() const { return graph_pipeline_compiled_; }
+  std::function<void(MsContext *)> ascend_soc_func() const { return ascend_soc_func_; }
 
  private:
   void RefreshExecutionMode();
@@ -333,8 +337,6 @@ class MS_CORE_API MsContext {
   void InitBoolTypeDefaultValue();
   void InitStringTypeDefaultValue();
   void InitDigitalTypeDefaultValue();
-
-  std::function<void(MsContext *)> ascend_soc_func() const { return ascend_soc_func_; }
 
   static DeviceSeter seter_;
   static std::shared_ptr<MsContext> inst_context_;
@@ -393,6 +395,8 @@ template <>
 inline void MsContext::set_param_inner<std::string>(MsCtxParam param, const std::string &value) {
   if (param == MS_CTX_DEVICE_TARGET) {
     SetDeviceTargetFromUser(value);
+  } else if (param == MS_CTX_INFER_BOOST) {
+    SetJitInferBoost(value);
   } else {
     string_params_[param - MS_CTX_TYPE_STRING_BEGIN] = value;
   }

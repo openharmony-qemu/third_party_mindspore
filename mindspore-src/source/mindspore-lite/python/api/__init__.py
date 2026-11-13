@@ -24,7 +24,9 @@ from importlib.abc import MetaPathFinder
 from mindspore_lite.version import __version__
 from mindspore_lite.context import Context
 from mindspore_lite.converter import FmkType, Converter
-from mindspore_lite.model import ModelType, Model, ModelParallelRunner, ModelGroup, ModelGroupFlag, MultiModelRunner, ModelExecutor
+from mindspore_lite.model import (
+    ModelType, Model, ModelParallelRunner, ModelGroup, ModelGroupFlag, MultiModelRunner, ModelExecutor
+)
 from mindspore_lite.tensor import DataType, Format, Tensor, TensorMeta
 from mindspore_lite.lite_infer import LiteInfer
 from mindspore_lite import lite_infer
@@ -80,3 +82,12 @@ __all__.extend(context.__all__)
 __all__.extend(converter.__all__)
 __all__.extend(model.__all__)
 __all__.extend(tensor.__all__)
+
+# Lazily install the AscendC custom-op .run packages shipped in this wheel into
+# $ASCEND_HOME_PATH on first use (stamp-guarded, idempotent). Wrapped so any
+# failure leaves `import mindspore_lite` fully functional.
+try:
+    from mindspore_lite._ascend_custom_ops import ensure_installed as _ensure_ascend_ops
+    _ensure_ascend_ops()
+except Exception:  # pylint: disable=broad-except
+    pass

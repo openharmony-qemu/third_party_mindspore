@@ -18,35 +18,37 @@
 #include <functional>
 #include <unordered_map>
 #include <string>
-#include "mindspore/ops/op_def/math_ops.h"
-#include "mindspore/ops/op_def/array_ops.h"
-#include "include/common/utils/anfalgo.h"
+#include <memory>
+#include <vector>
+#include "primitive/math_ops.h"
+#include "primitive/array_ops.h"
+#include "include/utils/anfalgo.h"
 #include "utils/anf_utils.h"
 #include "utils/ms_context.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_callback.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_callback.h"
 #include "backend/ms_backend/graph_fusion/core/graph_kernel_utils.h"
 #include "backend/ms_backend/graph_fusion/core/value_depend_op_utils.h"
 #include "backend/ms_backend/graph_fusion/graph_kernel_helper.h"
-#include "backend/ms_backend/graph_fusion/adapter/graph_kernel_comm_info_manager.h"
-#include "mindspore/ops/op_def/other_ops.h"  // collective communication operations
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_e.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_f.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_i.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_n.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_o.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_comm_info_manager.h"
+#include "primitive/other_ops.h"  // collective communication operations
+#include "primitive/framework_ops.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_e.h"
+#include "primitive/auto_generate/gen_ops_primitive_f.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_i.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_n.h"
+#include "primitive/auto_generate/gen_ops_primitive_o.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 
 namespace mindspore::graphkernel {
 namespace {
@@ -59,7 +61,19 @@ namespace {
 constexpr int64_t kMaxDimSize = UINT16_MAX - UINT8_MAX;
 constexpr int64_t kMinDimSize = 512;
 
-std::set<TypeId> dvm_float_types{kNumberTypeFloat16, kNumberTypeFloat32, kNumberTypeBFloat16};
+bool IsFloatType(TypeId type_id) {
+  switch (type_id) {
+    case kNumberTypeFloat16:
+    case kNumberTypeFloat32:
+    case kNumberTypeBFloat16:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool IsFloatIntType(TypeId type_id) { return IsFloatType(type_id) || type_id == kNumberTypeInt32; }
+
 class DvmSupportChecker {
  public:
   static DvmSupportChecker &Instance() {
@@ -86,12 +100,27 @@ class DvmSupportChecker {
       return true;
     } else {
       auto node_output_type = GetNodeOutputType(node);
-      return dvm_float_types.find(node_output_type) != dvm_float_types.end() && InputCheck(node, {});
+      return IsFloatType(node_output_type) && InputCheck(node, {});
     }
   }
 
  private:
   DvmSupportChecker() {
+    auto input_same_type = [](const AnfNodePtr &node) {
+      auto cb = Callback::Instance();
+      MS_EXCEPTION_IF_NULL(cb);
+      auto input_num = common::AnfAlgo::GetInputTensorNum(node);
+      if (input_num > 1) {
+        auto base_type = cb->GetInputType(node, 0);
+        for (size_t i = 1; i < input_num; ++i) {
+          auto input_type = cb->GetInputType(node, i);
+          if (input_type != base_type) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
     auto input_check_all = [](const AnfNodePtr &node) { return InputCheck(node, {}); };
     auto input_check_first = [](const AnfNodePtr &node) { return InputCheck(node, {1}); };
     auto cast_check = [](const AnfNodePtr &node) {
@@ -106,13 +135,13 @@ class DvmSupportChecker {
     };
     auto int_op_check = [](const AnfNodePtr &node) {
       auto node_output_type = GetNodeOutputType(node);
-      return (dvm_float_types.find(node_output_type) != dvm_float_types.end() || node_output_type == kNumberTypeInt32);
+      return IsFloatIntType(node_output_type);
     };
     auto compare_check = [](const AnfNodePtr &node) {
       auto cb = Callback::Instance();
       MS_EXCEPTION_IF_NULL(cb);
       auto node_input_type = cb->GetInputType(node, 0);
-      return (dvm_float_types.find(node_input_type) != dvm_float_types.end() || node_input_type == kNumberTypeInt32);
+      return IsFloatIntType(node_input_type);
     };
     auto transpose_op_check = [](const AnfNodePtr &node) {
       auto node_output_type = GetNodeOutputType(node);
@@ -126,8 +155,8 @@ class DvmSupportChecker {
         return false;
       }
       const auto &node_input_shape = cb->GetInputShape(node, 0);
-      auto input_size =
-        std::accumulate(node_input_shape.begin(), node_input_shape.end(), 1, std::multiplies<int64_t>());
+      auto input_size = std::accumulate(node_input_shape.begin(), node_input_shape.end(), static_cast<int64_t>(1),
+                                        std::multiplies<int64_t>());
       if (input_size == 1) {
         return false;
       }
@@ -146,23 +175,23 @@ class DvmSupportChecker {
     // reducesum op
     check_func_["ReduceSum"] = {DvmSupportChecker::DvmReduceSumSupported, input_check_first};
     // cmp op
-    check_func_["Equal"] = {compare_check};
-    check_func_["NotEqual"] = {compare_check};
-    check_func_["Greater"] = {compare_check};
-    check_func_["GreaterEqual"] = {compare_check};
-    check_func_["Less"] = {compare_check};
-    check_func_["LessEqual"] = {compare_check};
+    check_func_["Equal"] = {FloatIntMixTypeInputCheck};
+    check_func_["NotEqual"] = {compare_check, input_same_type};
+    check_func_["Greater"] = {compare_check, input_same_type};
+    check_func_["GreaterEqual"] = {compare_check, input_same_type};
+    check_func_["Less"] = {FloatIntMixTypeInputCheck};
+    check_func_["LessEqual"] = {compare_check, input_same_type};
     check_func_["IsFinite"] = {compare_check, [](const AnfNodePtr &node) {
                                  return Callback::Instance()->GetInputType(node, 0) != kNumberTypeInt32;
                                }};
     // select op
-    check_func_["Select"] = {DvmSupportChecker::DvmSelectSupported, [](const AnfNodePtr &node) {
-                               return InputCheck(node, {2, 3});
-                             }};
+    check_func_["Select"] = {DvmSupportChecker::DvmSelectSupported,
+                             [](const AnfNodePtr &node) { return InputCheck(node, {2, 3}); }};
     // int op
     check_func_["Add"] = {int_op_check, input_check_all};
     check_func_["Sub"] = {int_op_check, input_check_all};
-    check_func_["Mul"] = {int_op_check, input_check_all};
+    check_func_["Mul"] = {FloatIntMixTypeCheck};
+    check_func_["Div"] = {FloatMixTypeCheck};
     check_func_["Maximum"] = {int_op_check, input_check_all};
     check_func_["Minimum"] = {int_op_check, input_check_all};
     check_func_["Neg"] = {int_op_check, input_check_all};
@@ -180,6 +209,7 @@ class DvmSupportChecker {
     check_func_["Transpose"] = {transpose_op_check, input_check_all};
     // collective comm op
     check_func_["AllReduce"] = {collective_comm_op_check};
+    check_func_["Reshape"] = {DvmSupportChecker::DvmReshapeSupported};
   }
 
   static TypeId GetNodeOutputType(const AnfNodePtr &node) {
@@ -213,6 +243,41 @@ class DvmSupportChecker {
       }
     }
     return true;
+  }
+
+  static bool MixTypeCheck(const AnfNodePtr &node, const std::function<bool(TypeId)> &type_check,
+                           const std::vector<size_t> &inputs_to_check, bool check_output) {
+    MS_EXCEPTION_IF_NULL(node);
+    auto cb = Callback::Instance();
+    MS_EXCEPTION_IF_NULL(cb);
+    if (check_output) {
+      auto output_type = cb->GetOutputType(node, 0);
+      if (!type_check(output_type)) {
+        return false;
+      }
+    }
+    std::vector<size_t> inputs(inputs_to_check);
+    size_t input_num = common::AnfAlgo::GetInputTensorNum(node);
+    if (inputs_to_check.empty()) {
+      for (size_t i = 1; i <= input_num; ++i) {
+        inputs.push_back(i);
+      }
+    }
+    for (auto idx : inputs) {
+      auto input_type = cb->GetInputType(node, idx - 1);
+      if (!type_check(input_type)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool FloatMixTypeCheck(const AnfNodePtr &node) { return MixTypeCheck(node, IsFloatType, {}, true); }
+
+  static bool FloatIntMixTypeCheck(const AnfNodePtr &node) { return MixTypeCheck(node, IsFloatIntType, {}, true); }
+
+  static bool FloatIntMixTypeInputCheck(const AnfNodePtr &node) {
+    return MixTypeCheck(node, IsFloatIntType, {}, false);
   }
 
   static bool CheckFormat(const AnfNodePtr &node) {
@@ -280,7 +345,7 @@ class DvmSupportChecker {
         return false;
       }
     }
-    return (dvm_float_types.find(node_output_type) != dvm_float_types.end() || node_output_type == kNumberTypeInt32);
+    return IsFloatIntType(node_output_type);
   }
 
   static bool DvmMatMulSupported(const AnfNodePtr &node) {
@@ -299,8 +364,7 @@ class DvmSupportChecker {
     if (a_shape.back() > kMaxDimSize || b_shape.back() > kMaxDimSize) {
       return false;
     }
-    if (IsPrimitiveCNode(node, prim::kPrimMatMul) && c_shape.back() <= kMinDimSize &&
-        c_shape[c_shape.size() - kSizeTwo] <= kMinDimSize) {
+    if (c_shape.back() <= kMinDimSize && c_shape[c_shape.size() - kSizeTwo] <= kMinDimSize) {
       return false;
     }
     if (IsPrimitiveCNode(node, prim::kPrimBatchMatMul) && c_shape.size() > kSizeFour) {
@@ -363,8 +427,24 @@ class DvmSupportChecker {
         return false;
       }
     }
-    return dvm_float_types.find(node_output_type) != dvm_float_types.end();
+    return IsFloatType(node_output_type);
   }
+
+  static bool DvmCubeReshapeSupported(const AnfNodePtr &reshape_node) {
+    auto node = reshape_node->cast<CNodePtr>()->input(kIndex1);
+    AnfNodePtr cube_op = nullptr;
+    if (IsPrimitiveCNode(node, prim::kPrimMatMul) || IsPrimitiveCNode(node, prim::kPrimBatchMatMul)) {
+      cube_op = node;
+    } else if (IsPrimitiveCNode(node, prim::kPrimTupleGetItem)) {
+      auto cnode = node->cast<CNodePtr>()->input(kIndex1);
+      if (IsPrimitiveCNode(cnode, prim::kPrimGroupedMatmul)) {
+        cube_op = cnode;
+      }
+    }
+    return cube_op && StaticShapeCluster::CanClusterableOp(cube_op, StaticShapeCluster::GetClusterOps());
+  }
+
+  static bool DvmReshapeSupported(const AnfNodePtr &node) { return DvmSupportChecker::DvmCubeReshapeSupported(node); }
 
   static bool DvmSelectSupported(const AnfNodePtr &node) {
     auto node_output_type = GetNodeOutputType(node);
@@ -372,8 +452,9 @@ class DvmSupportChecker {
     if (cb->GetInputType(node, 0) != kNumberTypeBool) {
       return false;
     }
-    return dvm_float_types.find(node_output_type) != dvm_float_types.end();
+    return IsFloatType(node_output_type);
   }
+
   std::unordered_map<std::string, std::vector<std::function<bool(const AnfNodePtr &)>>> check_func_;
 };
 
@@ -505,7 +586,7 @@ const std::vector<OpWithLevel> clusterable_ops_with_level_dvm = {
   {kAscendDevice, OpLevel_0, prim::kPrimLogicalOr},    {kAscendDevice, OpLevel_0, prim::kPrimLogicalNot},
   {kAscendDevice, OpLevel_0, prim::kPrimSelect},       {kAscendDevice, OpLevel_0, prim::kPrimAssign},
   {kAscendDevice, OpLevel_0, prim::kPrimReduceSum},    {kAscendDevice, OpLevel_0, prim::kPrimIsFinite},
-  {kAscendDevice, OpLevel_2, prim::kPrimReshape},      {kAscendDevice, OpLevel_0, prim::kPrimTranspose},
+  {kAscendDevice, OpLevel_1, prim::kPrimReshape},      {kAscendDevice, OpLevel_0, prim::kPrimTranspose},
   {kAscendDevice, OpLevel_0, prim::kPrimFloor},        {kAscendDevice, OpLevel_0, prim::kPrimCeil},
   {kAscendDevice, OpLevel_0, prim::kPrimTrunc},        {kAscendDevice, OpLevel_1, prim::kPrimMatMul},
   {kAscendDevice, OpLevel_1, prim::kPrimBatchMatMul},  {kAscendDevice, OpLevel_1, prim::kPrimGroupedMatmul},

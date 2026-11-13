@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "include/backend/distributed/init.h"
+#include "include/cluster/init.h"
 #if ((defined ENABLE_CPU) && (!defined _WIN32) && !defined(__APPLE__))
 #include <signal.h>
 #endif
@@ -23,15 +23,12 @@
 #include <memory>
 #include <map>
 #include <functional>
-#include "include/common/callback.h"
-#include "tools/error_handler/exit_handler.h"
-#include "runtime/pipeline/pipeline.h"
+#include "include/utils/callback.h"
+#include "include/runtime/pipeline/pipeline.h"
 #include "utils/ms_exception.h"
 
 namespace mindspore {
 namespace distributed {
-constexpr auto kOpExecutorWorkerJoinName = "OpExecutorWorkerJoin";
-using mindspore::tools::TFTWaitSem;
 bool Initialize() {
   // If this process participates in the cluster building, we need to initialize cluster context.
   PROF_START(distributed_cluster_init);
@@ -66,7 +63,7 @@ bool Initialize() {
 
     // Release PyNative resources.
     runtime::Pipeline::Get().WaitAll();
-    callback::CommonCallback::GetInstance().GetCallback<void>(kOpExecutorWorkerJoinName)();
+    runtime::Pipeline::Get().WorkerJoin();
     MS_LOG(INFO) << "Scheduler ends waiting for cluster to exit.";
     exit(0);
     return true;
@@ -76,15 +73,16 @@ bool Initialize() {
   return true;
 }
 
-bool Initialize(std::optional<std::string> url, int64_t timeout, uint32_t world_size, uint32_t node_id,
-                cluster::TCPStoreClientPtr store) {
-  if (!InitializeCluster(url, timeout, world_size, node_id, store)) {
+bool Initialize(int64_t timeout, uint32_t world_size, uint32_t node_id, cluster::TCPStoreClientPtr store,
+                const std::string &group_name) {
+  MS_LOG(WARNING) << "Start initializing communication without scheduler process...";
+  if (!InitializeCluster(timeout, world_size, node_id, store, group_name)) {
     MS_LOG(EXCEPTION) << "Failed to initialize distributed job cluster without scheduler!";
   }
 
   PROF_START(distributed_collective_init);
   // Initialize the collective manager regardless of whether the cluster is initialized or not.
-  if (!InitializeCollective()) {
+  if (!InitializeCollective(group_name)) {
     MS_LOG(EXCEPTION)
       << "Failed to initialize collective communication because some processes in the cluster are not successfully "
          "spawned. You can run command: 'grep -rn -E 'ERROR|CRITICAL' -C 10' in your log directory to filter out error "
@@ -102,7 +100,8 @@ bool Finalize() {
     return false;
   }
 
-  if (!FinalizeCluster()) {
+  bool finalize_cluster = cluster::ClusterContext::instance()->Finalize();
+  if (!finalize_cluster) {
     MS_LOG(ERROR) << "Failed to finalize cluster.";
     return false;
   }
@@ -122,10 +121,9 @@ bool InitializeCluster() {
   // Set the callback for the cluster node.
   auto callback = std::make_shared<std::function<void(void)>>([]() {
     MS_LOG(WARNING) << "Callback on exception is called.";
-    if (TFTWaitSem::IsEnable()) {
-      MS_LOG(INFO) << "Start waiting for TFT.";
-      TFTWaitSem::GetInstance().Wait();
-      MS_LOG(INFO) << "End waiting for TFT.";
+    auto tft_wait_sem_cb = GET_COMMON_CALLBACK(TftWaitSemaphore, void);
+    if (tft_wait_sem_cb != nullptr) {
+      tft_wait_sem_cb();
     }
 
     MS_LOG(DEBUG) << "Start finalizing CollectiveManager in abnormal callback.";
@@ -155,10 +153,9 @@ bool InitializeCluster() {
   return true;
 }
 
-bool InitializeCluster(std::optional<std::string> url, int64_t timeout, uint32_t world_size, uint32_t node_id,
-                       cluster::TCPStoreClientPtr store) {
-  MS_LOG(WARNING) << "Start initializing cluster without scheduler process...";
-  if (!cluster::ClusterContext::instance()->Initialize(url, timeout, world_size, node_id, store)) {
+bool InitializeCluster(int64_t timeout, uint32_t world_size, uint32_t node_id, cluster::TCPStoreClientPtr store,
+                       const std::string &group_name) {
+  if (!cluster::ClusterContext::instance()->Initialize(timeout, world_size, node_id, store, group_name)) {
     MS_LOG(ERROR) << "Failed to initialize cluster.";
     return false;
   }
@@ -166,32 +163,37 @@ bool InitializeCluster(std::optional<std::string> url, int64_t timeout, uint32_t
   auto node = cluster::ClusterContext::instance()->node();
   MS_EXCEPTION_IF_NULL(node);
 
-  if (cluster::ClusterContext::instance()->initialized() && !collective::CollectiveManager::instance()->initialized()) {
-    // Scheduler don't use collective communication library.
-    const auto &cluster_ctx = cluster::ClusterContext::instance();
-    MS_EXCEPTION_IF_NULL(cluster_ctx);
+  const auto &cluster_ctx = cluster::ClusterContext::instance();
+  MS_EXCEPTION_IF_NULL(cluster_ctx);
 
-    // Global rank id and size should be manually set if cluster is initialized by MindSpore communication framework.
-    collective::CollectiveManager::instance()->set_global_rank_id(node->rank_id());
-    auto global_rank_size = cluster_ctx->node_num(cluster_ctx->node_role());
-    collective::CollectiveManager::instance()->set_global_rank_size(global_rank_size);
-  }
+  // Global rank id and size should be manually set if cluster is initialized by MindSpore communication framework.
+  collective::CollectiveManager::instance()->set_global_rank_id(node->rank_id());
+  auto global_rank_size = cluster_ctx->node_num(cluster_ctx->node_role());
+  collective::CollectiveManager::instance()->set_global_rank_size(global_rank_size);
 #endif
   return true;
 }
 
-bool FinalizeCluster() { return cluster::ClusterContext::instance()->Finalize(); }
-
-bool InitializeCollective() {
-  if (collective::CollectiveManager::instance()->initialized()) {
-    return true;
+void FinalizeCluster() {
+  if (distributed::cluster::ClusterContext::instance()->initialized()) {
+    if (!distributed::cluster_exit_with_exception()) {
+      MS_LOG(INFO) << "Start finalize the cluster instance.";
+      // Finalize MindSpore cluster only when this process exits without any exception.
+      (void)distributed::cluster::ClusterContext::instance()->Finalize(UINT32_MAX);
+      MS_LOG(INFO) << "End finalize the cluster instance.";
+    } else {
+      (void)distributed::cluster::ClusterContext::instance()->StopThreadsOnException();
+    }
   }
+}
+
+bool InitializeCollective(const std::string &group_name) {
   if (cluster::ClusterContext::instance()->initialized() &&
       cluster::ClusterContext::instance()->node_role() == kEnvRoleOfScheduler) {
     MS_LOG(INFO) << "Scheduler node does not need to initialize collective communication.";
     return true;
   }
-  if (!collective::CollectiveManager::instance()->Initialize()) {
+  if (!collective::CollectiveManager::instance()->Initialize(group_name)) {
     return false;
   }
   return true;

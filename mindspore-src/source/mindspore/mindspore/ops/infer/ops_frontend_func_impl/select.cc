@@ -22,7 +22,7 @@
 #include "ir/tensor_new.h"
 #include "ops/ops_frontend_func_impl.h"
 #include "ops_utils/op_utils.h"
-#include "mindspore/ops/op_def/op_name.h"
+#include "primitive/op_name.h"
 #include "ir/dtype.h"
 #include "utils/check_convert_utils.h"
 
@@ -110,6 +110,13 @@ class SelectFrontendFuncImpl : public OpFrontendFuncImpl {
     auto x_shape = input_args[kSelectXIndex]->GetShape()->GetShapeVector();
     auto y_shape = input_args[kSelectYIndex]->GetShape()->GetShapeVector();
     if (IsDynamic(cond_shape) || IsDynamic(x_shape) || IsDynamic(y_shape)) {
+      return nullptr;
+    }
+    // Skip constant folding when broadcasting is required: this InferValue path uses
+    // a non-broadcasting elementwise loop and a result tensor sized from x_shape,
+    // which produces wrong shape/values for broadcastable inputs. Defer to the
+    // runtime Select kernel (and SelectFuncImpl::InferShape) which handle broadcasting.
+    if (cond_shape != x_shape || x_shape != y_shape) {
       return nullptr;
     }
     auto conds = cond_tensor->data_c();

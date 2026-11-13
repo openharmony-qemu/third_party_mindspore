@@ -23,14 +23,17 @@ else()
             ${TEST_DIR}/main.cc
             ${TEST_DIR}/common/common_test.cc
             ${TEST_DIR}/ut/src/infer_test.cc
+            ${TEST_DIR}/ut/src/flatbuffers_verifier_test.cc
             ${TEST_DIR}/ut/src/utils_test.cc
             ${TEST_DIR}/ut/src/scheduler_test.cc
+            ${TEST_DIR}/ut/src/model_obfuscation_test.cc
             ${TEST_DIR}/ut/src/runtime/dynamic_mem_manager_test.cc
             ${TEST_DIR}/ut/src/registry/registry_test.cc
             ${TEST_DIR}/ut/src/registry/registry_custom_op_test.cc
             ${TEST_DIR}/st/multiple_device_test.cc
             ${TEST_DIR}/st/mindrt_parallel_runtime_test.cc
             ${TEST_DIR}/st/mix_data_type_test.cc
+            ${TEST_DIR}/ut/nnacl/fp32/*.cc
             ${TEST_DIR}/ut/nnacl/infer/*.cc
             ${TEST_DIR}/ut/src/runtime/kernel/arm/common/*.cc
             ${TEST_DIR}/ut/src/runtime/kernel/arm/fp32/*.cc
@@ -43,6 +46,11 @@ endif()
 
 if(MSLITE_ENABLE_RUNTIME_CONVERT)
     list(APPEND TEST_UT_SRC ${TEST_DIR}/ut/src/runtime/runtime_convert_tests.cc)
+endif()
+
+# UT for Status check
+if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
+    list(APPEND TEST_UT_SRC ${TEST_DIR}/ut/src/api/model_test.cc)
 endif()
 
 if(MSLITE_ENABLE_RUNTIME_PASS)
@@ -74,6 +82,13 @@ if(MSLITE_GPU_BACKEND STREQUAL opencl)
     endif()
 endif()
 
+if(MSLITE_ENABLE_DSP)
+    file(GLOB_RECURSE TEST_GPU_UT_SRC
+        ${TEST_DIR}/ut/src/runtime/kernel/dsp/*.cc
+        )
+    list(APPEND TEST_UT_SRC ${TEST_GPU_UT_SRC})
+endif()
+
 if(MSLITE_GPU_BACKEND STREQUAL cuda)
     set(CUDA_PATH $ENV{CUDA_HOME})
     include_directories(${CUDA_PATH}/include)
@@ -89,6 +104,7 @@ if(MSLITE_ENABLE_INT8 AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_EN
     file(GLOB_RECURSE TEST_INT8_UT_SRC
             ${TEST_DIR}/ut/src/runtime/kernel/arm/int8/*.cc
             ${TEST_DIR}/ut/nnacl/int8/*.cc
+            ${TEST_DIR}/ut/nnacl/fp32/*.cc
             )
     list(APPEND TEST_UT_SRC ${TEST_INT8_UT_SRC})
 endif()
@@ -170,10 +186,18 @@ set(TEST_SRC
         ${TEST_LITE_SRC}
         )
 
+if(MSLITE_ENABLE_SERVER_INFERENCE OR MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
+    list(APPEND TEST_SRC ${TEST_DIR}/ut/src/api/model_parallel_runner_test.cc)
+endif()
+
 add_executable(lite-test ${TEST_SRC})
 add_dependencies(lite-test fbs_src fbs_inner_src)
 
-target_link_libraries(lite-test mindspore-lite dl mindspore::gtest)
+if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
+    target_link_libraries(lite-test mindspore-extendrt dl mindspore::gtest)
+else()
+    target_link_libraries(lite-test mindspore-lite dl mindspore::gtest)
+endif()
 
 # test file using gmock
 target_link_libraries(lite-test mindspore::gmock)
@@ -184,14 +208,12 @@ target_link_libraries(lite-test gmock_tests)
 
 if(MSLITE_ENABLE_TRAIN)
     target_link_libraries(lite-test mindspore-lite-train)
-    if(NOT MSLITE_MINDDATA_IMPLEMENT STREQUAL "off"
-    AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-        target_link_libraries(lite-test minddata-lite)
-    endif()
 endif()
 
 if(PLATFORM_ARM AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    target_link_libraries(lite-test log)
+    if(NOT TARGET_FT78 AND NOT TARGET_FT04)
+        target_link_libraries(lite-test log)
+    endif()
 else()
     target_link_libraries(lite-test mindspore::securec pthread)
 endif()
@@ -239,6 +261,7 @@ if(MSLITE_ENABLE_CONVERTER AND (NOT MSLITE_ENABLE_RUNTIME_CONVERT))
                 mindspore::json
                 -Wl,--whole-archive mindspore_core -Wl,--no-whole-archive
                 mindspore_ops
+                mslite_primitive_mid
                 mindspore::glog
                 mindspore::flatbuffers
                 preprocess_mid
@@ -263,13 +286,18 @@ endif()
 
 if(MSLITE_ENABLE_CONVERTER AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
     target_link_libraries(lite-test-converter tflite_parser_mid caffe_parser_mid
-                                    onnx_parser_mid tf_parser_mid)
+                                    onnx_parser_mid tf_parser_mid third_party_parser_mid)
 endif()
 
-if(MSLITE_ENABLE_MODEL_OBF)
-    target_link_libraries(lite-test ${OBF_LIB_DIR}/libmsdeobfuscator-lite.so)
-endif()
 
 if(MSLITE_ENABLE_KERNEL_EXECUTOR)
     target_link_libraries(lite-test kernel_executor)
+endif()
+
+if(TARGET_FT78)
+    set(PNNACORE_DRIVERS "$ENV{DSP_SDK_PATH}/pnna_core/drivers")
+    target_link_options(lite-test PRIVATE
+        "-Wl,-rpath-link,${PNNACORE_DRIVERS}"
+        "-Wl,-rpath,${PNNACORE_DRIVERS}"
+    )
 endif()

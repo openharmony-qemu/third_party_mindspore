@@ -33,9 +33,9 @@
 #include <atomic>
 #include "utils/log_adapter.h"
 #include "cluster/rpc/core/comm_util.h"
-#include "include/backend/distributed/ps/constants.h"
-#include "cluster/rpc/core/file_configuration.h"
-#include "include/backend/distributed/ps/ps_context.h"
+#include "include/cluster/rpc/constants.h"
+#include "include/cluster/rpc/file_configuration.h"
+#include "include/cluster/topology/ps_context.h"
 
 namespace mindspore {
 namespace ps {
@@ -47,6 +47,7 @@ class SSLClient {
     return instance;
   }
   SSL_CTX *GetSSLCtx() const;
+  const std::string &GetExpectedHostname() const;
 
  private:
   SSLClient();
@@ -63,6 +64,7 @@ class SSLClient {
                   std::string ca_path);
 
   SSL_CTX *ssl_ctx_;
+  std::string expected_hostname_;
   std::unique_ptr<std::thread> check_time_thread_;
   std::atomic<bool> running_;
   std::atomic<bool> is_ready_;

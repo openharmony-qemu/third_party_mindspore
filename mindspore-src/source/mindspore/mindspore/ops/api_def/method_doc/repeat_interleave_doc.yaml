@@ -5,16 +5,17 @@ repeat_interleave:
     Repeat elements of a tensor along a dim, like :func:`mindspore.numpy.repeat`.
 
     .. warning::
-        Only support on Atlas A2 training series.
+        Non-backward-compatible change after version 2.9.0: overload `repeat_interleave(repeats, dim=None)` will be removed,
+        and only `repeat_interleave(repeats, dim=None, *, output_size=None)` will be supported.
 
     .. note::
-        The self tensor to repeat values for. Must be of type: float16, float32, 
+        The self tensor to repeat values for. Must be of type: float16, float32,
         int8, uint8, int16, int32, or int64.
 
     Args:
         repeats (Union[int, tuple, list, Tensor]): The number of times to repeat, must be positive.
-        dim (int, optional): The dim along which to repeat, Default: ``None``. if dim is None,
-            the self Tensor will be flattened and the output will alse be flattened.
+        dim (int, optional): The dim along which to repeat, Default: ``None``. If dim is None,
+            the self Tensor will be flattened and the output will also be flattened.
 
     Keyword Args:
         output_size (int, optional): Total output size for the given axis (e.g. sum of repeats),
@@ -49,7 +50,7 @@ repeat_interleave:
     .. method:: Tensor.repeat_interleave(repeats, dim=None) -> Tensor
         :noindex:
 
-    Repeat elements of a tensor along an dim, like :func:`mindspore.numpy.repeat`.
+    Repeat elements of a tensor along a dim, like :func:`mindspore.numpy.repeat`.
 
     .. note::
         The tensor to repeat values for. Must be of type: float16,
@@ -57,8 +58,8 @@ repeat_interleave:
 
     Args:
         repeats (Union[int, tuple, list, Tensor]): The number of times to repeat, must be positive.
-        dim (int, optional): The dim along which to repeat, Default: ``None``. if dim is None,
-            the self Tensor will be flattened and the output will alse be flattened.
+        dim (int, optional): The dim along which to repeat, Default: ``None``. If dim is None,
+            the self Tensor will be flattened and the output will also be flattened.
 
     Returns:
         One tensor with values repeated along the specified dim. If self has shape

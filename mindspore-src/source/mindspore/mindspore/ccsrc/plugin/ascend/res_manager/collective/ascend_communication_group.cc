@@ -15,26 +15,99 @@
  */
 
 #include "plugin/ascend/res_manager/collective/ascend_communication_group.h"
+#include "include/utils/callback.h"
+#if !defined(_WIN32) && !defined(_WIN64)
+#include <arpa/inet.h>
+#endif
 #include <map>
+#include <vector>
 #include <variant>
 #include <unordered_map>
 #include <algorithm>
-#include "tools/error_handler/error_config.h"
-#include "include/backend/distributed/collective/collective_manager.h"
+#include <cctype>
+#include <string>
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
-#include "plugin/ascend/res_manager/error_manager/collective_comm_monitor.h"
 #include "plugin/ascend/res_manager/collective/ascend_collective_comm_lib.h"
 #include "utils/ms_context.h"
+#include "utils/ascend_soc_traits.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_rt_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/symbol_utils.h"
-#include "include/backend/distributed/cluster/cluster_context.h"
+#include "include/cluster/topology/cluster_context.h"
 #include "plugin/ascend/res_manager/hal_manager/ascend_err_manager.h"
 #include "plugin/ascend/res_manager/collective/utils.h"
+#include "plugin/ascend/res_manager/mem_manager/ascend_vmm_adapter.h"
 
 namespace mindspore {
 namespace device {
 namespace ascend {
+constexpr uint32_t kHcclCommConfigNslbDp = 6;
+constexpr uint32_t kHcclCommConfigDeterministicFalse = 0;
+constexpr uint32_t kHcclCommConfigDeterministicTrue = 1;
+constexpr uint32_t kHcclCommConfigDeterministicStrict = 2;
+namespace {
+constexpr char kZeroCopyGroupPrefix[] = "hccl_zero_copy_";
+constexpr char kHcclBufferSize[] = "hccl_buffer_size";
+constexpr char kHcclComm[] = "hccl_comm";
+constexpr char kHcclOpExpansionMode[] = "hccl_op_expansion_mode";
+constexpr uint32_t kHcclCommConfigOpExpansionMode = 3;
+constexpr uint32_t kHcclOpExpansionModeDefault = 0;
+constexpr uint32_t kHcclOpExpansionModeHost = 1;
+constexpr uint32_t kHcclOpExpansionModeAicpu = 2;
+constexpr uint32_t kHcclOpExpansionModeAiv = 3;
+
+bool IsZeroCopyGroupName(const std::string &group_name) { return group_name.rfind(kZeroCopyGroupPrefix, 0) == 0; }
+
+std::string ToUpper(const std::string &value) {
+  std::string upper_value = value;
+  std::transform(upper_value.begin(), upper_value.end(), upper_value.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+  return upper_value;
+}
+
+uint32_t ParseHcclOpExpansionMode(const std::variant<int64_t, uint32_t, std::string> &config_value) {
+  if (std::holds_alternative<std::string>(config_value)) {
+    const auto mode = ToUpper(std::get<std::string>(config_value));
+    if (mode == "DEFAULT") {
+      return kHcclOpExpansionModeDefault;
+    }
+    if (mode == "HOST") {
+      return kHcclOpExpansionModeHost;
+    }
+    if (mode == "AICPU") {
+      return kHcclOpExpansionModeAicpu;
+    }
+    if (mode == "AIV") {
+      return kHcclOpExpansionModeAiv;
+    }
+    MS_LOG(EXCEPTION) << "Failed to set hcclOpExpansionMode. Value of " << kHcclOpExpansionMode
+                      << " in GroupOptions should be one of DEFAULT, HOST, AICPU, AIV, but got "
+                      << std::get<std::string>(config_value) << ".";
+    return kHcclOpExpansionModeDefault;
+  }
+  if (std::holds_alternative<int64_t>(config_value)) {
+    int64_t mode = std::get<int64_t>(config_value);
+    if (mode < kHcclOpExpansionModeDefault || mode > kHcclOpExpansionModeAiv) {
+      MS_LOG(EXCEPTION) << "Failed to set hcclOpExpansionMode. Value of " << kHcclOpExpansionMode
+                        << " in GroupOptions should be in range [0, 3], but got " << mode << ".";
+    }
+    return static_cast<uint32_t>(mode);
+  }
+  if (std::holds_alternative<uint32_t>(config_value)) {
+    uint32_t mode = std::get<uint32_t>(config_value);
+    if (mode > kHcclOpExpansionModeAiv) {
+      MS_LOG(EXCEPTION) << "Failed to set hcclOpExpansionMode. Value of " << kHcclOpExpansionMode
+                        << " in GroupOptions should be in range [0, 3], but got " << mode << ".";
+    }
+    return mode;
+  }
+  MS_LOG(EXCEPTION) << "Failed to set hcclOpExpansionMode. Type of " << kHcclOpExpansionMode
+                    << " in GroupOptions should be string or unsigned integer.";
+  return kHcclOpExpansionModeDefault;
+}
+}  // namespace
+
 AscendCommunicationGroup::AscendCommunicationGroup(
   const std::string &name, const std::vector<uint32_t> &group_ranks, uint32_t global_rank, uint32_t local_group_rank,
   uint32_t local_group_size,
@@ -52,7 +125,7 @@ AscendCommunicationGroup::AscendCommunicationGroup(
 bool isGroupWithinLocalMachine(const std::vector<uint32_t> &group_ranks) {
   std::vector<size_t> all_host_hashs = distributed::collective::CollectiveManager::instance()->GetAllHostHashs();
   if (all_host_hashs.empty()) {
-    MS_LOG(WARNING) << "The all_host_hashs_ is empty. Please check whether the local rank ids are successfully "
+    MS_LOG(WARNING) << "The all_host_hashes_ is empty. Please check whether the local rank ids are successfully "
                        "assigned when initializing collective communication";
     return false;
   }
@@ -65,10 +138,10 @@ bool AscendCommunicationGroup::Initialize(void *root_info) {
     return true;
   }
 
-  if (MsContext::GetInstance()->ascend_soc_version() == kAscendVersion310p &&
+  if (MsContext::GetInstance()->AscendSocSupportsFeature(ascend_soc::kAscendFeatureInferCommSkipInterNodeHcclGroup) &&
       !isGroupWithinLocalMachine(group_ranks_)) {
-    MS_LOG(INFO) << "The device is infer card and this group " << name_
-                 << " is inter-node, do not initialize hccl group for this rank list: " << group_ranks_;
+    MS_LOG(WARNING) << "The device is infer card and this group " << name_
+                    << " is inter-node, do not initialize hccl group for this rank list: " << group_ranks_;
     return true;
   }
 
@@ -95,7 +168,7 @@ bool AscendCommunicationGroup::Initialize(void *root_info) {
   // Call HCCL initialize comm API.
   bool ret = false;
   std::string rank_table_file_path = common::GetEnv("RANK_TABLE_FILE");
-  if (hccl_config_.find("hccl_comm") != hccl_config_.end()) {
+  if (hccl_config_.find(kHcclComm) != hccl_config_.end()) {
     ret = InitByHcclComm();
   } else if (!rank_table_file_path.empty() && common::GetEnv(kSimulationLevel).empty() &&
              !distributed::cluster::ClusterContext::instance()->enable_cross_cluster()) {
@@ -114,21 +187,20 @@ bool AscendCommunicationGroup::Initialize(void *root_info) {
   }
   initialized_ = true;
 
-  // Initialize watch dog for every group.
-  if (common::GetEnv(kSimulationLevel).empty() && tools::TftConfig::GetInstance() != nullptr &&
-      (tools::TftConfig::GetInstance()->IsEnableWatchdog() ||
-       tools::TftConfig::GetInstance()->IsEnableSaveHcclOpStatus())) {
-    MS_LOG(INFO) << "Start initializing hccl watchdog on device side for group: " << name_
-                 << ", rank: " << global_rank_;
-    HcclWatchDogManager::GetInstance().AddHandler(
-      std::make_unique<HcclWatchDogHandler>(global_rank_, device_id, name_, comm_, group_ranks_));
-    (void)HcclWatchDogManager::GetInstance().InitHandler(name_);
-    MS_LOG(INFO) << "hccl watchdog on device side is successfully initialized.";
+  const bool enable_hccl_zero_copy = (common::GetEnv("MS_HCCL_ZERO_COPY") == "1");
+  if (enable_hccl_zero_copy && IsZeroCopyGroupName(name_)) {
+    AscendVmmAdapter::GetInstance().SetServerCommForVmm(comm_);
   }
-  distributed::collective::CollectiveManager::instance()->CacheInitedGroups(name_);
+
+  // Initialize watch dog for every group.
+  static auto reg_hccl_watchdog_cb = GET_COMMON_CALLBACK(RegisterHcclWatchDog, void, uint32_t, uint32_t,
+                                                         const std::string &, HcclComm, const std::vector<uint32_t> &);
+  if (reg_hccl_watchdog_cb != nullptr) {
+    reg_hccl_watchdog_cb(global_rank_, device_id, name_, comm_, group_ranks_);
+  }
   // If communication is obtained directly via the external hcom (InitByHcclComm), which does not depend on the
   // synchronization of HCCL, the uniqueID will not be cleared.
-  if (group_rank == 0 && hccl_config_.find("hccl_comm") == hccl_config_.end()) {
+  if (group_rank == 0) {
     distributed::collective::CollectiveManager::instance()->ClearUniqueID(name_);
   }
   (void)CALL_ASCEND_API(aclrtResetDevice, device_id);
@@ -145,21 +217,32 @@ bool AscendCommunicationGroup::Finalize() {
     return true;
   }
 
-  // This function will be called at a lonesome thread that has no rtContext, so HcclCommDestroy will be failed.
-  // Delete these codes when these threads can be bind.
-  auto ms_context = MsContext::GetInstance();
-  MS_EXCEPTION_IF_NULL(ms_context);
-  auto device_id = ms_context->get_param<uint32_t>(MS_CTX_DEVICE_ID);
-  (void)CALL_ASCEND_API(aclrtSetDevice, device_id);
-  HcclWatchDogManager::GetInstance().DestroyHandlerByName(name_);
-  (void)HcclCommDestroy(comm_);
-  (void)CALL_ASCEND_API(aclrtResetDevice, device_id);
+  static auto destroy_hccl_watchdog_handler_cb = GET_COMMON_CALLBACK(DestroyWatchDogHandler, void, const std::string &);
+  if (destroy_hccl_watchdog_handler_cb != nullptr) {
+    destroy_hccl_watchdog_handler_cb(name_);
+  }
+
+  // HcclCommDestroy is only called when the communicator is created by MindSpore. If communicator is passed in via
+  // group's options, the finalization of the HCCL communicator is not managed by MindSpore.
+  if (hccl_config_.find(kHcclComm) == hccl_config_.end()) {
+    // This function will be called at a lonesome thread that has no rtContext, so HcclCommDestroy will be failed.
+    // Delete these codes when these threads can be bind.
+    auto ms_context = MsContext::GetInstance();
+    MS_EXCEPTION_IF_NULL(ms_context);
+    auto device_id = ms_context->get_param<uint32_t>(MS_CTX_DEVICE_ID);
+    (void)CALL_ASCEND_API(aclrtSetDevice, device_id);
+    (void)HcclCommDestroy(comm_);
+    (void)CALL_ASCEND_API(aclrtResetDevice, device_id);
+  }
+
   initialized_ = false;
   comm_ = nullptr;
   return true;
 }
 
 void AscendCommunicationGroup::InitHcclCommConfig(HcclCommConfig *config) {
+  MS_LOG(INFO) << "Start to initialize communication config by HcclCommConfigInit for " << name_;
+  MS_EXCEPTION_IF_NULL(config);
   HcclCommConfigInit(config);
   uint32_t buffsize = GetHcclBufferSize(name_, group_ranks_);
   config->hcclBufferSize = buffsize == 0 ? HCCL_COMM_DEFAULT_BUFFSIZE : buffsize;
@@ -168,33 +251,87 @@ void AscendCommunicationGroup::InitHcclCommConfig(HcclCommConfig *config) {
   // or if this parameter is not configured, hcclDeterministic is configured based on the environment variable
   // 'HCCL_DETERMINISTIC'.
   std::string env_hccl_deterministic = common::GetEnv("HCCL_DETERMINISTIC");
-  config->hcclDeterministic = MsContext::GetInstance()->get_param<std::string>(MS_CTX_DETERMINISTIC) == "ON"
-                                ? 1
-                                : (env_hccl_deterministic == "true" ? 1 : 0);
+  if (MsContext::GetInstance()->get_param<std::string>(MS_CTX_DETERMINISTIC) == "ON") {
+    config->hcclDeterministic = kHcclCommConfigDeterministicTrue;
+  } else if (env_hccl_deterministic == "strict") {
+    config->hcclDeterministic = kHcclCommConfigDeterministicStrict;
+  } else if (env_hccl_deterministic == "true") {
+    config->hcclDeterministic = kHcclCommConfigDeterministicTrue;
+  } else {
+    config->hcclDeterministic = kHcclCommConfigDeterministicFalse;
+  }
+  MS_LOG(INFO) << "End to initialize communication config by HcclCommConfigInit for " << name_
+               << ", hcclDeterministic is " << config->hcclDeterministic << ".";
+}
+
+void AscendCommunicationGroup::SetNslbCommConfig(HcclCommConfig *config) {
+#if !defined(_WIN32) && !defined(_WIN64)
+  MS_EXCEPTION_IF_NULL(config);
+  if (!IsSupportConfigParameter(kHcclCommConfigNslbDp)) {
+    MS_LOG(DEBUG) << "Unsupported HCCL config version, NSLB-DP feature disabled!";
+    return;
+  }
+
+  if (common::GetEnv("MS_SCHED_PORT").empty()) {
+    MS_LOG(DEBUG) << "MS_SCHED_PORT unconfigured, NSLB-DP feature disabled!";
+    return;
+  }
+  uint32_t master_port = static_cast<uint32_t>(std::stoi(common::GetEnv("MS_SCHED_PORT")));
+
+  std::string master_addr = common::GetEnv("MS_SCHED_HOST");
+  if (master_addr.empty()) {
+    MS_LOG(DEBUG) << "MS_SCHED_HOST unconfigured, NSLB-DP feature disabled!";
+    return;
+  }
+  struct sockaddr_in sa;
+  if (inet_pton(AF_INET, master_addr.c_str(), &sa.sin_addr) != 1) {
+    MS_LOG(DEBUG) << "Invalid IPv4 address: " << master_addr << ", NSLB-DP feature disabled!";
+    return;
+  }
+  uint32_t master_ip = ntohl(sa.sin_addr.s_addr);
+
+  // The hcclJobID(uint64_t) is composed of port(uint32_t) in its high-order 32 bits and ip(uint32_t) in its low-order
+  // 32 bits.
+  uint64_t job_id = (static_cast<uint64_t>(master_port) << 32) | master_ip;
+  config->hcclJobID = job_id;
+  config->hcclWorldRankID = global_rank_;
+  MS_LOG(INFO) << "Successfully set NSLB-DP comm config for group: " << name_ << ", hcclJobID: " << job_id
+               << ", hcclWorldRankID: " << global_rank_;
+#endif
 }
 
 HcclCommConfig AscendCommunicationGroup::CreateHcclCommConfig() {
   HcclCommConfig config;
   InitHcclCommConfig(&config);
+  // Set up NSLB-DP config.
+  SetNslbCommConfig(&config);
 
   if (hccl_config_.empty()) {
     return config;
   }
 
   // Parameters passed to HCCL via API's config have higher priority than those set in the environment variableThe.
-  if (hccl_config_.find("hccl_buffer_size") != hccl_config_.end()) {
-    if (std::holds_alternative<int64_t>(hccl_config_["hccl_buffer_size"])) {
-      int64_t size = std::get<int64_t>(hccl_config_["hccl_buffer_size"]);
+  if (hccl_config_.find(kHcclBufferSize) != hccl_config_.end()) {
+    if (std::holds_alternative<int64_t>(hccl_config_[kHcclBufferSize])) {
+      int64_t size = std::get<int64_t>(hccl_config_[kHcclBufferSize]);
       if (size < 0 || size > UINT32_MAX) {
         MS_LOG(EXCEPTION) << "hccl_buffer_size out of uint32_t range: " << size;
       }
       config.hcclBufferSize = static_cast<uint32_t>(size);
-    } else if (std::holds_alternative<uint32_t>(hccl_config_["hccl_buffer_size"])) {
-      config.hcclBufferSize = std::get<uint32_t>(hccl_config_["hccl_buffer_size"]);
+    } else if (std::holds_alternative<uint32_t>(hccl_config_[kHcclBufferSize])) {
+      config.hcclBufferSize = std::get<uint32_t>(hccl_config_[kHcclBufferSize]);
     } else {
       MS_LOG(EXCEPTION)
         << "Failed to set hcclBufferSize. Type of hccl_buffer_size in GroupOptions should be unsigned integer.";
     }
+  }
+
+  if (hccl_config_.find(kHcclOpExpansionMode) != hccl_config_.end()) {
+    if (!IsSupportConfigParameter(kHcclCommConfigOpExpansionMode)) {
+      MS_LOG(EXCEPTION) << "Failed to set hcclOpExpansionMode. The current HCCL version does not support "
+                        << kHcclOpExpansionMode << ".";
+    }
+    config.hcclOpExpansionMode = ParseHcclOpExpansionMode(hccl_config_[kHcclOpExpansionMode]);
   }
 
   return config;
@@ -226,7 +363,7 @@ bool AscendCommunicationGroup::InitByRankTable(std::string rank_table, uint32_t 
   if (name_ == kHCCLGlobalGroupName) {
     // Initialize global communicator by 'HcclCommInitClusterInfoConfig'.
     MS_LOG(WARNING) << "Start to initialize communicator by HcclCommInitClusterInfoConfig for " << name_
-                    << ", hcclBufferSize is " << config->hcclBufferSize << " MB. hcclDeterministic is "
+                    << ", hcclBufferSize is " << config->hcclBufferSize << " MB, hcclDeterministic is "
                     << config->hcclDeterministic;
     if (hccl::HcclAdapter::GetInstance().HcclCommInitClusterInfoConfig(static_cast<const char *>(rank_table.c_str()),
                                                                        static_cast<uint32_t>(global_rank_), config,
@@ -239,7 +376,7 @@ bool AscendCommunicationGroup::InitByRankTable(std::string rank_table, uint32_t 
   } else {
     // split sub communicator from global communicator by 'HcclCreateSubCommConfig'.
     MS_LOG(WARNING) << "Start to initialize communicator by HcclCreateSubCommConfig for " << name_
-                    << ", hcclBufferSize is " << config->hcclBufferSize << " MB. hcclDeterministic is "
+                    << ", hcclBufferSize is " << config->hcclBufferSize << " MB, hcclDeterministic is "
                     << config->hcclDeterministic;
     // The HCCL global communicator. This is used as a parameter to segment sub communicator if initializing with
     // 'HcclCreateSubCommConfig'.
@@ -261,10 +398,10 @@ bool AscendCommunicationGroup::InitByRankTable(std::string rank_table, uint32_t 
 
 bool AscendCommunicationGroup::InitByHcclComm() {
   MS_LOG(INFO) << "Start to initialize communicator by Hcom from hccl config for " << name_;
-  if (!std::holds_alternative<int64_t>(hccl_config_["hccl_comm"])) {
+  if (!std::holds_alternative<int64_t>(hccl_config_[kHcclComm])) {
     MS_LOG(EXCEPTION) << "Failed to get hcom. Type of hccl_comm in GroupOptions should be int64.";
   }
-  comm_ = reinterpret_cast<HcclComm>(static_cast<intptr_t>(std::get<int64_t>(hccl_config_["hccl_comm"])));
+  comm_ = reinterpret_cast<HcclComm>(static_cast<intptr_t>(std::get<int64_t>(hccl_config_[kHcclComm])));
   MS_LOG(INFO) << "End to initialize communicator by Hcom from hccl config for " << name_;
   return true;
 }
@@ -295,24 +432,7 @@ void *AscendCommunicationGroup::GenerateRootInfo(size_t *root_info_size) {
   return &unique_id_;
 }
 
-bool AscendCommunicationGroup::SetGlobalCommInfo(uint32_t master_ip, uint32_t master_port, uint32_t total_rank_size,
-                                                 uint32_t node_rank, uint32_t local_rank_size) {
-  MS_LOG(WARNING) << "Start to SetGlobalCommInfo for " << name_ << ", master_ip:" << master_ip
-                  << ", master_port:" << master_port << ", node_rank:" << node_rank
-                  << ", total_rank_size:" << total_rank_size << ", local_rank_size" << local_rank_size;
-  int32_t ret = hccl::HcclAdapter::GetInstance().HcclSetGlobalCommInfo(master_ip, master_port, total_rank_size,
-                                                                       node_rank, local_rank_size);
-  if (ret == static_cast<int32_t>(HCCL_E_NOT_SUPPORT)) {
-    MS_LOG(INFO) << "HcclSetGlobalCommInfo is not supported.";
-  } else if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-    MS_LOG(ERROR) << "Failed to set HCCL global comm info: " << CALL_ASCEND_API(aclGetRecentErrMsg);
-    return false;
-  }
-  MS_LOG(WARNING) << "End to SetGlobalCommInfo for " << name_;
-  return true;
-}
-
-bool AscendCommunicationGroup::IsSupportConfigParameter(HcclCommConfigCapability config_parameter) {
+bool AscendCommunicationGroup::IsSupportConfigParameter(uint32_t config_parameter) {
   return config_parameter < hccl::HcclAdapter::GetInstance().HcclGetCommConfigCapability();
 }
 

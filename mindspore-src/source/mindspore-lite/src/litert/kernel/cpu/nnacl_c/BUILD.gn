@@ -32,12 +32,10 @@ config("nnacl_public_config") {
     "-fomit-frame-pointer",
     "-fstrict-aliasing",
     "-Wno-ignored-qualifiers",
-    "-Wno-unknown-pragmas"
+    "-Wno-unknown-pragmas",
   ]
   if (is_small_system) {
-    cflags_c += [
-      "-fasm",
-    ]
+    cflags_c += [ "-fasm" ]
   }
   if (target_cpu == "arm" || target_cpu == "arm64") {
     defines += [
@@ -71,8 +69,8 @@ ohos_source_set("nnacl_obj") {
 common_sources = [
   "./common_func.c",
   "./errorcode.c",
-  "./logging.c",
   "./kernel.c",
+  "./logging.c",
   "./nnacl_common.c",
   "./nnacl_utils.c",
   "./tensor_c_utils.c",
@@ -96,29 +94,29 @@ c_kernel_sources = [
   "kernel/convolution_1x1.c",
   "kernel/convolution_base.c",
   "kernel/convolution_delegate.c",
-  "kernel/convolution_depthwise_3x3.c",
   "kernel/convolution_depthwise.c",
+  "kernel/convolution_depthwise_3x3.c",
   "kernel/convolution_depthwise_indirect.c",
-  "kernel/convolution_depthwise_sw_avx.c",
   "kernel/convolution_depthwise_sw.c",
+  "kernel/convolution_depthwise_sw_avx.c",
+  "kernel/convolution_im2col.c",
   "kernel/convolution_im2col_arm32.c",
   "kernel/convolution_im2col_arm64.c",
   "kernel/convolution_im2col_avx.c",
   "kernel/convolution_im2col_base.c",
-  "kernel/convolution_im2col.c",
   "kernel/convolution_im2col_sse.c",
   "kernel/convolution_slidewindow.c",
   "kernel/convolution_sw_1x1.c",
   "kernel/convolution_sw_arm64.c",
   "kernel/convolution_sw_avx.c",
+  "kernel/convolution_winograd.c",
   "kernel/convolution_winograd_arm32.c",
   "kernel/convolution_winograd_arm64.c",
   "kernel/convolution_winograd_avx.c",
   "kernel/convolution_winograd_base.c",
-  "kernel/convolution_winograd.c",
   "kernel/convolution_winograd_sse.c",
-  "kernel/crop_and_resize.c",
   "kernel/crop.c",
+  "kernel/crop_and_resize.c",
   "kernel/deconvolution.c",
   "kernel/deconvolution_depthwise.c",
   "kernel/deconvolution_winograd.c",
@@ -138,11 +136,11 @@ c_kernel_sources = [
   "kernel/layer_norm.c",
   "kernel/local_response_norm.c",
   "kernel/log_softmax.c",
+  "kernel/matmul.c",
   "kernel/matmul_arm32.c",
   "kernel/matmul_arm64.c",
   "kernel/matmul_avx.c",
   "kernel/matmul_base.c",
-  "kernel/matmul.c",
   "kernel/matmul_create.c",
   "kernel/matmul_sse.c",
   "kernel/nllloss.c",
@@ -194,6 +192,7 @@ base_kernel_sources = [
   "base/gather_base.c",
   "base/gather_d_base.c",
   "base/minimal_filtering_generator.c",
+  "base/resize_base.c",
   "base/scatter_nd_binary.c",
   "base/slice_base.c",
   "base/space_to_depth_base.c",
@@ -208,8 +207,8 @@ base_kernel_sources = [
 # list of ${NNACL_DIR}/fp32/*.c
 fp32_kernel_sources = [
   "fp32/activation_fp32.c",
-  "fp32/adder_fp32.c",
   "fp32/add_fp32.c",
+  "fp32/adder_fp32.c",
   "fp32/arg_min_max_fp32.c",
   "fp32/arithmetic_compare_fp32.c",
   "fp32/arithmetic_fp32.c",
@@ -251,6 +250,9 @@ fp32_kernel_sources = [
   "fp32/nllloss_fp32.c",
   "fp32/non_max_suppression_fp32.c",
   "fp32/one_hot_fp32.c",
+  "fp32/online_fusion/cast_gather_reduce_fp32.c",
+  "fp32/online_fusion/reduce_concat_fp32.c",
+  "fp32/online_fusion/split_reduce_concat_fp32.c",
   "fp32/pack_fp32.c",
   "fp32/pack_fp32_opt.c",
   "fp32/pad_fp32.c",
@@ -280,35 +282,26 @@ fp32_kernel_sources = [
   "fp32/winograd_avx.c",
   "fp32/winograd_transform.c",
   "fp32/winograd_utils.c",
-  "fp32/online_fusion/cast_gather_reduce_fp32.c",
-  "fp32/online_fusion/reduce_concat_fp32.c",
-  "fp32/online_fusion/split_reduce_concat_fp32.c",
 ]
 
-no_fast_math_fp32_kernel_sources = [
-  "fp32/resize_fp32.c",
-]
+no_fast_math_fp32_kernel_sources = [ "fp32/resize_fp32.c" ]
 
 avx512_fp32_kernel_sources = [
-  "fp32/matmul_avx512_fp32.c",
   "fp32/conv_im2col_avx512_fp32.c",
-  "fp32/matmul_avx512_mask_fp32.c"
+  "fp32/matmul_avx512_fp32.c",
+  "fp32/matmul_avx512_mask_fp32.c",
 ]
 
 avx_fp32_kernel_sources = [
-  "fp32/conv_sw_avx_fp32.c",
   "fp32/conv_1x1_avx_fp32.c",
-  "fp32/matmul_avx_fp32.c",
   "fp32/conv_depthwise_avx_fp32.c",
+  "fp32/conv_sw_avx_fp32.c",
+  "fp32/matmul_avx_fp32.c",
 ]
 
-arm64_fp32_kernel_sources = [
-  "fp32/conv_sw_arm64_fp32.c",
-]
+arm64_fp32_kernel_sources = [ "fp32/conv_sw_arm64_fp32.c" ]
 
-fp32_sparse_kernel_sources = [
-  "fp32_sparse/matmul_sparse_x1_fp32.c",
-]
+fp32_sparse_kernel_sources = [ "fp32_sparse/matmul_sparse_x1_fp32.c" ]
 
 # list of ${NNACL_DIR}/fp32_grad/*.c
 fp32_grad_kernel_sources = [
@@ -325,6 +318,7 @@ fp32_grad_kernel_sources = [
   "fp32_grad/gemm.c",
   "fp32_grad/layernorm_grad.c",
   "fp32_grad/lstm_grad_fp32.c",
+
   #"fp32_grad/maxpool_grad_grad.c",
   "fp32_grad/nllloss_grad_fp32.c",
   "fp32_grad/pack_ext.c",
@@ -334,6 +328,7 @@ fp32_grad_kernel_sources = [
   "fp32_grad/softmax_cross_entropy_with_logits.c",
   "fp32_grad/softmax_grad.c",
   "fp32_grad/softmax_grad_utils.c",
+
   #"fp32_grad/strided_slice_grad.c",
 ]
 
@@ -377,6 +372,7 @@ fp16_kernel_sources = [
   "fp16/topk_fp16.c",
   "fp16/transpose_fp16.c",
   "fp16/unique_fp16.c",
+  "fp16/unsorted_segment_sum.c",
   "fp16/utils_fp16.c",
   "fp16/where_fp16.c",
   "fp16/winograd_transform_fp16.c",
@@ -402,7 +398,6 @@ fp16_grad_sources = [
   "fp16_grad/pooling_grad.c",
   "fp16_grad/resize_grad.c",
   "fp16_grad/strided_slice_grad.c",
-  "fp16_grad/unsorted_segment_sum.c",
 ]
 
 int8_kernel_sources = [
@@ -410,8 +405,8 @@ int8_kernel_sources = [
   "int8/arg_min_max_int8.c",
   "int8/arithmetic_int8.c",
   "int8/arithmetic_self_int8.c",
-  "int8/batchnorm_int8.c",
   "int8/batch_to_space_int8.c",
+  "int8/batchnorm_int8.c",
   "int8/common_func_int8.c",
   "int8/concat_int8.c",
   "int8/conv1x1_int8.c",
@@ -425,9 +420,10 @@ int8_kernel_sources = [
   "int8/dynamic_gather_int8.c",
   "int8/dynamic_matmul_int8.c",
   "int8/dynamic_quant_int8.c",
+  "int8/elu_int8.c",
   "int8/fixed_point.c",
-  "int8/gather_int8.c",
   "int8/gatherNd_int8.c",
+  "int8/gather_int8.c",
   "int8/hswish_int8.c",
   "int8/l2_norm_int8.c",
   "int8/layer_norm_int8.c",
@@ -449,6 +445,7 @@ int8_kernel_sources = [
   "int8/slice_int8.c",
   "int8/softmax_int8.c",
   "int8/space_to_batch_int8.c",
+  "int8/space_to_depth_int8.c",
   "int8/split_int8.c",
   "int8/squeeze_int8.c",
   "int8/sub_int8.c",
@@ -463,8 +460,8 @@ infer_shape_sources = [
   "infer/activation_grad_infer.c",
   "infer/adam_infer.c",
   "infer/adam_weight_decay_infer.c",
-  "infer/addn_infer.c",
   "infer/add_sub_grad_infer.c",
+  "infer/addn_infer.c",
   "infer/affine_infer.c",
   "infer/all_gather_infer.c",
   "infer/apply_momentum_infer.c",
@@ -493,11 +490,11 @@ infer_shape_sources = [
   "infer/crop_and_resize_infer.c",
   "infer/crop_infer.c",
   "infer/cumsum_infer.c",
+  "infer/custom_gather_d_grad_v2_infer.c",
   "infer/custom_gru_infer.c",
   "infer/custom_is_inf_infer.c",
   "infer/custom_masked_fill_infer.c",
   "infer/custom_tensor_scatter_max_infer.c",
-  "infer/custom_gather_d_grad_v2_infer.c",
   "infer/decoder_layer_infer.c",
   "infer/deconv2d_infer.c",
   "infer/depth_to_space_infer.c",
@@ -631,9 +628,9 @@ arm64_assembly_sources = [
   "assembly/arm64/ConvDw3x3Fp32Stride1.S",
   "assembly/arm64/ConvDw3x3Fp32Stride2.S",
   "assembly/arm64/ConvDw3x3Fp32Vertical.S",
+  "assembly/arm64/ConvDw3x3Int8.S",
   "assembly/arm64/ConvDw3x3Int8Corner.S",
   "assembly/arm64/ConvDw3x3Int8Horizontal.S",
-  "assembly/arm64/ConvDw3x3Int8.S",
   "assembly/arm64/ConvDw3x3Int8Stride2.S",
   "assembly/arm64/ConvDw3x3Int8Vertical.S",
   "assembly/arm64/ConvDw3x3Line.S",
@@ -643,8 +640,8 @@ arm64_assembly_sources = [
   "assembly/arm64/ConvDwFp32Indirect5x5.S",
   "assembly/arm64/ConvDwFp32Row.S",
   "assembly/arm64/ConvDwInt8Center.S",
-  "assembly/arm64/ConvDwInt8PostAlign4PerChannel.S",
   "assembly/arm64/ConvDwInt8PostAlign4.S",
+  "assembly/arm64/ConvDwInt8PostAlign4PerChannel.S",
   "assembly/arm64/ConvDwInt8Row.S",
   "assembly/arm64/ConvFp32Center.S",
   "assembly/arm64/ConvSW1x16Kernel.S",
@@ -663,17 +660,17 @@ arm64_assembly_sources = [
   "assembly/arm64/DeconvDwInt8Post.S",
   "assembly/arm64/DynamicGatherArm64.S",
   "assembly/arm64/IndirectGemmInt16to32_8x4.S",
+  "assembly/arm64/MatVecMulFp32.S",
+  "assembly/arm64/MatVecMulPackFp32.S",
+  "assembly/arm64/MatmulFp32.S",
+  "assembly/arm64/MatmulFp32Opt.S",
   "assembly/arm64/MatmulFp32OptRow12.S",
   "assembly/arm64/MatmulFp32OptRow4.S",
   "assembly/arm64/MatmulFp32OptRow8.S",
-  "assembly/arm64/MatmulFp32Opt.S",
-  "assembly/arm64/MatmulFp32.S",
-  "assembly/arm64/MatmulInt8Opt.S",
   "assembly/arm64/MatmulInt8.S",
+  "assembly/arm64/MatmulInt8Opt.S",
   "assembly/arm64/MatmulR4Int8.S",
   "assembly/arm64/MatmulWinogradFp32.S",
-  "assembly/arm64/MatVecMulFp32.S",
-  "assembly/arm64/MatVecMulPackFp32.S",
   "assembly/arm64/PostFuncBiasReluC4.S",
   "assembly/arm64/PostFuncBiasReluC8.S",
   "assembly/arm64/PostFuncInt8C4Neon64.S",
@@ -691,21 +688,21 @@ arm32_assembly_sources = [
   "assembly/arm32/ConvDwFp32Center.S",
   "assembly/arm32/ConvDwFp32Row.S",
   "assembly/arm32/ConvDwInt8Center.S",
-  "assembly/arm32/ConvDwInt8PostAlign4PerChannel.S",
   "assembly/arm32/ConvDwInt8PostAlign4.S",
+  "assembly/arm32/ConvDwInt8PostAlign4PerChannel.S",
   "assembly/arm32/ConvDwInt8Row.S",
   "assembly/arm32/DeconvDwFp32Center.S",
   "assembly/arm32/DeconvDwInt8Center.S",
   "assembly/arm32/DeconvDwInt8Post.S",
   "assembly/arm32/IndirectGemmInt16to32_8x4.S",
   "assembly/arm32/IndirectGemmInt8_2x4.S",
-  "assembly/arm32/MatmulFp32Opt12x4.S",
-  "assembly/arm32/MatmulFp32Opt.S",
-  "assembly/arm32/MatmulFp32.S",
-  "assembly/arm32/MatmulInt8Opt.S",
-  "assembly/arm32/MatmulInt8.S",
-  "assembly/arm32/MatmulWinogradFp32.S",
   "assembly/arm32/MatVecMulFp32.S",
+  "assembly/arm32/MatmulFp32.S",
+  "assembly/arm32/MatmulFp32Opt.S",
+  "assembly/arm32/MatmulFp32Opt12x4.S",
+  "assembly/arm32/MatmulInt8.S",
+  "assembly/arm32/MatmulInt8Opt.S",
+  "assembly/arm32/MatmulWinogradFp32.S",
   "assembly/arm32/PostFuncBiasReluC4.S",
   "assembly/arm32/PostFuncBiasReluC8.S",
   "assembly/arm32/PreSum4x16Int8Peroc.S",
@@ -718,8 +715,8 @@ arm32_assembly_sources = [
 arm32_fp16_assembly_sources = [
   "assembly/arm82_aarch32_fp16/Float16Tofloat32.S",
   "assembly/arm82_aarch32_fp16/Float32ToFloat16.S",
-  "assembly/arm82_aarch32_fp16/Matmul12x8Fp16.S",
   "assembly/arm82_aarch32_fp16/MatVecMulFp16.S",
+  "assembly/arm82_aarch32_fp16/Matmul12x8Fp16.S",
   "assembly/arm82_aarch32_fp16/TiledC4MatmulFp16.S",
   "assembly/arm82_aarch32_fp16/WinogradTransLeft.S",
   "assembly/arm82_aarch32_fp16/WinogradTransRight.S",
@@ -735,13 +732,13 @@ arm64_fp16_assembly_sources = [
   "assembly/fp16/DynamicGatherArm64ForFp16.S",
   "assembly/fp16/Float16ToFloat32.S",
   "assembly/fp16/Float32ToFloat16.S",
+  "assembly/fp16/MatVecMulFp16.S",
   "assembly/fp16/Matmul12X16Fp16.S",
   "assembly/fp16/MatmulBaseFp16Neon.S",
+  "assembly/fp16/MatmulFp16.S",
   "assembly/fp16/MatmulFp16Opt.S",
   "assembly/fp16/MatmulFp16OptV2.S",
-  "assembly/fp16/MatmulFp16.S",
   "assembly/fp16/MatmulWinogradFp16.S",
-  "assembly/fp16/MatVecMulFp16.S",
   "assembly/fp16/PostFuncBiasReluC4Fp16.S",
   "assembly/fp16/PostFuncBiasReluC8Fp16.S",
   "assembly/fp16/TiledC4MatmulFp16.S",
@@ -751,14 +748,19 @@ arm64_fp16_assembly_sources = [
 ]
 
 optimizing_assembly_sources = [
-  "assembly/opt/DynamicMatmulSdot4x4x16AIWIForFp16.S",
   "assembly/opt/DynamicMatmulSdot4x4x16AIWI.S",
-  "assembly/opt/MatmulDpInt8Opt.S",
+  "assembly/opt/DynamicMatmulSdot4x4x16AIWIForFp16.S",
   "assembly/opt/MatmulDpInt8.S",
+  "assembly/opt/MatmulDpInt8Opt.S",
   "assembly/opt/MatmulOptR4Int8.S",
 ]
 
 sse_avx_avx512_sources = [
+  "assembly/avx/ConvDwFp32Avx3x3.S",
+  "assembly/avx/ConvDwFp32BorderAvx.S",
+  "assembly/avx/ConvDwFp32RowAvx.S",
+  "assembly/avx/ConvDwFp32RowOptAVX.S",
+  "assembly/avx/MatmulAvx.S",
   "intrinsics/avx/DeconvMatMulAvx.c",
   "intrinsics/avx/PostFuncBiasReluC8.c",
   "intrinsics/avx/TiledC8MatMulFp32.c",
@@ -774,18 +776,11 @@ sse_avx_avx512_sources = [
   "intrinsics/sse/TiledC4MatMulFp32.c",
   "intrinsics/sse/WinogradPostFuncBiasReluC4.c",
   "intrinsics/sse/WinogradTrans.c",
-  "assembly/avx/ConvDwFp32Avx3x3.S",
-  "assembly/avx/ConvDwFp32BorderAvx.S",
-  "assembly/avx/ConvDwFp32RowAvx.S",
-  "assembly/avx/ConvDwFp32RowOptAVX.S",
-  "assembly/avx/MatmulAvx.S",
 ]
 
 # only x86_64 real machine support avx512
 if (target_cpu == "x86_64" && !is_emulator) {
-  sse_avx_avx512_sources += [
-    "assembly/avx512/ConvDwFp32RowAVX512.S",
-  ]
+  sse_avx_avx512_sources += [ "assembly/avx512/ConvDwFp32RowAVX512.S" ]
 }
 
 gemm_avx512_kernel_sources = [
@@ -839,53 +834,53 @@ gemm_avx512_kernel_sources = [
 ]
 
 gemm_mask_avx512_kernel_sources = [
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_10x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_10x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_11x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_11x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_12x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_12x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_1x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_1x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_1x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_1x64_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_1x80_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_1x96_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_2x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_2x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_2x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_2x64_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_2x80_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_2x96_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_3x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_3x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_3x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_3x64_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_3x80_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_3x96_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_4x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_4x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_4x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_4x64_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_4x80_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_4x96_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_5x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_5x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_5x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_5x64_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_5x80_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_6x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_6x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_6x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_6x64_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_7x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_7x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_7x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_8x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_8x32_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_8x48_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_9x16_mask_kernel_nhwc_fp32.c",
-  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_mask_avx512_9x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_10x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_10x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_11x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_11x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_12x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_12x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_1x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_1x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_1x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_1x64_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_1x80_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_1x96_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_2x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_2x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_2x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_2x64_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_2x80_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_2x96_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_3x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_3x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_3x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_3x64_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_3x80_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_3x96_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_4x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_4x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_4x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_4x64_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_4x80_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_4x96_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_5x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_5x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_5x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_5x64_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_5x80_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_6x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_6x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_6x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_6x64_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_7x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_7x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_7x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_8x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_8x32_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_8x48_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_9x16_mask_kernel_nhwc_fp32.c",
+  "experimental/HPC-generator/gemm_mask_avx512/nnacl_gemm_avx512_9x32_mask_kernel_nhwc_fp32.c",
 ]
 
 # source files shared by infer with train
@@ -896,7 +891,7 @@ infer_train_source = [
   "fp32/arithmetic_self_fp32.c",
   "fp32/power_fp32.c",
   "fp32/softmax_fp32.c",
-  "base/unsorted_segment_sum_base.c"
+  "base/unsorted_segment_sum_base.c",
 ]
 
 fp32_kernel_sources -= no_fast_math_fp32_kernel_sources
@@ -931,6 +926,7 @@ arm64_only_sources += arm64_fp32_kernel_sources
 # sources files on x86_64
 x86_64_only_sources = sse_avx_avx512_sources
 x86_64_only_sources += avx_fp32_kernel_sources
+
 # emulator not support avx512
 if (is_emulator) {
   not_needed(avx512_fp32_kernel_sources)
@@ -961,7 +957,10 @@ if (target_cpu == "arm") {
 
 ohos_source_set("nnacl_common") {
   configs = [ ":nnacl_public_config" ]
-  cflags_c = [ "-ffast-math", "-fvisibility=hidden" ]
+  cflags_c = [
+    "-ffast-math",
+    "-fvisibility=hidden",
+  ]
   sources = nnacl_sources
   part_name = "mindspore"
   subsystem_name = "thirdparty"

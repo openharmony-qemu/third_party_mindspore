@@ -1,5 +1,5 @@
 /**
- * Copyright 2021 Huawei Technologies Co., Ltd
+ * Copyright 2021-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,17 +21,16 @@
 #include <utility>
 #include <memory>
 #include <unordered_map>
-#include "include/backend/optimizer/node_pass.h"
-#include "include/backend/optimizer/pattern_engine.h"
-#include "include/backend/optimizer/helper.h"
+#include "tools/converter/ms_depend/node_pass.h"
+#include "tools/converter/ms_depend/pattern_engine.h"
+#include "tools/converter/ms_depend/helper.h"
 #include "tools/optimizer/common/node_pass_extends.h"
 
 namespace mindspore {
 namespace opt {
 class MultiplePatternProcessPass : public LiteNodePass {
  public:
-  explicit MultiplePatternProcessPass(const std::string &name = "", bool multigraph = true)
-      : LiteNodePass(name), multigraph_(multigraph), pattern_engine_(PatternEngine(std::make_shared<Visitor>())) {}
+  explicit MultiplePatternProcessPass(const std::string &name = "", bool multigraph = true);
   ~MultiplePatternProcessPass() override = default;
   virtual AnfNodePtr Process(const std::string &, const FuncGraphPtr &, const AnfNodePtr &, const EquivPtr &) const = 0;
   virtual std::unordered_map<std::string, VectorRef> DefinePatterns() const = 0;

@@ -24,24 +24,24 @@ class LambdaCallback(Callback):
 
     This callback is constructed with anonymous functions that will be called
     at the appropriate time (during `mindspore.train.Model.{train | eval | fit}`). Note that
-    each stage of callbacks expects one positional arguments: `run_context`.
+    each stage of callbacks expects one positional argument: `run_context`.
 
     .. warning::
         This is an experimental API that is subject to change or deletion.
 
     Args:
-        on_train_epoch_begin (Function): called at each train epoch begin. Default: ``None`` .
-        on_train_epoch_end (Function): called at each train epoch end. Default: ``None`` .
-        on_train_step_begin (Function):  called at each train step begin. Default: ``None`` .
-        on_train_step_end (Function): called at each train step end. Default: ``None`` .
-        on_train_begin (Function): called at the beginning of model train. Default: ``None`` .
-        on_train_end (Function): called at the end of model train. Default: ``None`` .
-        on_eval_epoch_begin (Function): called at each eval epoch begin. Default: ``None`` .
-        on_eval_epoch_end (Function): called at each eval epoch end. Default: ``None`` .
-        on_eval_step_begin (Function): called at each eval step begin. Default: ``None`` .
-        on_eval_step_end (Function): called at each eval step end. Default: ``None`` .
-        on_eval_begin (Function): called at the beginning of model eval. Default: ``None`` .
-        on_eval_end (Function): called at the end of model eval. Default: ``None`` .
+        on_train_epoch_begin (Function, optional): called at each train epoch begin. Default: ``None`` .
+        on_train_epoch_end (Function, optional): called at each train epoch end. Default: ``None`` .
+        on_train_step_begin (Function, optional): called at each train step begin. Default: ``None`` .
+        on_train_step_end (Function, optional): called at each train step end. Default: ``None`` .
+        on_train_begin (Function, optional): called at the beginning of model train. Default: ``None`` .
+        on_train_end (Function, optional): called at the end of model train. Default: ``None`` .
+        on_eval_epoch_begin (Function, optional): called at each eval epoch begin. Default: ``None`` .
+        on_eval_epoch_end (Function, optional): called at each eval epoch end. Default: ``None`` .
+        on_eval_step_begin (Function, optional): called at each eval step begin. Default: ``None`` .
+        on_eval_step_end (Function, optional): called at each eval step end. Default: ``None`` .
+        on_eval_begin (Function, optional): called at the beginning of model eval. Default: ``None`` .
+        on_eval_end (Function, optional): called at the end of model eval. Default: ``None`` .
 
     Examples:
         >>> import numpy as np
@@ -64,7 +64,7 @@ class LambdaCallback(Callback):
                  on_train_step_end=None, on_train_begin=None, on_train_end=None,
                  on_eval_epoch_begin=None, on_eval_epoch_end=None, on_eval_step_begin=None,
                  on_eval_step_end=None, on_eval_begin=None, on_eval_end=None):
-        super(LambdaCallback, self).__init__()
+        super().__init__()
         self.on_train_epoch_begin = on_train_epoch_begin if on_train_epoch_begin else lambda run_context: None
         self.on_train_epoch_end = on_train_epoch_end if on_train_epoch_end else lambda run_context: None
         self.on_train_step_begin = on_train_step_begin if on_train_step_begin else lambda run_context: None

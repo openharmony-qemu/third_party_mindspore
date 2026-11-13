@@ -178,7 +178,7 @@ class _AdaSum(Cell):
         - **adasum_parameters** (Tuple(Tensor)) - Tuple of parameters after adasum process.
     """
     def __init__(self, rank, device_number, group_number, parameter_tuple):
-        super(_AdaSum, self).__init__()
+        super().__init__()
         self.rank = rank
         self.device_number = device_number
         self.group_number = group_number
@@ -419,10 +419,13 @@ class AdaSumByGradWrapCell(Cell):
     In this implementation, :math:`g` represents the gradient of the weights,
     and the subscripts represent different devices in the data-parallel dimension.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
-        - It is recommended to using AdaSumByGradWrapCell in semi auto parallel/auto parallel mode. In data parallel
+        - It is recommended to using AdaSumByGradWrapCell in semi auto parallel or auto parallel mode. In data parallel
           mode, we recommend to using mindspore.boost to applying AdaSum.
-        - When using AdaSum, the number of traning cards needs to be a power of 2 and at least 16 cards are required.
+        - When using AdaSum, the number of training cards needs to be a power of 2 and at least 16 cards are required.
           Currently, the optimizer sharding and pipeline parallel is not supported when using AdaSum.
 
     Args:
@@ -430,10 +433,10 @@ class AdaSumByGradWrapCell(Cell):
             requires only one input.
 
     Inputs:
-        - **grads** (tuple[Tensor]) - Tuple of gradients, same with the input of passed optimizer.
+        - **grads** (tuple[Tensor]) - Tuple of gradients, same as the input of passed optimizer.
 
     Raises:
-        RuntimeError: If `parallel_mode` uses `stand_alone` mode, AdaSum only supports use in distributed scenarios.
+        RuntimeError: If `parallel_mode` uses `stand_alone` mode, AdaSum is only supported in distributed scenarios.
         RuntimeError: If the optimizer parallel is used when using AdaSum.
         RuntimeError: If the pipeline parallel is used when using AdaSum.
         RuntimeError: If `device_num` is not a power of 2, or less than 16.
@@ -445,14 +448,14 @@ class AdaSumByGradWrapCell(Cell):
         >>> import mindspore as ms
         >>> from mindspore import nn
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> optim = nn.AdaSumByGradWrapCell(nn.Momentum(params=net.trainable_params(), learning_rate=0.1, momentum=0.9))
         >>> loss = nn.SoftmaxCrossEntropyWithLogits()
         >>> model = ms.train.Model(net, loss_fn=loss, optimizer=optim, metrics=None)
     """
     def __init__(self, optimizer):
-        super(AdaSumByGradWrapCell, self).__init__(auto_prefix=False)
+        super().__init__(auto_prefix=False)
         _device_number = 8
         _parallel_check()
         self.optimizer = optimizer
@@ -488,10 +491,13 @@ class AdaSumByDeltaWeightWrapCell(Cell):
     In this implementation, :math:`g` represents the weight difference before and after the updating of optimizer,
     and the subscripts represent different devices in the data parallel dimension.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
-        When using AdaSum, the number of traning cards needs to be a power of 2 and at least 16 cards are required.
-        Currently, the optimizer sharding and pipeline parallel is not supported when using AdaSum.
-        It is recommended to using AdaSumByDeltaWeightWrapCell in semi auto parallel/auto parallel mode.
+        When using AdaSum, the number of training cards needs to be a power of 2 and at least 16 cards are required.
+        Currently, the optimizer sharding and pipeline parallel are not supported when using AdaSum.
+        It is recommended to using AdaSumByDeltaWeightWrapCell in semi auto parallel or auto parallel mode.
         In data parallel mode, we recommend to using mindspore.boost to applying AdaSum.
 
     Args:
@@ -499,10 +505,10 @@ class AdaSumByDeltaWeightWrapCell(Cell):
             requires only one input.
 
     Inputs:
-        - **grads** (Tuple(Tensor)) - Tuple of gradients, same with the input of passed optimizer.
+        - **grads** (Tuple(Tensor)) - Tuple of gradients, same as the input of passed optimizer.
 
     Raises:
-        RuntimeError: If `parallel_mode` uses `stand_alone` mode, AdaSum only supports use in distributed scenarios.
+        RuntimeError: If `parallel_mode` uses `stand_alone` mode, AdaSum is only supported in distributed scenarios.
         RuntimeError: If the optimizer parallel is used when using AdaSum.
         RuntimeError: If the pipeline parallel is used when using AdaSum.
         RuntimeError: If `device_num` is not a power of 2, or less than 16.
@@ -514,7 +520,7 @@ class AdaSumByDeltaWeightWrapCell(Cell):
         >>> import mindspore as ms
         >>> from mindspore import nn
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> optim = nn.AdaSumByDeltaWeightWrapCell(nn.Momentum(params=net.trainable_params(),
         ...                                                 learning_rate=0.1, momentum=0.9))
@@ -522,7 +528,7 @@ class AdaSumByDeltaWeightWrapCell(Cell):
         >>> model = ms.train.Model(net, loss_fn=loss, optimizer=optim, metrics=None)
     """
     def __init__(self, optimizer):
-        super(AdaSumByDeltaWeightWrapCell, self).__init__(auto_prefix=False)
+        super().__init__(auto_prefix=False)
         _parallel_check()
         self.optimizer = optimizer
         validator.check_value_type('optimizer', optimizer, (nn.Optimizer,))

@@ -91,15 +91,6 @@ struct ConverterPara {
 #else
   ModelType save_type = kMindIR_Lite;
 #endif
-  std::string decrypt_key;
-  std::string decrypt_mode = "AES-GCM";
-  std::string encrypt_key;
-  std::string encrypt_mode = "AES-GCM";  // inner
-#ifdef ENABLE_OPENSSL
-  bool enable_encryption = true;
-#else
-  bool enable_encryption = false;
-#endif
   bool pre_infer = false;
   bool train_model = false;
   bool no_fusion = false;
@@ -130,7 +121,9 @@ struct ConverterPara {
   SplitGraphCfg splitGraphCfg;
   // configs parse from config_file
   ConfigInfos config_infos;
-  std::vector<std::string> const_names;
+  std::vector<std::string> variable_node_names;
+  std::vector<AbstractBasePtr> variable_node_abstracts;
+  FuncGraphPtr update_graph = nullptr;
 };
 }  // namespace mindspore
 #endif  // MINDSPORE_LITE_TOOLS_CONVERTER_CXX_API_CONVERTER_PARA_H_

@@ -30,12 +30,13 @@ using mindspore::lite::RET_OK;
 
 Flags::Flags() {
   AddFlag(&Flags::fmkIn, "fmk",
-          "Input model framework type. TF | TFLITE | CAFFE | MINDIR | ONNX | OM | PYTORCH | MSLITE."
-          " When set MSLITE, micro must be enabled. When set OM, device must be set to Ascend.",
+          "Input model framework type. TF | TFLITE | CAFFE | MINDIR | ONNX | OM | PYTORCH | MSLITE | THIRDPARTY."
+          " When set MSLITE, micro must be enabled. When set OM, device must be set to Ascend."
+          " THIRDPARTY requires a configFile with a [third_party_model] section.",
           "");
   AddFlag(&Flags::modelFile, "modelFile",
           "Input model file. TF: *.pb | TFLITE: *.tflite | CAFFE: *.prototxt | MINDIR: *.mindir | ONNX: *.onnx | "
-          "MSLITE: *.ms | OM: *.om",
+          "MSLITE: *.ms | OM: *.om | THIRDPARTY: offline model binary",
           "");
   AddFlag(&Flags::outputFile, "outputFile", "Output model file path.", "");
   AddFlag(&Flags::weightFile, "weightFile", "Input model weight file. Needed when fmk is CAFFE. CAFFE: *.caffemodel",
@@ -63,13 +64,6 @@ Flags::Flags() {
           "true | false",
           "false");
 #endif
-  AddFlag(&Flags::dec_key, "decryptKey",
-          "The key used to decrypt the file, expressed in hexadecimal characters. Only valid when fmkIn is 'MINDIR'",
-          "");
-  AddFlag(&Flags::dec_mode, "decryptMode",
-          "Decryption method for the MindIR file. Only valid when dec_key is set."
-          "AES-GCM | AES-CBC",
-          "AES-GCM");
   AddFlag(&Flags::inTensorShape, "inputShape",
           "Set the dimension of the model input, the order of input dimensions is consistent with the original model. "
           "For some models, the model structure can be further optimized, but the transformed model may lose the "
@@ -80,16 +74,7 @@ Flags::Flags() {
           "Assign the input format of exported model. Only Valid for 4-dimensional input. NHWC | NCHW", "");
   AddFlag(&Flags::graphOutputFormatStr, "outputDataFormat",
           "Assign the output format of exported model. Only Valid for 4-dimensional output. NHWC | NCHW", "");
-#ifdef ENABLE_OPENSSL
-  AddFlag(&Flags::encryptionStr, "encryption",
-          "Whether to export the encryption model."
-          "true | false",
-          "true");
-  AddFlag(&Flags::encKeyStr, "encryptKey",
-          "The key used to encrypt the file, expressed in hexadecimal characters. Only support AES-GCM and the key "
-          "length is 16.",
-          "");
-#endif
+
   AddFlag(&Flags::inferStr, "infer",
           "Whether to do pre-inference after convert. "
           "true | false",
@@ -143,7 +128,8 @@ int Flags::InitFmk() {
   if (StrToEnumFmkTypeMap.find(this->fmkIn) != StrToEnumFmkTypeMap.end()) {
     this->fmk = StrToEnumFmkTypeMap.at(this->fmkIn);
   } else {
-    std::cerr << "INPUT ILLEGAL: fmk must be TF|TFLITE|CAFFE|MINDIR|ONNX|PYTORCH|THIRDPARTY" << std::endl;
+    std::cerr << "INPUT ILLEGAL: fmk must be TF|TFLITE|CAFFE|MINDIR|ONNX|OM|PYTORCH|MSLITE|THIRDPARTY"
+              << std::endl;
     return RET_INPUT_PARAM_INVALID;
   }
 
@@ -293,18 +279,6 @@ int Flags::InitOptimize() {
   return RET_OK;
 }
 
-int Flags::InitEncrypt() {
-  if (this->encryptionStr == "true") {
-    this->encryption = true;
-  } else if (this->encryptionStr == "false") {
-    this->encryption = false;
-  } else {
-    std::cerr << "INPUT ILLEGAL: encryption must be true|false " << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-  return RET_OK;
-}
-
 int Flags::InitSaveType() {
   std::map<std::string, ModelType> StrToEnumModelTypeMap = {{"MINDIR", kMindIR}, {"MINDIR_LITE", kMindIR_Lite}};
   if (StrToEnumModelTypeMap.find(this->saveTypeStr) != StrToEnumModelTypeMap.end()) {
@@ -349,79 +323,80 @@ int Flags::PreInit(int argc, const char **argv) {
   return RET_OK;
 }
 
-int Flags::Init(int argc, const char **argv) {
+int Flags::InitModelFormat() {
   auto ret = InitSaveFP16();
   if (ret != RET_OK) {
     std::cerr << "Init save fp16 failed." << std::endl;
     return RET_INPUT_PARAM_INVALID;
   }
-
-  ret = InitInputOutputDataType();
-  if (ret != RET_OK) {
-    std::cerr << "Init input output datatype failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
   ret = InitFmk();
   if (ret != RET_OK) {
     std::cerr << "Init fmk failed." << std::endl;
     return RET_INPUT_PARAM_INVALID;
   }
-
-  ret = InitTrainModel();
-  if (ret != RET_OK) {
-    std::cerr << "Init train model failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
-  ret = InitInTensorShape();
-  if (ret != RET_OK) {
-    std::cerr << "Init input tensor shape failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
-  ret = InitGraphInputFormat();
-  if (ret != RET_OK) {
-    std::cerr << "Init graph input format failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
-  ret = InitGraphOutputFormat();
-  if (ret != RET_OK) {
-    std::cerr << "Init graph output format failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
-  ret = InitEncrypt();
-  if (ret != RET_OK) {
-    std::cerr << "Init encrypt failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
-  ret = InitOptimizeTransformer();
-  if (ret != RET_OK) {
-    std::cerr << "Init optimize transformers failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
-  ret = InitPreInference();
-  if (ret != RET_OK) {
-    std::cerr << "Init pre inference failed." << std::endl;
-    return RET_INPUT_PARAM_INVALID;
-  }
-
   ret = InitSaveType();
   if (ret != RET_OK) {
     std::cerr << "Init save type failed." << std::endl;
     return RET_INPUT_PARAM_INVALID;
   }
+  ret = InitTrainModel();
+  if (ret != RET_OK) {
+    std::cerr << "Init train model failed." << std::endl;
+    return RET_INPUT_PARAM_INVALID;
+  }
+  return RET_OK;
+}
 
+int Flags::InitInputOutputConfig() {
+  auto ret = InitInputOutputDataType();
+  if (ret != RET_OK) {
+    std::cerr << "Init input output datatype failed." << std::endl;
+    return RET_INPUT_PARAM_INVALID;
+  }
+  ret = InitInTensorShape();
+  if (ret != RET_OK) {
+    std::cerr << "Init input tensor shape failed." << std::endl;
+    return RET_INPUT_PARAM_INVALID;
+  }
+  ret = InitGraphInputFormat();
+  if (ret != RET_OK) {
+    std::cerr << "Init graph input format failed." << std::endl;
+    return RET_INPUT_PARAM_INVALID;
+  }
+  ret = InitGraphOutputFormat();
+  if (ret != RET_OK) {
+    std::cerr << "Init graph output format failed." << std::endl;
+    return RET_INPUT_PARAM_INVALID;
+  }
+  return RET_OK;
+}
+
+int Flags::InitOptimizationConfig() {
+  auto ret = InitOptimizeTransformer();
+  if (ret != RET_OK) {
+    std::cerr << "Init optimize transformers failed." << std::endl;
+    return RET_INPUT_PARAM_INVALID;
+  }
+  ret = InitPreInference();
+  if (ret != RET_OK) {
+    std::cerr << "Init pre inference failed." << std::endl;
+    return RET_INPUT_PARAM_INVALID;
+  }
   ret = InitOptimize();
   if (ret != RET_OK) {
     std::cerr << "Init optimize failed" << std::endl;
     return RET_INPUT_PARAM_INVALID;
   }
+  return RET_OK;
+}
 
+int Flags::Init(int argc, const char **argv) {
+  auto ret = InitModelFormat();
+  if (ret != RET_OK) return ret;
+  ret = InitInputOutputConfig();
+  if (ret != RET_OK) return ret;
+  ret = InitOptimizationConfig();
+  if (ret != RET_OK) return ret;
   return RET_OK;
 }
 }  // namespace mindspore::converter

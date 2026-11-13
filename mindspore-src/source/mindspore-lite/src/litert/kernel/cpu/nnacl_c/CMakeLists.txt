@@ -1,3 +1,4 @@
+cmake_minimum_required(VERSION 3.12)
 project(nnacl)
 
 set(NNACL_DIR ${CMAKE_CURRENT_SOURCE_DIR})
@@ -240,10 +241,15 @@ endif()
 if(PLATFORM_ARM)
     set(NO_FAST_MATH_OPTI ${NNACL_DIR}/fp32/resize_fp32.c)
     set_source_files_properties(${NO_FAST_MATH_OPTI} PROPERTIES LANGUAGE C
-        COMPILE_FLAGS "${CMAKE_C_FLAGS} -w -fno-fast-math")
+        COMPILE_FLAGS "${CMAKE_C_FLAGS} -fno-fast-math -ffp-contract=fast -Wno-overriding-t-option")
 endif()
 
-add_library(nnacl_mid OBJECT ${KERNEL_SRC} ${TRAIN_SRC} ${ASSEMBLY_SRC} ${MS_X86_SIMD_SRC})
+if(PLATFORM_RISCV64 AND ENABLE_RVV)
+    file(GLOB ASSEMBLY_RVV_SRC ${NNACL_DIR}/intrinsics/rvv/*.c)
+    set_property(SOURCE ${ASSEMBLY_RVV_SRC} PROPERTY LANGUAGE C)
+endif()
+
+add_library(nnacl_mid OBJECT ${KERNEL_SRC} ${TRAIN_SRC} ${ASSEMBLY_SRC} ${MS_X86_SIMD_SRC} ${ASSEMBLY_RVV_SRC})
 
 if("${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
     target_compile_definitions(nnacl_mid PRIVATE ENABLE_DEBUG)
@@ -252,7 +258,8 @@ endif()
 if(ENABLE_CPU)
     if(${CMAKE_HOST_SYSTEM_PROCESSOR} MATCHES "aarch64")
         target_compile_definitions(nnacl_mid PRIVATE ENABLE_ARM ENABLE_ARM64 ENABLE_NEON)
-        target_compile_options(nnacl_mid PRIVATE -ffast-math -flax-vector-conversions)
+        target_compile_options(nnacl_mid PRIVATE -ffast-math
+            -flax-vector-conversions -ffp-contract=fast -Wno-overriding-t-option)
     elseif("${X86_64_SIMD}" STREQUAL "sse")
         target_compile_definitions(nnacl_mid PRIVATE ENABLE_SSE)
     elseif("${X86_64_SIMD}" STREQUAL "avx")

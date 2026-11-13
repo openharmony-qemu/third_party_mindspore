@@ -1,5 +1,5 @@
 /**
- * Copyright 2022-2024 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -35,30 +35,32 @@ constexpr auto kProviderAcl = "litert";
 constexpr size_t kSupportedWeightNum = 1;
 }  // namespace
 
+AclGraphExecutor::AclGraphExecutor(const std::shared_ptr<mindspore::Context> &context, const ConfigInfos &config_info)
+    : context_(context), config_info_(config_info) {}
+
 AclGraphExecutor::~AclGraphExecutor() {
+  MS_LOG(INFO) << "delete acl graph executor.";
   if (load_model_) {
     AclEnvGuard::DeleteModel(model_infer_);
     (void)model_infer_->Finalize();
   }
 }
 
-bool AclGraphExecutor::GetDeviceID(int32_t *device_id) {
-  if (context_ != nullptr && !context_->MutableDeviceInfo().empty()) {
-    auto device_info = context_->MutableDeviceInfo()[0];
-    if (device_info == nullptr) {
-      MS_LOG(ERROR) << "device info is nullptr!";
-      return false;
-    }
-    if (device_info->GetDeviceType() == DeviceType::kAscend) {
-      auto ascend_device = device_info->Cast<AscendDeviceInfo>();
-      if (ascend_device == nullptr) {
-        MS_LOG(ERROR) << "not ascend device!";
-        return false;
-      }
-      *device_id = ascend_device->GetDeviceID();
-    }
+int32_t AclGraphExecutor::GetDeviceID() {
+  MS_CHECK_TRUE_MSG(context_ != nullptr, -1, "context_ is nullptr.");
+  MS_CHECK_TRUE_MSG(!context_->MutableDeviceInfo().empty(), -1, "context's device info is empty.");
+  auto device_info = context_->MutableDeviceInfo()[0];
+  if (device_info == nullptr) {
+    MS_LOG(ERROR) << "device info is nullptr!";
+    return -1;
   }
-  return true;
+  MS_CHECK_TRUE_MSG(device_info->GetDeviceType() == DeviceType::kAscend, -1, "device type is not ascend.");
+  auto ascend_device = device_info->Cast<AscendDeviceInfo>();
+  if (ascend_device == nullptr) {
+    MS_LOG(ERROR) << "not ascend device!";
+    return -1;
+  }
+  return ascend_device->GetDeviceID();
 }
 
 std::string AclGraphExecutor::GetConfigOption(const std::string &section_name, const std::string &option_name) {
@@ -74,90 +76,110 @@ std::string AclGraphExecutor::GetConfigOption(const std::string &section_name, c
   return option_it->second;
 }
 
-Status AclGraphExecutor::Init() { return kSuccess; }
-
 void AclGraphExecutor::GetShareMemInfos(std::shared_ptr<AclModelOptions> acl_options_ptr) {
   std::string multi_model_sharing_mem_prepare_value =
     GetConfigOption(lite::kInnerCommon, lite::kInnerCalcWorkspaceSize);
-  if (multi_model_sharing_mem_prepare_value != "") {
-    bool is_multi_model_sharing_mem_prepare = multi_model_sharing_mem_prepare_value == "true" ? true : false;
+  if (!multi_model_sharing_mem_prepare_value.empty()) {
+    bool is_multi_model_sharing_mem_prepare = multi_model_sharing_mem_prepare_value == "true";
     acl_options_ptr->multi_model_sharing_mem_prepare = is_multi_model_sharing_mem_prepare;
   }
 
   std::string multi_model_sharing_mem_value = GetConfigOption(lite::kInnerCommon, lite::kInnerSharingWorkspace);
-  if (multi_model_sharing_mem_value != "") {
-    bool is_inner_sharing_workspace = multi_model_sharing_mem_value == "true" ? true : false;
+  if (!multi_model_sharing_mem_value.empty()) {
+    bool is_inner_sharing_workspace = multi_model_sharing_mem_value == "true";
     acl_options_ptr->multi_model_sharing_mem = is_inner_sharing_workspace;
   }
 
   std::string model_path = GetConfigOption(lite::kInnerCommon, lite::kInnerModelPath);
-  if (model_path != "") {
+  if (!model_path.empty()) {
     acl_options_ptr->model_path = model_path;
   }
 
   std::string share_workspace_value = GetConfigOption(lite::kInnerCommon, lite::kInnerWorkspace);
-  if (share_workspace_value != "") {
-    bool is_workspace = share_workspace_value == "true" ? true : false;
+  if (!share_workspace_value.empty()) {
+    bool is_workspace = share_workspace_value == "true";
     acl_options_ptr->share_workspace = is_workspace;
   }
 
   std::string share_weightspace_value = GetConfigOption(lite::kInnerCommon, lite::kInnerWeightspace);
-  if (share_weightspace_value != "") {
-    bool is_weightspace = share_weightspace_value == "true" ? true : false;
+  if (!share_weightspace_value.empty()) {
+    bool is_weightspace = share_weightspace_value == "true";
     acl_options_ptr->share_weightspace = is_weightspace;
   }
 
   std::string weightspace_workspace_value = GetConfigOption(lite::kInnerCommon, lite::kInnerWeightspaceWorkspace);
-  if (weightspace_workspace_value != "") {
-    bool is_weightspace_workspace = weightspace_workspace_value == "true" ? true : false;
+  if (!weightspace_workspace_value.empty()) {
+    bool is_weightspace_workspace = weightspace_workspace_value == "true";
     acl_options_ptr->share_weightspace_workspace = is_weightspace_workspace;
   }
 
   std::string pids_str = GetConfigOption(lite::kInnerCommon, lite::kInnerPids);
-  if (pids_str != "") {
+  if (!pids_str.empty()) {
     acl_options_ptr->pids = pids_str;
   }
 
   std::string shareable_handle_str = GetConfigOption(lite::kInnerCommon, lite::kInnerSharableHandle);
-  if (shareable_handle_str != "") {
+  if (!shareable_handle_str.empty()) {
     acl_options_ptr->sharable_handle = std::stoull(shareable_handle_str.c_str());
   }
+}
+
+Status AclGraphExecutor::GetExecConfig(const std::shared_ptr<AclModelOptions> &acl_options_ptr) {
+  MS_CHECK_TRUE_MSG(acl_options_ptr != nullptr, kLiteError, "Acl options ptr is nullptr.");
+  std::string stream_sync_timeout_str = GetConfigOption(lite::kAscendContextSection, lite::kTimeout);
+  if (stream_sync_timeout_str.empty()) {
+    return kSuccess;
+  }
+  int32_t stream_sync_timeout = INT32_MIN;
+  if (!lite::ConvertStrToInt(stream_sync_timeout_str, &stream_sync_timeout)) {
+    MS_LOG(ERROR) << "Convert stream_sync_timeout_str to int failed, got: " << stream_sync_timeout_str;
+    return kLiteInputParamInvalid;
+  }
+  if (stream_sync_timeout < lite::kModelExecStreamSyncTimeoutUnlimitedValue ||
+      stream_sync_timeout == lite::kModelExecStreamSyncTimeoutIgnoreValue) {
+    MS_LOG(ERROR) << "stream_sync_timeout should be -1 or positive integer, but got " << stream_sync_timeout;
+    return kLiteInputParamInvalid;
+  }
+  acl_options_ptr->model_exec_config.stream_sync_timeout = ModelExecConfigAttr(stream_sync_timeout);
+  return kSuccess;
 }
 
 std::shared_ptr<AclModelOptions> AclGraphExecutor::GenAclOptions() {
   auto acl_options_ptr = std::make_shared<AclModelOptions>();
   MS_CHECK_TRUE_MSG(acl_options_ptr != nullptr, nullptr, "Acl options make shared failed.");
   std::string profiling_path = GetConfigOption(lite::kAscendContextSection, lite::kProfilingPathKey);
-  if (profiling_path != "") {
+  if (!profiling_path.empty()) {
     acl_options_ptr->profiling_path = profiling_path;
   }
 
   std::string dump_path = GetConfigOption(lite::kAscendContextSection, lite::kDumpPathKey);
-  if (dump_path != "") {
+  if (!dump_path.empty()) {
     acl_options_ptr->dump_path = dump_path;
   }
   GetShareMemInfos(acl_options_ptr);
   std::string bundle_model = GetConfigOption(lite::kInnerCommon, lite::kBundleModel);
-  if (bundle_model != "") {
-    bool is_bundle_model = bundle_model == "true" ? true : false;
+  if (!bundle_model.empty()) {
+    bool is_bundle_model = bundle_model == "true";
     acl_options_ptr->is_bundle_model = is_bundle_model;
   }
-  int32_t device_id = 0;
-  if (!GetDeviceID(&device_id)) {
+
+  int32_t device_id = GetDeviceID();
+  if (device_id == -1) {
     MS_LOG(ERROR) << "GetDeviceID failed!";
     return nullptr;
   }
   acl_options_ptr->device_id = device_id;
   auto input_name_str = GetConfigOption(lite::kInnerGraphSplit, lite::kInnerInputNames);
-  if (input_name_str != "") {
+  if (!input_name_str.empty()) {
     acl_options_ptr->input_names = lite::StrSplit(input_name_str, ",");
   }
 
   auto output_name_str = GetConfigOption(lite::kInnerGraphSplit, lite::kInnerOutputNames);
-  if (output_name_str != "") {
+  if (!output_name_str.empty()) {
     acl_options_ptr->output_names = lite::StrSplit(output_name_str, ",");
   }
-
+  auto ret = GetExecConfig(acl_options_ptr);
+  MS_CHECK_TRUE_MSG(ret == kSuccess, nullptr, "Get exec config failed.");
   return acl_options_ptr;
 }
 
@@ -174,20 +196,17 @@ Status AclGraphExecutor::GetOutputTensors(const std::vector<std::string> &output
   auto outputs_dtype = model_infer_->GetOutputDataType();
   MS_CHECK_TRUE_MSG(outputs_shape.size() == outputs_dtype.size(), kLiteParamInvalid,
                     "size of output_shape should equal to size of outputs_dtype"
-                      << " output_shape size:" << output_shape.size() << " output_dtype size:" << output_dtype.size());
+                      << " output_shape size:" << outputs_shape.size()
+                      << " output_dtype size:" << outputs_dtype.size());
   bool is_output_name_empty = output_names.empty();
-  if (!is_output_name_empty) {
-    MS_CHECK_TRUE_MSG(outputs_shape.size() == output_names.size(), kLiteParamInvalid,
-                      "size of output_names must equal to size of output_shape, size of output_names:"
-                        << output_names.size() << " size of output_shape:" << output_shape.size());
+  if ((!is_output_name_empty) && outputs_shape.size() != output_names.size()) {
+    MS_LOG(ERROR) << "size of output_names must equal to size of output_shape, size of output_names: "
+                  << output_names.size() << " size of output_shape:" << outputs_shape.size();
+    return kLiteParamInvalid;
   }
   for (size_t i = 0; i < outputs_dtype.size(); i++) {
-    MSTensor tensor;
-    if (!is_output_name_empty) {
-      tensor = mindspore::MSTensor(output_names[i], static_cast<enum DataType>(outputs_dtype[i]), {}, nullptr, 0);
-    } else {
-      tensor = mindspore::MSTensor("", static_cast<enum DataType>(outputs_dtype[i]), {}, nullptr, 0);
-    }
+    std::string tensor_name = is_output_name_empty ? "" : output_names[i];
+    auto tensor = mindspore::MSTensor(tensor_name, static_cast<enum DataType>(outputs_dtype[i]), {}, nullptr, 0);
     tensor.SetShape(outputs_shape[i]);
     bool has_negative = std::any_of(outputs_shape[i].begin(), outputs_shape[i].end(), [](int x) { return x <= 0; });
     if (!has_negative) {
@@ -198,10 +217,32 @@ Status AclGraphExecutor::GetOutputTensors(const std::vector<std::string> &output
   return kSuccess;
 }
 
-bool AclGraphExecutor::CompileGraph(const FuncGraphPtr &graph, const std::map<string, string> &compile_options,
-                                    uint32_t *graph_id) {
+Status AclGraphExecutor::CreateAndInitModelInfer(const std::shared_ptr<AclModelOptions> &acl_options, const void *data,
+                                                 size_t size) {
+  model_infer_ = std::make_shared<ModelInfer>(acl_options);
+  if (model_infer_ == nullptr) {
+    MS_LOG(ERROR) << "Create ModelInfer failed.";
+    return Status(kLiteNullptr, "Create ModelInfer failed.");
+  }
+  auto status = model_infer_->Init();
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "Model infer init failed.";
+    return status;
+  }
+  status = model_infer_->Load(data, size);
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "Load om data failed.";
+    return status;
+  }
+  return kSuccess;
+}
+
+Status AclGraphExecutor::CompileGraph(const FuncGraphPtr &graph, const std::map<string, string> &compile_options,
+                                      uint32_t *graph_id) {
+  auto start_time = lite::GetTimeUs();
   for (const auto &input : graph->get_inputs()) {
-    MS_CHECK_TRUE_MSG(input != nullptr, false, "graph's inputs[i] is nullptr.");
+    MS_CHECK_TRUE_MSG(input != nullptr, Status(kLiteGraphFileError, "graph's inputs[i] is nullptr."),
+                      "graph's inputs[i] is nullptr.");
     MS_LOG(INFO) << "input name: " << input->fullname_with_scope();
     input_names_.push_back(input->fullname_with_scope());
   }
@@ -210,10 +251,8 @@ bool AclGraphExecutor::CompileGraph(const FuncGraphPtr &graph, const std::map<st
     config_info_["inner_common"][lite::kBundleModel] = "true";
   }
   auto nodes = graph->TopoSort(graph->get_return());
-  if (nodes.empty()) {
-    MS_LOG(ERROR) << "There are no nodes in the graph";
-    return false;
-  }
+  MS_CHECK_TRUE_MSG(!nodes.empty(), Status(kLiteGraphFileError, "There are no nodes in the graph"),
+                    "There are no nodes in the graph");
   void *om_data = nullptr;
   size_t om_data_size = 0;
   size_t cnode_count = 0;
@@ -223,17 +262,17 @@ bool AclGraphExecutor::CompileGraph(const FuncGraphPtr &graph, const std::map<st
     if (!cnode || !AnfUtils::IsRealKernel(cnode)) {
       continue;
     }
-    std::string kernel_name = common::AnfAlgo::GetCNodeName(cnode);
+    std::string kernel_name = lite::common::AnfAlgo::GetCNodeName(cnode);
     if (kernel_name != lite::kNameCustomAscend) {
       MS_LOG(ERROR) << "Only support " << lite::kNameCustomAscend << ", but got " << kernel_name << ", node "
                     << cnode->fullname_with_scope();
-      return false;
+      return Status(kLiteGraphFileError, "kernel_name only support CustomAscend.");
     }
     cnode_count += 1;
     if (cnode_count > 1) {
       MS_LOG(ERROR) << "Only support one " << lite::kNameCustomAscend << " node, but got " << kernel_name << ", node "
                     << cnode->fullname_with_scope();
-      return false;
+      return Status(kLiteGraphFileError, "kernel_name only support CustomAscend.");
     }
     std::vector<AnfWithOutIndex> inputs;
     std::vector<AnfWithOutIndex> outputs;
@@ -244,73 +283,83 @@ bool AclGraphExecutor::CompileGraph(const FuncGraphPtr &graph, const std::map<st
     om_data = tensor_data->data_c();
     (void)FuncGraphUtils::GetCNodeOperator(cnode, &op);
   }
-  if (om_data == nullptr || op == nullptr) {
-    MS_LOG(ERROR) << "om data is nullptr.";
-    return false;
-  }
+  MS_CHECK_TRUE_MSG(om_data != nullptr, Status(kLiteNullptr, "om_data is nullptr."), "om_data is nullptr.");
+  MS_CHECK_TRUE_MSG(op != nullptr, Status(kLiteNullptr, "op is nullptr."), "op is nullptr.");
+
   primitive_ = op->GetPrim();
   auto acl_options = GenAclOptions();
   if (acl_options == nullptr) {
     MS_LOG(ERROR) << "Generate acl options failed.";
-    return false;
+    return Status(kLiteNullptr, "Generate acl options failed.");
   }
-
-  model_infer_ = std::make_shared<ModelInfer>(acl_options);
-  if (model_infer_ == nullptr) {
-    MS_LOG(ERROR) << "Create ModelInfer failed.";
-    return false;
-  }
-  if (!model_infer_->Init()) {
-    MS_LOG(ERROR) << "Model infer init failed.";
-    return false;
-  }
-  if (!model_infer_->Load(om_data, om_data_size)) {
-    MS_LOG(ERROR) << "Load om data failed.";
-    return false;
+  auto status = CreateAndInitModelInfer(acl_options, om_data, om_data_size);
+  if (status != kSuccess) {
+    return status;
   }
   std::vector<MSTensor> output_tensors;
   auto ret = GetOutputTensors(output_names_, &output_tensors);
   if (ret != kSuccess) {
     MS_LOG(ERROR) << "GetOutputTensors failed!";
-    return false;
+    return ret;
+  }
+  for (auto tensor : output_tensors) {
+    auto shape = tensor.Shape();
+    auto it = std::find(shape.begin(), shape.end(), -1);
+    if (it != shape.end()) {
+      is_dynamic_ = true;
+      origin_tensor_.insert(origin_tensor_.end(), output_tensors.begin(), output_tensors.end());
+      break;
+    }
   }
   graph_outputs_[*graph_id] = output_tensors;
   sharable_handle_ = model_infer_->GetSharableHandle();
   AclEnvGuard::AddModel(model_infer_);
   load_model_ = true;
-  return true;
+  auto end_time = lite::GetTimeUs();
+  auto cost = end_time - start_time;
+  MS_LOG(INFO) << "[init time] compile graph cost " << cost << " us";
+  return kSuccess;
 }
 
-bool AclGraphExecutor::CompileGraph(const void *model_data, size_t data_size,
-                                    const std::map<std::string, std::string> &compile_options, uint32_t *graph_id) {
+Status AclGraphExecutor::CompileGraph(const void *model_data, size_t data_size,
+                                      const std::map<std::string, std::string> &compile_options, uint32_t *graph_id) {
+  auto start_time = lite::GetTimeUs();
   auto acl_options = GenAclOptions();
   if (acl_options == nullptr) {
     MS_LOG(ERROR) << "Generate acl options failed!";
-    return false;
+    return Status(kLiteNullptr, "Generate acl options failed!");
   }
   input_names_.insert(input_names_.end(), acl_options->input_names.begin(), acl_options->input_names.end());
   output_names_.insert(output_names_.end(), acl_options->output_names.begin(), acl_options->output_names.end());
-  model_infer_ = std::make_shared<ModelInfer>(acl_options);
-  if (model_infer_ == nullptr) {
-    MS_LOG(ERROR) << "Create ModelInfer failed.";
-    return false;
-  }
-  if (!model_infer_->Init()) {
-    MS_LOG(ERROR) << "Model infer init failed.";
-    return false;
-  }
-  if (!model_infer_->Load(model_data, data_size)) {
-    MS_LOG(ERROR) << "Load om data failed.";
-    return false;
+  auto status = CreateAndInitModelInfer(acl_options, model_data, data_size);
+  if (status != kSuccess) {
+    return status;
   }
   AclEnvGuard::AddModel(model_infer_);
   load_model_ = true;
-  return true;
+  auto end_time = lite::GetTimeUs();
+  auto cost = end_time - start_time;
+  MS_LOG(INFO) << "[init time] compile graph cost " << cost << " us";
+  return kSuccess;
 }
 
-bool AclGraphExecutor::Resize(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
-                              const std::vector<std::vector<int64_t>> &dims) {
-  return model_infer_->Resize(dims);
+Status AclGraphExecutor::Resize(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
+                                const std::vector<std::vector<int64_t>> &dims) {
+  auto status = model_infer_->Resize(dims);
+  if (status != kSuccess) {
+    MS_LOG(ERROR) << "model resize failed, resize dim:" << dims;
+    return status;
+  }
+  std::vector<mindspore::MSTensor> output_infos = origin_tensor_;
+  if (!is_dynamic_) {
+    status = GetOutputTensors(output_names_, &output_infos);
+    if (status != kSuccess) {
+      MS_LOG(ERROR) << "GetOutputTensors failed!";
+      return kLiteError;
+    }
+  }
+  graph_outputs_[graph_id] = output_infos;
+  return kSuccess;
 }
 
 std::vector<mindspore::MSTensor> AclGraphExecutor::GetInputInfos(uint32_t graph_id) {
@@ -334,7 +383,8 @@ std::vector<mindspore::MSTensor> AclGraphExecutor::GetOutputInfos(uint32_t graph
     output_infos = graph_outputs_.find(graph_id) != graph_outputs_.end() ? graph_outputs_.at(graph_id)
                                                                          : std::vector<mindspore::MSTensor>();
   } else {
-    if (!GetOutputTensors(output_names_, &output_infos)) {
+    auto status = GetOutputTensors(output_names_, &output_infos);
+    if (status != kSuccess) {
       MS_LOG(ERROR) << "GetOutputTensors failed!";
       return {};
     }
@@ -342,36 +392,37 @@ std::vector<mindspore::MSTensor> AclGraphExecutor::GetOutputInfos(uint32_t graph
   return output_infos;
 }
 
-bool AclGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
-                                std::vector<mindspore::MSTensor> *output,
-                                const std::map<string, string> &compile_options) {
+Status AclGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
+                                  std::vector<mindspore::MSTensor> *output,
+                                  const std::map<string, string> &compile_options) {
   std::vector<std::vector<int64_t>> inputs_shape_new;
   for (auto &tensor : inputs) {
-    MS_CHECK_TRUE_MSG(tensor != nullptr, false, "Input tensor is null.");
+    MS_CHECK_TRUE_MSG(tensor != nullptr, Status(kLiteInputParamInvalid, "Input tensor is nullptr."),
+                      "Input tensor is null.");
     auto tensor_shape = tensor.Shape();
     inputs_shape_new.push_back(tensor_shape);
   }
   auto inputs_shape_model = model_infer_->GetInputShape();
-
-  if (inputs_shape_model != inputs_shape_new)
-    MS_CHECK_TRUE_MSG(model_infer_->Resize(inputs_shape_new), false, "Resize input shape failed.");
-
+  if (inputs_shape_model != inputs_shape_new) {
+    auto ret = model_infer_->Resize(inputs_shape_new);
+    if (ret != kSuccess) {
+      MS_LOG(ERROR) << "Resize input shape failed.";
+      return ret;
+    }
+  }
   auto ret = model_infer_->Inference(inputs, output);
-  if (!ret) {
+  if (ret != kSuccess) {
     MS_LOG(ERROR) << "Model infer failed.";
-    return false;
+    return ret;
   }
   graph_outputs_[graph_id] = *output;
-  return true;
+  return kSuccess;
 }
 
 static std::shared_ptr<LiteGraphExecutor> AclGraphExecutorCreator(const std::shared_ptr<Context> &ctx,
                                                                   const ConfigInfos &config_infos) {
   auto acl_executor = std::make_shared<mindspore::AclGraphExecutor>(ctx, config_infos);
-  if (acl_executor == nullptr || acl_executor->Init() != kSuccess) {
-    MS_LOG(ERROR) << "Failed to init GeGraphExecutor";
-    return nullptr;
-  }
+  MS_CHECK_TRUE_MSG(acl_executor != nullptr, nullptr, "create acl graph executor failed.");
   return acl_executor;
 }
 

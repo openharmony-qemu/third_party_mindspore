@@ -22,12 +22,12 @@
 #include <algorithm>
 
 #include "plugin/ascend/graph_optimizer/pass/heterogeneous/move_to_utils.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
-#include "include/common/utils/offload_context.h"
-#include "include/common/utils/tensor_py.h"
+#include "primitive/framework_ops.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
+#include "include/utils/offload_context.h"
+#include "include/utils/tensor_py.h"
 
 namespace mindspore {
 namespace opt {
@@ -196,11 +196,13 @@ CNodePtr InsertMoveTo::InsertParamMoveTo(const ParameterPtr &parameter, const Of
   const auto pre_load_execution_order_l =
     info.first_execution_order_ > load_lead_dh_ ? info.first_execution_order_ - load_lead_dh_ : 0;
   auto pre_node = kernel_graph_->execution_order()[pre_load_execution_order_l];
-  if (pre_node == info.user_node_) {
+  if (pre_node == info.user_node_ || pre_load_execution_order_l >= info.first_execution_order_) {
     pre_node = nullptr;
   }
   const auto pre_load_execution_order_r = pre_load_execution_order_l + 1;
-  const auto following_node = kernel_graph_->execution_order()[pre_load_execution_order_r];
+  const auto following_order = pre_load_execution_order_r <= info.first_execution_order_ ? pre_load_execution_order_r
+                                                                                         : info.first_execution_order_;
+  const auto following_node = kernel_graph_->execution_order()[following_order];
   MS_EXCEPTION_IF_NULL(following_node);
 
   const MoveToInfo to_d_info{kToNpu, parameter, info.user_node_, info.input_index_, pre_node, following_node};

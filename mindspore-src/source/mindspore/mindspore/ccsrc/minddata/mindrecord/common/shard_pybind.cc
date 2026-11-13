@@ -1,5 +1,5 @@
 /**
- * Copyright 2019 Huawei Technologies Co., Ltd
+ * Copyright 2019-2025 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,7 +14,12 @@
  * limitations under the License.
  */
 
+#include <algorithm>
+#include <map>
+#include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "utils/ms_utils.h"
@@ -32,26 +37,38 @@
 namespace py = pybind11;
 using mindspore::dataset::MDLogAdapter;
 
-namespace mindspore {
-namespace mindrecord {
-#define THROW_IF_ERROR(s)                                                            \
-  do {                                                                               \
-    Status rc = std::move(s);                                                        \
-    if (rc.IsError()) throw std::runtime_error(MDLogAdapter::Apply(&rc).ToString()); \
-  } while (false)
+namespace mindspore::mindrecord {
+inline void THROW_IF_ERROR(Status status) {
+  if (status.IsError()) {
+    std::string error_msg = MDLogAdapter::Apply(&status).ToString();
+    {
+      py::gil_scoped_acquire acquire;
+      // Decode the error message to UTF-8 and replace non UTF-8 characters with backslash.
+      py::handle utf8_str_handle = PyUnicode_DecodeUTF8(error_msg.data(), error_msg.size(), "backslashreplace");
+      if (!utf8_str_handle) {
+        throw py::error_already_set();
+      }
+      // The handle must be stolen to avoid memory leak.
+      py::str utf8_str = py::reinterpret_steal<py::str>(utf8_str_handle);
+      error_msg = utf8_str.cast<std::string>();
+    }
+    throw std::runtime_error(error_msg);
+  }
+  return;
+}
 
 void BindSchema(py::module *m) {
   (void)py::class_<Schema, std::shared_ptr<Schema>>(*m, "Schema", py::module_local())
     .def_static("build",
                 [](std::string desc, const pybind11::handle &schema) {
-                  json schema_json = nlohmann::detail::ToJsonImpl(schema);
+                  json schema_json = nlohmann::details::ToJsonImpl(schema);
                   return Schema::Build(std::move(desc), schema_json);
                 })
     .def("get_desc", &Schema::GetDesc)
     .def("get_schema_content",
          [](Schema &s) {
            json schema_json = s.GetSchema();
-           return nlohmann::detail::FromJsonImpl(schema_json);
+           return nlohmann::details::FromJsonImpl(schema_json);
          })
     .def("get_blob_fields", &Schema::GetBlobFields)
     .def("get_schema_id", &Schema::GetSchemaID);
@@ -61,14 +78,14 @@ void BindStatistics(const py::module *m) {
   (void)py::class_<Statistics, std::shared_ptr<Statistics>>(*m, "Statistics", py::module_local())
     .def_static("build",
                 [](std::string desc, const pybind11::handle &statistics) {
-                  json statistics_json = nlohmann::detail::ToJsonImpl(statistics);
+                  json statistics_json = nlohmann::details::ToJsonImpl(statistics);
                   return Statistics::Build(std::move(desc), statistics_json);
                 })
     .def("get_desc", &Statistics::GetDesc)
     .def("get_statistics",
          [](Statistics &s) {
            json statistics_json = s.GetStatistics();
-           return nlohmann::detail::FromJsonImpl(statistics_json);
+           return nlohmann::details::FromJsonImpl(statistics_json);
          })
     .def("get_statistics_id", &Statistics::GetStatisticsID);
 }
@@ -138,7 +155,7 @@ void BindShardWriter(py::module *m) {
                                   std::vector<json> json_raw_data;
                                   (void)std::transform(
                                     py_raw_data.begin(), py_raw_data.end(), std::back_inserter(json_raw_data),
-                                    [](const py::handle &obj) { return nlohmann::detail::ToJsonImpl(obj); });
+                                    [](const py::handle &obj) { return nlohmann::details::ToJsonImpl(obj); });
                                   return std::make_pair(p.first, std::move(json_raw_data));
                                 });
 
@@ -150,7 +167,7 @@ void BindShardWriter(py::module *m) {
            parallel_convert = parallel_convert != 0 ? parallel_convert : 1;
            std::vector<std::thread> thread_set(parallel_convert);
            vector<vector<uint8_t>> vector_blob_data(blob_data.size());
-           uint32_t step = uint32_t(blob_data.size() / parallel_convert);
+           uint32_t step = static_cast<uint32_t>(blob_data.size() / parallel_convert);
            if (blob_data.size() % parallel_convert != 0) {
              step = step + 1;
            }
@@ -227,7 +244,7 @@ void BindShardReader(const py::module *m) {
            std::transform(data.begin(), data.end(), std::back_inserter(res),
                           [&s](const std::tuple<std::map<std::string, std::vector<uint8_t>>, json> &item) {
                             auto &j = std::get<1>(item);
-                            pybind11::object obj = nlohmann::detail::FromJsonImpl(j);
+                            pybind11::object obj = nlohmann::details::FromJsonImpl(j);
                             return std::make_tuple(std::move(std::get<0>(item)), std::move(obj));
                           });
            return res;
@@ -285,7 +302,7 @@ void BindShardSegment(py::module *m) {
            (void)std::transform(pages_ptr->begin(), pages_ptr->end(), std::back_inserter(*pages_load_ptr),
                                 [](const std::tuple<std::map<std::string, std::vector<uint8_t>>, json> &item) {
                                   auto &j = std::get<1>(item);
-                                  pybind11::object obj = nlohmann::detail::FromJsonImpl(j);
+                                  pybind11::object obj = nlohmann::details::FromJsonImpl(j);
                                   return std::make_tuple(std::get<0>(item), std::move(obj));
                                 });
            return *pages_load_ptr;
@@ -298,7 +315,7 @@ void BindShardSegment(py::module *m) {
            (void)std::transform(pages_ptr->begin(), pages_ptr->end(), std::back_inserter(*pages_load_ptr),
                                 [](const std::tuple<std::map<std::string, std::vector<uint8_t>>, json> &item) {
                                   auto &j = std::get<1>(item);
-                                  pybind11::object obj = nlohmann::detail::FromJsonImpl(j);
+                                  pybind11::object obj = nlohmann::details::FromJsonImpl(j);
                                   return std::make_tuple(std::get<0>(item), std::move(obj));
                                 });
            return *pages_load_ptr;
@@ -335,11 +352,10 @@ PYBIND11_MODULE(_c_mindrecord, m) {
   BindShardIndexGenerator(&m);
   BindShardSegment(&m);
 }
-}  // namespace mindrecord
-}  // namespace mindspore
+}  // namespace mindspore::mindrecord
 
 namespace nlohmann {
-namespace detail {
+namespace details {
 py::object FromJsonImpl(const json &j) {
   if (j.is_null()) {
     return py::none();
@@ -403,11 +419,9 @@ json ToJsonImpl(const py::handle &obj) {
                 << " to type json.";
   return json();
 }
-}  // namespace detail
+}  // namespace details
 
-py::object adl_serializer<py::object>::FromJson(const json &j) { return detail::FromJsonImpl(j); }
+py::object adl_serializer<py::object>::FromJson(const json &j) { return details::FromJsonImpl(j); }
 
-void adl_serializer<py::object>::ToJson(json *j, const py::object &obj) {
-  *j = detail::ToJsonImpl(obj);
-}  // namespace detail
+void adl_serializer<py::object>::ToJson(json *j, const py::object &obj) { *j = details::ToJsonImpl(obj); }
 }  // namespace nlohmann

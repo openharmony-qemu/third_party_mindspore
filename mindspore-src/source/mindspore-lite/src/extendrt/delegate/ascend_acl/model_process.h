@@ -32,7 +32,7 @@
 #include "include/api/status.h"
 #include "extendrt/delegate/ascend_acl/acl_model_options.h"
 #include "extendrt/delegate/ascend_acl/dyn_shape_process.h"
-#include "extendrt/delegate/ascend_acl/acl_mem_manager.h"
+#include "extendrt/delegate/ascend_acl/acl_shared_memory_manager.h"
 #include "mindspore/core/include/mindapi/base/type_id.h"
 #include "src/extendrt/delegate/ascend_acl/acl_allocator.h"
 
@@ -57,9 +57,9 @@ class ModelProcess {
   }
   ~ModelProcess();
 
-  bool Load(const void *om_data, size_t om_data_size);
-  bool UnLoad();
-  bool PredictFromHost(const std::vector<MSTensor> &inputs, const std::vector<MSTensor> *outputs);
+  Status Load(const void *om_data, size_t om_data_size);
+  Status UnLoad();
+  Status PredictFromHost(const std::vector<MSTensor> &inputs, const std::vector<MSTensor> *outputs);
   bool UpdateWeights(const std::vector<MSTensor> &inputs);
 
   // override this method to avoid request/reply data copy
@@ -73,55 +73,73 @@ class ModelProcess {
   const std::vector<ShapeVector> GetInputShape();
   const std::vector<TypeId> GetInputDataType();
   const std::vector<TypeId> GetOutputDataType();
-  std::vector<Format> GetOutputFormat();
 
-  bool Resize(const std::vector<ShapeVector> &new_shapes);
+  Status Resize(const std::vector<ShapeVector> &new_shapes);
   uint64_t GetSharableHandle() { return sharable_handle_; }
 
  private:
-  bool PreInitModelResource();
+  Status LoadModelForUpdateWeight(const void *om_data, size_t om_data_size);
+  Status PreInitModelResource();
 
-  bool InitInputsBuffer();
-  bool InitOutputsBuffer();
+  Status InitInputsBuffer();
+  Status InitOutputsBuffer();
   void DestroyInputsBuffer();
   void DestroyOutputsBuffer();
-  bool CreateDataBuffer(void **data_mem_buffer, size_t buffer_size, aclmdlDataset *dataset);
+  Status CreateDataBuffer(void **data_mem_buffer, size_t buffer_size, aclmdlDataset *dataset,
+                          bool use_existing_mem = false);
 
-  bool CheckAndInitInput(const std::vector<MSTensor> &inputs);
-  bool CheckAndInitOutput(const std::vector<MSTensor> *outputs);
-  void CheckAndInitDynOutputDeviceBuf(const MSTensor output, const AclTensorInfo &output_info,
-                                      void **output_device_buffer, size_t *output_buf_size, size_t output_idx);
-  bool CheckInputTensors(const std::vector<MSTensor> &inputs);
-  bool CheckOutputTensors(const std::vector<MSTensor> *outputs);
-  bool CheckAndSetDynFlag();
+  Status CheckAndInitInput(const std::vector<MSTensor> &inputs);
+  Status CheckAndInitOutput(const std::vector<MSTensor> *outputs);
+  Status CheckInputTensors(const std::vector<MSTensor> &inputs);
+  Status CheckAndSetDynFlag();
   Status GetOutputs(const std::vector<MSTensor> *outputs);
 
-  bool ResetInputSize(const std::vector<ShapeVector> &new_shapes);
-  bool ResetOutputSize();
+  Status ResetInputSize(const std::vector<ShapeVector> &new_shapes);
+  Status ResetOutputSize();
   bool IsDynamicShape();
   bool IsDynamicBatchSize();
   bool IsDynamicImageSize();
   bool IsDynamicDims();
-  bool ResetDynamicOutputTensor(const std::vector<MSTensor> *outputs);
-  bool ResizeDynamicInputShape(const std::vector<ShapeVector> &new_shapes);
-  bool ResizeDynamicInputShapeRange(const std::vector<ShapeVector> &new_shapes);
-  bool ResizeDynamicBatchAndImageSize(const std::vector<ShapeVector> &new_shapes);
+  Status ResetDynamicOutputTensor(const std::vector<MSTensor> *outputs);
+  Status ResizeDynamicInputShape(const std::vector<ShapeVector> &new_shapes);
+  Status ResizeDynamicInputShapeRange(const std::vector<ShapeVector> &new_shapes);
+  Status ResizeDynamicBatchAndImageSize(const std::vector<ShapeVector> &new_shapes);
   void FreeResourceInput(std::vector<AclTensorInfo> acl_tensor_info);
   void FreeResourceOutput(std::vector<AclTensorInfo> *acl_tensor_info, const std::vector<MSTensor> *outputs);
   aclError AclrtMemcpy(void *dst, size_t destMax, const void *src, size_t count, aclrtMemcpyKind kind);
-  bool PrepareMutiModelShare(const void *om_data, size_t om_data_size);
+  Status PrepareMutiModelShare(const void *om_data, size_t om_data_size);
   bool InitUpdateWeightBuffer(const std::vector<MSTensor> &kernel_inputs);
   bool CreateWeightsInput(const std::vector<MSTensor> &inputs);
   void DestoryUpdateWeightBuffer();
-  bool ShareWeightspaceProcess(const size_t &work_size);
-  bool ShareWorkspaceProcess(const size_t &work_size, const size_t &weight_size);
-  bool ShareWorkspaceAndWeightspaceProcess(const size_t &work_size);
-  bool CreateModelOutputs();
+  Status ShareWeightspaceProcess(const size_t &work_size);
+  Status ShareWorkspaceProcess(const size_t &work_size, const size_t &weight_size);
+  Status ShareWorkspaceAndWeightspaceProcess(const size_t &work_size);
+  Status CreateModelOutputs();
   bool MainProcess(const void *om_data, size_t om_data_size);
   bool SubProcess(const void *om_data, size_t om_data_size);
-  bool ShareMemProcess(const void *om_data, size_t om_data_size);
+  bool QueryModelSizeFromMem(const void *om_data, size_t om_data_size, size_t *work_size, size_t *weight_size);
+  bool AllocWorkMemory(size_t work_size);
+  bool LoadModelFromMemWithMem(const void *om_data, size_t om_data_size, size_t work_size, size_t weight_size);
+  Status ShareMemProcess(const void *om_data, size_t om_data_size);
   MSTensor GetOutputWithZeroCopy(const std::vector<MSTensor> *outputs, size_t index);
   MSTensor CreateOutputTensor(size_t index);
+  Status ExecuteModel(uint32_t model_id, aclmdlDataset *inputs, aclmdlDataset *outputs);
+
+  // Helper methods for refactoring
+  Status InitDynamicShapeConfig();
+  Status InitModelStream();
+  Status InitSingleInput(size_t index);
+  Status AllocDataBufferMem(void **data_mem_buffer, size_t buffer_size);
+  bool AllocAndMapPhysicalMemory(size_t alloc_size);
+  Status LoadModelByMode(const void *om_data, size_t om_data_size);
+  void ReleaseModelResources();
+  Status SetDynamicBatchConfig(size_t index);
+  Status SetDynamicImageConfig(size_t index);
+  Status SetDynamicDimsConfig(size_t index);
+  void *GetInputBuffer(size_t i, const MSTensor &input);
+  Status ExecuteWithTiming();
+  Status ProcessPredictOutputs(const std::vector<MSTensor> *outputs);
+  void *GetWeightInputBuffer(size_t i, MSTensor &kernel_input);
 
   std::shared_ptr<AclModelOptions> options_;
   uint32_t model_id_ = UINT32_MAX;
@@ -133,6 +151,8 @@ class ModelProcess {
   aclmdlDataset *weight_inputs_ = nullptr;
   aclmdlDataset *weight_outputs_ = nullptr;
   aclmdlDesc *model_weight_desc_ = nullptr;
+  aclrtStream stream_ = nullptr;
+  aclmdlExecConfigHandle *exec_config_handle_ = nullptr;
 
   bool loaded_ = false;
   bool inited_weights_ = false;
@@ -163,6 +183,7 @@ class ModelProcess {
   void *multiprocess_weight_ptr_ = nullptr;
   uint64_t sharable_handle_ = 0;
   AclAllocator *allocator_ = nullptr;
+  bool is_weight_input_from_external_device_mem_ = false;
 };
 }  // namespace mindspore
 #endif  // MINDSPORE_LITE_SRC_EXTENDRT_KERNEL_ASCEND_MODEL_MODEL_PROCESS_H_

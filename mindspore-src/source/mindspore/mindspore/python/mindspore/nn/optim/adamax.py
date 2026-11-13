@@ -17,7 +17,7 @@ from __future__ import absolute_import
 
 from mindspore.common import dtype as mstype
 from mindspore.common.initializer import initializer
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 from mindspore.ops import operations as P
 from mindspore.ops import composite as C
 from mindspore.ops import functional as F
@@ -63,17 +63,26 @@ class AdaMax(Optimizer):
             w = w - \frac{l}{1 - \beta_1^{t+1}} * \frac{m_{t+1}}{v_{t+1} + \epsilon}
         \end{array}
 
-    :math:`m` represents the 1st moment vector, :math:`v` represents the 2nd moment vector,
+    :math:`m` represents the first moment vector, :math:`v` represents the second moment vector,
     :math:`g` represents `gradients`, :math:`\beta_1, \beta_2` represent `beta1` and `beta2`,
     :math:`t` represents the current step, :math:`beta_1^t` represent `beta1_power`,
     :math:`l` represents `learning_rate`, :math:`w` represents `params`,
     :math:`\epsilon` represents `eps`.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `learning_rate` will be
+        renamed to `lr`, `beta1` and `beta2` will be merged into `betas`, `loss_scale`
+        will be removed, and the default learning rate will change from `0.001` to
+        `0.002`.
+
     Note:
-        If parameters are not grouped, the `weight_decay` in optimizer will be applied on the network parameters without
-        'beta' or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight. When
-        parameters are grouped, each group can set `weight_decay`. If not, the `weight_decay` in optimizer will be
-        applied.
+        - When parameters are not grouped,
+          the `weight_decay` in the optimizer will be applied on the network parameters without
+          'beta' or 'gamma' in their names. Users can group parameters to change the weight decay strategy.
+        - When
+          parameters are grouped, each group can set `weight_decay`.
+          Otherwise, the `weight_decay` in the optimizer will be
+          applied.
 
     Args:
         params (Union[list[Parameter], list[dict]]): Must be list of `Parameter` or list of `dict`. When the
@@ -149,12 +158,12 @@ class AdaMax(Optimizer):
 
     Raises:
         TypeError: If `learning_rate` is not one of int, float, Tensor, Iterable, LearningRateSchedule.
-        TypeError: If element of `parameters` is neither Parameter nor dict.
+        TypeError: If element of `params` is neither Parameter nor dict.
         TypeError: If `beta1`, `beta2`, `eps` or `loss_scale` is not a float.
         TypeError: If `weight_decay` is neither float nor int.
-        ValueError: If `loss_scale` or `eps` is less than or equal to 0.
+        ValueError: If `loss_scale` or `eps` is less than or equal to 0.0.
         ValueError: If `beta1`, `beta2` is not in range (0.0, 1.0).
-        ValueError: If `weight_decay` is less than 0.
+        ValueError: If `weight_decay` is less than 0.0.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -164,7 +173,7 @@ class AdaMax(Optimizer):
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.AdaMax(params=net.trainable_params())
@@ -172,13 +181,13 @@ class AdaMax(Optimizer):
         >>> #2) Use parameter groups and set different values
         >>> conv_params = list(filter(lambda x: 'conv' in x.name, net.trainable_params()))
         >>> no_conv_params = list(filter(lambda x: 'conv' not in x.name, net.trainable_params()))
-        >>> group_params = [{'params': conv_params, 'weight_decay': 0.01, 'grad_centralization':True},
+        >>> group_params = [{'params': conv_params, 'weight_decay': 0.01, 'grad_centralization': True},
         ...                 {'params': no_conv_params, 'lr': 0.01},
         ...                 {'order_params': net.trainable_params()}]
         >>> optim = nn.AdaMax(group_params, learning_rate=0.1, weight_decay=0.0)
-        >>> # The conv_params's parameters will use default learning rate of 0.1 and weight decay of 0.01 and grad
+        >>> # The parameters in conv_params will use default learning rate of 0.1 and weight decay of 0.01 and grad
         >>> # centralization of True.
-        >>> # The no_conv_params's parameters will use learning rate of 0.01 and default weight decay of 0.0 and grad
+        >>> # The parameters in no_conv_params will use learning rate of 0.01 and default weight decay of 0.0 and grad
         >>> # centralization of False.
         >>> # The final parameters order in which the optimizer will be followed is the value of 'order_params'.
         >>>
@@ -188,7 +197,7 @@ class AdaMax(Optimizer):
     @opt_init_args_register
     def __init__(self, params, learning_rate=0.001, beta1=0.9, beta2=0.999, eps=1e-08,
                  weight_decay=0.0, loss_scale=1.0):
-        super(AdaMax, self).__init__(learning_rate, params, weight_decay, loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale)
         _check_param_value(beta1, beta2, eps, self.cls_name)
 
         self.beta1 = Tensor(beta1, mstype.float32)

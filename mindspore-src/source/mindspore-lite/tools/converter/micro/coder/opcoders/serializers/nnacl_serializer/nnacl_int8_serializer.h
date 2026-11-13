@@ -32,12 +32,18 @@
 #include "nnacl_c/reshape_parameter.h"
 #include "nnacl_c/slice_parameter.h"
 #include "nnacl_c/batchnorm_parameter.h"
+#include "nnacl_c/layer_norm_parameter.h"
+#include "nnacl_c/kernel/layer_norm.h"
 #include "nnacl_c/pad_parameter.h"
+#include "nnacl_c/kernel/tile.h"
 #include "nnacl_c/transpose_parameter.h"
 #include "nnacl_c/int8/relux_int8.h"
 #include "wrapper/int8/concat_int8_wrapper.h"
 #include "nnacl_c/kernel/pooling.h"
 #include "nnacl_c/kernel/batch_norm.h"
+#include "nnacl_c/mul_parameter.h"
+#include "nnacl_c/split_parameter.h"
+#include "nnacl_c/kernel/depth_to_space.h"
 
 namespace mindspore::lite::micro::nnacl {
 class NNaclInt8Serializer : public Serializer {
@@ -45,7 +51,8 @@ class NNaclInt8Serializer : public Serializer {
   NNaclInt8Serializer() = default;
   ~NNaclInt8Serializer() override = default;
   void CodeStruct(const std::string &name, const ConvParameter &conv_parameter);
-  void CodeStruct(const std::string &name, const MicroMatmulParameter &matmul_parameter);
+  void CodeStruct(const std::string &name, const MicroMatmulParameter &micro_matmul_parameter);
+  void CodeStruct(const std::string &name, const TileStruct &tile_parameter);
   void CodeStruct(const std::string &name, const TransposeParameter &transpose_parameter);
   void CodeStruct(const std::string &name, const AddQuantParameter &add_quant_parameter);
   void CodeStruct(const std::string &name, const ArithmeticParameter &arithmetic_parameter);
@@ -54,14 +61,18 @@ class NNaclInt8Serializer : public Serializer {
   void CodeStruct(const std::string &name, const QuantArg &in_quant, const QuantArg &out_quant);
   void CodeStruct(const std::string &name, const SoftmaxParameter &softmax_parameter);
   void CodeStruct(const std::string &name, const BatchNormStruct &bn_struct);
+  void CodeStruct(const std::string &name, const LayerNormComputeParam &compute);
+  void CodeStruct(const std::string &name, const LayerNormQuantArg &quant_arg);
   void CodeStruct(const std::string &name, const SoftmaxQuantArg &softmax_quant_parameter);
   void CodeStruct(const std::string &name, const ConcatInt8Args &ConcatInt8Args, int input_tensors, int in_shape,
                   int out_shape);
+  void CodeStruct(const std::string &name, const ::ConvQuantArg &conv_quant_arg);
   void CodeStruct(const std::string &name, const ::QuantArg &quant_arg);
   void CodeStruct(const std::string &name, const ::QuantMulArg &quant_mul_arg);
   void CodeStruct(const std::string &name, const ReduceQuantArg &reduce_quant_arg);
   void CodeStruct(const std::string &name, const ReshapeQuantArg &reshape_quant_arg);
   void CodeStruct(const std::string &name, const MatmulQuantParameter &matmul_quant_arg, int weight_quant_num);
+  void CodeStruct(const std::string &name, const MulQuantArg &mul_quant_arg);
   void CodeStruct(const std::string &name, const SubQuantArg &sub_quant_arg);
   void CodeStruct(const std::string &name, const DivQuantArg &div_quant_arg);
   void CodeStruct(const std::string &name, const ReluXQuantArg &relu_quant_arg);
@@ -70,6 +81,8 @@ class NNaclInt8Serializer : public Serializer {
   void CodeStruct(const std::string &name, const PadParameter &batchnorm_parameter);
   void CodeStruct(const std::string &name, const GatherQuantArg &batchnorm_parameter);
   void CodeStruct(const std::string &name, const SpliceWrapperParam &splice_param);
+  void CodeStruct(const std::string &name, const SplitParameter &split_parameter);
+  void CodeStruct(const std::string &name, const DepthToSpaceArgs &args);
   void CodeStruct(const std::string &name, const int *list, int size);
 };
 }  // namespace mindspore::lite::micro::nnacl

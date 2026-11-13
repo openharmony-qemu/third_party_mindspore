@@ -40,39 +40,39 @@ class EarlyStopping(Callback):
     Stop training when a monitored metric has stopped improving.
 
     Assuming `monitor` is "accuracy", with this, `mode` would be "max" since
-    goal of trianing is to maximize the accuracy, the `model.fit()` training
+    goal of training is to maximize the accuracy, the `model.fit()` training
     loop will check at end of epoch whether the accuracy is no longer
     increasing, considering the `min_delta` and `patience` if applicable.
     Once it's found no longer increasing, `run_context.request_stop()`
     will be called and the training terminates.
 
     Args:
-        monitor (str): quantity to be monitored. If evaluation is performed on
+        monitor (str, optional): quantity to be monitored. If evaluation is performed on
             the end of train epochs, the valid monitors can be "loss",
             "eval_loss" or metric names passed when instantiate the `Model`;
             otherwise the valid monitor is "loss".
             When monitor is "loss", if train network has multiple outputs,
             the first element will be returned as training loss.
             Default: ``'eval_loss'`` .
-        patience (int): `monitor` value is better than history best value over
+        patience (int, optional): `monitor` value is better than history best value over
             `min_delta` is seen as improvement, `patience` is number of epochs
             with no improvement that would be waited. When the waiting
             counter `self.wait` is larger than or equal to `patience`,  the
             training process will be stopped. Default: ``0`` .
-        verbose (bool): If False: quiet, if True: print related information.
+        verbose (bool, optional): If False: quiet, if True: print related information.
             Default: ``False`` .
-        mode (str): one of `{'auto', 'min', 'max'}`. In "min" mode,
+        mode (str, optional): one of `{'auto', 'min', 'max'}`. In "min" mode,
             the learning rate will be reduced when the
             quantity monitored has stopped decreasing; in "max" mode it will be
             reduced when the quantity monitored has stopped increasing; in "auto"
             mode, the direction is automatically inferred from the name of the
             monitored quantity. Default: ``'auto'`` .
-        min_delta (float): threshold for measuring the new optimum, to only focus on
+        min_delta (float, optional): threshold for measuring the new optimum, to only focus on
             significant changes. Default: ``0`` .
-        baseline (float): Baseline value for the monitor. When the monitor value shows
+        baseline (float, optional): Baseline value for the monitor. When the monitor value shows
             improvement over the history best value and the baseline, the internal
             wait counter will be set to zero. Default: ``None`` .
-        restore_best_weights (bool): Whether to restore model weights from
+        restore_best_weights (bool, optional): Whether to restore model weights from
             the epoch with the best value of the monitored quantity.
             If False, the model weights obtained at the last step of
             training are used. Default: ``False`` .
@@ -85,13 +85,13 @@ class EarlyStopping(Callback):
         >>> from mindspore import nn
         >>> from mindspore.train import Model, EarlyStopping
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> loss = nn.SoftmaxCrossEntropyWithLogits(sparse=True, reduction='mean')
         >>> optim = nn.Momentum(net.trainable_params(), 0.01, 0.9)
         >>> model = Model(net, loss_fn=loss, optimizer=optim, metrics={"acc"})
         >>> # Create the dataset taking MNIST as an example. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         >>> dataset = create_dataset()
         >>> cb = EarlyStopping(monitor="acc", patience=3, verbose=True)
         >>> model.fit(10, dataset, callbacks=cb)
@@ -99,7 +99,7 @@ class EarlyStopping(Callback):
 
     def __init__(self, monitor='eval_loss', min_delta=0, patience=0,
                  verbose=False, mode='auto', baseline=None, restore_best_weights=False):
-        super(EarlyStopping, self).__init__()
+        super().__init__()
         self.monitor = Validator.check_value_type('monitor', monitor, str)
         min_delta = Validator.check_value_type("min_delta", min_delta, [float, int])
         self.min_delta = abs(min_delta)
@@ -118,10 +118,10 @@ class EarlyStopping(Callback):
             raise ValueError("mode should be 'auto', 'min' or 'max', but got %s." % self.mode)
         if self.mode == 'min' or (self.mode == 'auto' and self.monitor in _smaller_better_metrics):
             self.is_improvement = lambda a, b: np.less(a, b-self.min_delta)
-            self.best = np.Inf
+            self.best = np.inf
         else:
             self.is_improvement = lambda a, b: np.greater(a, b+self.min_delta)
-            self.best = -np.Inf
+            self.best = -np.inf
 
     def on_train_begin(self, run_context):
         """
@@ -135,9 +135,9 @@ class EarlyStopping(Callback):
         self.wait = 0
         self.stopped_epoch = 0
         if self.mode == 'min' or (self.mode == 'auto' and self.monitor in _smaller_better_metrics):
-            self.best = np.Inf
+            self.best = np.inf
         else:
-            self.best = -np.Inf
+            self.best = -np.inf
         self.best_weights_param_dict = None
 
     def on_train_epoch_end(self, run_context):
@@ -232,7 +232,7 @@ class ValueReduce(nn.Cell):
     For more details, please refer to :class:`mindspore.ops.AllReduce`.
     """
     def __init__(self):
-        super(ValueReduce, self).__init__()
+        super().__init__()
         self.allreduce = ops.AllReduce(ReduceOp.SUM)
 
     def construct(self, x):

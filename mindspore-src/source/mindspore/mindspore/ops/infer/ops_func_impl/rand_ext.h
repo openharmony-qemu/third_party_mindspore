@@ -23,7 +23,7 @@
 #include "infer/ops_func_impl/ones.h"
 #include "ops/ops_func_impl/op_func_impl.h"
 #include "ops/base_operator.h"
-#include "mindspore/ops/op_def/op_name.h"
+#include "primitive/op_name.h"
 #include "utils/check_convert_utils.h"
 #include "ops_utils/op_constants.h"
 
@@ -31,7 +31,7 @@ namespace mindspore {
 namespace ops {
 class OPS_API RandExtFuncImpl : public OnesFuncImpl {
  public:
-  RandExtFuncImpl() : dtype_idx_(3) {}
+  RandExtFuncImpl() : dtype_idx_(3), device_idx_(4) {}
   TypeIdList InferType(const PrimitivePtr &primitive, const InferInfoPtrList &input_infos) const override;
 
   // For aclnn GetWorkspace
@@ -39,6 +39,7 @@ class OPS_API RandExtFuncImpl : public OnesFuncImpl {
 
  protected:
   size_t dtype_idx_;
+  size_t device_idx_;
 };
 }  // namespace ops
 }  // namespace mindspore

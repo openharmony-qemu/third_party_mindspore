@@ -250,8 +250,8 @@ static int GenerateCvData(mindspore::MSTensor *tensor) {
 
   const int num_of_images = kNumOfCalibrationImages;
   const uint8_t *ims[num_of_images] = {COCO_train2014_0581821, COCO_train2014_0581821, COCO_train2014_0581821};
-  int im_sizes[num_of_images] = {sizeof(COCO_train2014_0581882), sizeof(COCO_train2014_0581909),
-                                 sizeof(COCO_train2014_0581909)};
+  int im_sizes[num_of_images] = {sizeof(COCO_train2014_0581821), sizeof(COCO_train2014_0581821),
+                                 sizeof(COCO_train2014_0581821)};
   uint8_t *t_data = reinterpret_cast<uint8_t *>(tensor->MutableData());
   size_t t_size = tensor->DataSize();
   size_t loc = 0;
@@ -391,6 +391,9 @@ int ParameterOptimizer::GridSearchForScale(const FuncGraphPtr &func_graph, const
     step = (range_end - range_start) / steps_per_stage;
     if (step < static_cast<int>(sqrt(static_cast<float>(range_end - range_start))) / kTwo) {
       step = static_cast<int>(sqrt(static_cast<float>(range_end - range_start))) / kTwo;
+    }
+    if (step <= 0) {
+      step = 1;
     }
     range_start = ord_param - ((ord_param - range_start) / step) * step;  // align search to meet prev scale
     if ((range_start == search_param.range_start) || (range_start == prev_prev_val) || (range_start == 1)) {

@@ -92,12 +92,11 @@ Status NNRTDelegate::Build(DelegateModel<schema::Primitive> *model) {
     return BuildOfflineModel(model);
   }
 
-  MS_LOG(DEBUG) << "Path: No specific Kirin NPU type detected, returning kSuccess (no kernel built!)";
+  MS_LOG(DEBUG) << "Path: No specific Kirin NPU type detected, building normal NNRT model";
 #else
-  MS_LOG(INFO) << "SUPPORT_NNRT_METAGRAPH NOT defined, returning kSuccess (no kernel built!)";
+  MS_LOG(INFO) << "SUPPORT_NNRT_METAGRAPH NOT defined, building normal NNRT model";
 #endif
 
-  MS_LOG(DEBUG) << "========== NNRTDelegate::Build EXIT (kSuccess) ==========";
   return BuildNormalModel(model);
 }
 
@@ -158,11 +157,11 @@ bool NNRTDelegate::CheckXpuConfig() {
 bool NNRTDelegate::CheckNPUPrefix(const std::string prefix_name) const {
   const std::string kirin_npu_name_prefix = prefix_name;
   auto device_id = nnrt_device_info_.device_id_;
-  const char *device_name;
+  const char *device_name = nullptr;
 
   auto& nnrtWrapper = mindspore::NNRTWrapper::GetInstance();
   auto ret = nnrtWrapper.NNDeviceGetName(device_id, &device_name);
-  if (ret != OH_NN_SUCCESS) {
+  if (ret != OH_NN_SUCCESS || device_name == nullptr) {
     MS_LOG(WARNING) << "Get name of device: " << device_id << " failed, error: " << ret;
     return false;
   }
@@ -216,6 +215,8 @@ Status NNRTDelegate::BuildKirinNPUModel(DelegateModel<schema::Primitive> *model)
   }
 
   auto ret2 = CreateFullModelKernel(model, nn_model);
+  // BuildFromLiteGraph transferred this graph to NNRT; the helper destroys the model.
+  lite_graph_ = nullptr;
   if (ret2 != kSuccess) {
     MS_LOG(ERROR) << "Create full model kernel failed, ret: " << ret2;
     
@@ -234,8 +235,10 @@ constexpr int32_t kNum2 = 2;
 Status NNRTDelegate::BuildOfflineModel(DelegateModel<schema::Primitive> *model) {
   uint64_t start_build_offline_nnrt = mindspore::lite::GetTimeUs();
   if (!IsCustomModel()) {
-    MS_LOG(ERROR) << "not third party model";
-    return kLiteNullptr;
+    // Keep the original CPU kernels and their model buffer for ordinary graphs.
+    build_offline_ = false;
+    MS_LOG(INFO) << "Offline NNRT backend does not support this graph; retaining CPU kernels.";
+    return kSuccess;
   }
 
   auto node = lite_graph_->all_nodes_[0];
@@ -430,6 +433,7 @@ Status NNRTDelegate::BuildNormalModel(DelegateModel<schema::Primitive> *model) {
   if (op_supports.empty()) {
     MS_LOG(WARNING) << "Query no op supports for full model, fallback to CPU";
     nnrtWrapper.Destroy(&full_model);
+    lite_graph_ = nullptr;
     MS_LOG(INFO) << "========== BuildNormalModel EXIT (kSuccess - no supports) ==========";
     return kSuccess;
   }
@@ -441,6 +445,7 @@ Status NNRTDelegate::BuildNormalModel(DelegateModel<schema::Primitive> *model) {
   if (ret != kSuccess) {
     MS_LOG(ERROR) << "Create NNRT sub LiteGraph failed, ret=" << ret;
     nnrtWrapper.Destroy(&full_model);
+    lite_graph_ = nullptr;
     for (size_t i = 0; i < sub_lite_graphs.size(); i++) {
       FreeLiteGraph(&sub_lite_graphs[i]);
     }
@@ -453,6 +458,10 @@ Status NNRTDelegate::BuildNormalModel(DelegateModel<schema::Primitive> *model) {
   if (ret != kSuccess) {
     MS_LOG(ERROR) << "Create NNRT subgraph kernels failed, ret=" << ret;
     nnrtWrapper.Destroy(&full_model);
+    lite_graph_ = nullptr;
+    for (auto *kernel : nnrt_subgraph_kernels) {
+      delete kernel;
+    }
     for (size_t i = 0; i < sub_lite_graphs.size(); i++) {
       FreeLiteGraph(&sub_lite_graphs[i]);
     }
@@ -462,6 +471,7 @@ Status NNRTDelegate::BuildNormalModel(DelegateModel<schema::Primitive> *model) {
 
   ReplaceNNRTKernelsInDelegateModel(model, nnrt_subgraph_ranges, nnrt_subgraph_kernels);
   nnrtWrapper.Destroy(&full_model);
+  lite_graph_ = nullptr;
   return kSuccess;
 }
 
@@ -823,8 +833,10 @@ Status NNRTDelegate::CreateNNRTSubgraphKernels(DelegateModel<schema::Primitive> 
       nnrtWrapper.Destroy(&nn_model);
       return kLiteError;
     }
-    // BuildFromLiteGraph succeeded: ownership of sub_lite_graph has been transferred to NNRt (OH_NNModel),
-    // which releases it when nn_model is destroyed. Clear the slot so the caller will not free it again.
+
+    // NNRT owns the graph after a successful BuildFromLiteGraph call. The local
+    // pointer remains borrowed until nn_model is destroyed; caller cleanup must
+    // release only entries whose ownership was not transferred.
     sub_lite_graphs[i] = nullptr;
 
     OH_NNCompilation *nn_compilation = nnrtWrapper.NNCompilationConstruct(nn_model);
@@ -1356,12 +1368,9 @@ NNRTDelegate::~NNRTDelegate() {
   }
   
   if (lite_graph_ != nullptr) {
-    #ifdef SUPPORT_NNRT_METAGRAPH
-    if (IsKirinNPUWithOfflineInference()) {
-      FreeLiteGraph(&lite_graph_);
-      lite_graph_ = nullptr;
-    }
-    #endif
+    // Failed/untransferred graphs remain ours in both normal and MetaGraph builds.
+    // Every path that destroys an NNRT-owned graph clears lite_graph_ above.
+    FreeLiteGraph(&lite_graph_);
     MS_LOG(ERROR) << "Delete NNRTDelegate.";
   }
   for (auto iter : dequant_schema_tensors_buffer_map_) {

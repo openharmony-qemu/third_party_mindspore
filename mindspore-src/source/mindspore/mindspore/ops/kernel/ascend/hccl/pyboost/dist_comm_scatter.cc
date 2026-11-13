@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 #include "ir/tensor_new.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "kernel/ascend/hccl/hcom_util.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
@@ -32,8 +32,9 @@ namespace kernel {
 namespace pyboost {
 void DistCommScatterAscendCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &other_tensor,
                                     const ValueTuplePtr &scatter_list, const Int64ImmPtr &rank_size,
-                                    const Int64ImmPtr &src, const Int64ImmPtr &rank_id, const StringImmPtr &group) {
-  OpRunner::InferOpOutput(op, other_tensor, scatter_list, rank_size, src, rank_id, group);
+                                    const Int64ImmPtr &src, const Int64ImmPtr &rank_id, const StringImmPtr &group,
+                                    const BoolImmPtr &async_op) {
+  OpRunner::InferOpOutput(op, other_tensor, scatter_list, rank_size, src, rank_id, group, async_op);
   op->set_outputs({other_tensor});
 
   auto src_rank = GetValue<int64_t>(src);
@@ -46,11 +47,13 @@ void DistCommScatterAscendCustomize(const std::shared_ptr<OpRunner> &op, const T
     tensor::from_spec(static_cast<TypeId>(other_tensor->data_type_c()), input_shape, device::DeviceType::kAscend);
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, other_tensor, scatter_tensors);
 
+  const bool is_async_op = GetValue<bool>(async_op);
+
   auto run_func = [op, other_tensor, input_tensor, local_rank, src_rank, group, rank_size_imm, scatter_tensors]() {
     auto device_context = op->device_context();
 
-    PyBoostUtils::MallocOpInputs(device_context, scatter_tensors);
-    PyBoostUtils::MallocOpOutputs(device_context, {other_tensor, input_tensor});
+    PyBoostUtils::MallocOpInputsWithStream(device_context, kDefaultStreamIndex, scatter_tensors);
+    PyBoostUtils::MallocOpOutputsWithStream(device_context, kDefaultStreamIndex, {other_tensor, input_tensor});
 
     auto [hccl_count, hccl_data_type] =
       HcomUtil::GetHcclCountAndTypeFromTensor(op->primitive(), input_tensor, rank_size_imm);
@@ -84,10 +87,16 @@ void DistCommScatterAscendCustomize(const std::shared_ptr<OpRunner> &op, const T
       runtime::DeviceAddressUtils::ProcessCrossStreamAddressWithEvent(op->primitive()->name(), op->device_context(),
                                                                       comm_stream_id, event, input_tensor,
                                                                       op->output(0), scatter_tensors);
+      auto comm_handle = op->comm_handle();
+      comm_handle->UpdateMemoryStreamId(input_tensor, op->output(0), scatter_tensors);
     };
     CommonCommAscendFunc(op, input_tensor, group, launch_func, post_func, src_rank);
   };
   CommonCommRunTask(run_func);
+
+  if (!is_async_op) {
+    op->comm_handle()->Wait();
+  }
 }
 
 }  // namespace pyboost

@@ -13,12 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "runtime/hardware_abstract/stream/multi_stream_controller.h"
+#include "include/runtime/hardware_abstract/stream/multi_stream_controller.h"
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
+#include <vector>
+#include <utility>
+#include <list>
 
 #include "utils/log_adapter.h"
+#include "runtime/hardware_abstract/event/device_event.h"
 
 namespace mindspore {
 namespace device {
@@ -289,6 +294,26 @@ bool MultiStreamController::DispatchRecordWaitEvent(uint32_t user_stream_id, uin
   return true;
 }
 
+DeviceEventPtr MultiStreamController::DispatchRecordEvent(uint32_t stream_id) {
+  LockGuard lock(lock_);
+  if (event_pool_ == nullptr) {
+    MS_LOG(WARNING) << "Event pool is not initialized.";
+    event_pool_ = std::make_shared<EventPool>([&]() {
+      // Event in pool need to do synchronization between streams, need to enable blocking.
+      return device_res_base_->CreateRuntimeEvent(true, false);
+    });
+  }
+  auto event = event_pool_->Get();
+  // Note : record event on memory stream id and wait event on user stream id to make sure memory is safe.
+  event->RecordEvent(stream_id);
+  return event;
+}
+
+bool MultiStreamController::DispatchWaitEvent(uint32_t stream_id, const DeviceEventPtr &event) {
+  LockGuard lock(lock_);
+  return event->WaitEvent(stream_id);
+}
+
 bool MultiStreamController::SyncStream(size_t stream_id) {
   LockGuard lock(lock_);
   bool ret = device_res_base_->SyncStream(stream_id);
@@ -335,6 +360,17 @@ bool MultiStreamController::WaitMultiStream(size_t wait_stream_id) {
     }
   }
   return true;
+}
+void MultiStreamController::SetCrossStreamTaskId(uint32_t stream_id, int64_t task_id) {
+  cross_stream_task_id_cache_[stream_id] = task_id;
+}
+
+int64_t MultiStreamController::GetCrossStreamTaskId(uint32_t stream_id) const {
+  auto it = cross_stream_task_id_cache_.find(stream_id);
+  if (it != cross_stream_task_id_cache_.end()) {
+    return it->second;
+  }
+  return 0;
 }
 }  // namespace device
 }  // namespace mindspore

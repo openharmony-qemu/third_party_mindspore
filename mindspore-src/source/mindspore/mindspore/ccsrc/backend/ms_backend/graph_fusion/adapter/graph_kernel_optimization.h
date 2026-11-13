@@ -17,9 +17,9 @@
 #define MINDSPORE_CCSRC_BACKEND_OPTIMIZER_GRAPH_KERNEL_ADAPTER_GRAPH_KERNEL_OPTIMIZATION_H_
 
 #include <vector>
-#include "include/backend/kernel_graph.h"
-#include "include/backend/optimizer/optimizer.h"
-#include "include/backend/optimizer/pass_manager.h"
+#include "include/backend/common/kernel_graph/kernel_graph.h"
+#include "include/backend/common/pass_manager/optimizer.h"
+#include "include/backend/common/pass_manager/pass_manager.h"
 
 namespace mindspore::graphkernel {
 using opt::PassManagerPtr;
@@ -54,9 +54,5 @@ class GraphKernelOptimizer {
   bool is_cpu{false};
   bool is_dvm{false};
 };
-
-BACKEND_EXPORT void GraphKernelOptimize(const KernelGraphPtr &kernel_graph);
-BACKEND_EXPORT bool GraphKernelSupported(const std::vector<AnfNodePtr> &nodes);
-BACKEND_EXPORT void KernelPacketOptimize(const KernelGraphPtr &kernel_graph);
 }  // namespace mindspore::graphkernel
 #endif  // MINDSPORE_CCSRC_BACKEND_OPTIMIZER_GRAPH_KERNEL_ADAPTER_GRAPH_KERNEL_OPTIMIZATION_H_

@@ -43,6 +43,9 @@ __all__ = ['Dropout', 'Flatten', 'Dense', 'Linear', 'ClipByNorm', 'Norm', 'OneHo
 
 class L1Regularizer(Cell):
     r"""
+    `nn.L1Regularizer` is deprecated from version 2.8.0 and will be removed in
+    a future version, please use :func:`mindspore.ops.norm` with ``ord=1`` instead.
+
     Applies l1 regularization to weights.
 
     l1 regularization makes weights sparsity.
@@ -72,7 +75,7 @@ class L1Regularizer(Cell):
         ValueError: If `scale` is math.inf or math.nan.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore as ms
@@ -85,9 +88,10 @@ class L1Regularizer(Cell):
         5.0
     """
 
+    @deprecated("2.8.0", "ops.norm", False)
     def __init__(self, scale):
         """Initialize L1Regularizer."""
-        super(L1Regularizer, self).__init__()
+        super().__init__()
         Validator.check_value_type("scale", scale, [int, float], self.cls_name)
         if scale <= 0:
             raise ValueError(
@@ -117,22 +121,27 @@ class Dropout(Cell):
 
     This technique is proposed in paper `Dropout: A Simple Way to Prevent Neural Networks from Overfitting
     <http://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf>`_ and proved to be effective to reduce
-    over-fitting and prevents neurons from co-adaptation. See more details in `Improving neural networks by
+    overfitting and prevents neurons from co-adaptation. See more details in `Improving neural networks by
     preventing co-adaptation of feature detectors
     <https://arxiv.org/pdf/1207.0580.pdf>`_.
 
+    .. warning::
+        After version 2.9.0, `keep_prob` will be removed, `p` will become the primary argument,
+        and the constructor will include a new `inplace` argument.
+
     Note:
         - Each channel will be zeroed out independently on every construct call.
-        - Parameter `keep_prob` will be removed in a future version, please use parameter `p` instead.
+        - Parameter `keep_prob` will be removed after version 2.9.0, please use parameter `p` instead.
           Parameter `p` means the probability of the element of the input tensor to be zeroed.
-        - Parameter `dtype` will be removed in a future version. It is not recommended to define this parameter.
+        - Parameter `dtype` will be removed after version 2.9.0. It is not recommended to define this parameter.
+        - A future version will add an `inplace` parameter and keep the keep-probability logic aligned with `p`.
 
     Args:
         keep_prob (float): Deprecated. The keep rate, greater than 0 and less equal than 1.
             E.g. rate=0.9, dropping out 10% of input neurons. Default: ``0.5`` .
         p (Union[float, int, None]): The dropout rate, greater than or equal to 0 and less than 1.
             E.g. rate=0.9, dropping out 90% of input neurons. Default: ``None`` .
-        dtype (:class:`mindspore.dtype`): Data type of `input`. Default: ``mstype.float32`` .
+        dtype (:class:`mindspore.dtype`): This parameter is deprecated and will be removed.
 
     Inputs:
         - **x** (Tensor) - The input of Dropout with data type of float16 or float32.
@@ -144,7 +153,7 @@ class Dropout(Cell):
     Raises:
         TypeError: If `keep_prob` is not a float.
         TypeError: If the dtype of `p` is not float or int.
-        TypeError: If dtype of `x` is not neither float16 nor float32.
+        TypeError: If dtype of `x` is neither float16 nor float32.
         ValueError: If `keep_prob` is not in range (0, 1].
         ValueError: If `p` is not in range [0, 1).
         ValueError: If length of shape of `x` is less than 1.
@@ -166,7 +175,7 @@ class Dropout(Cell):
 
     def __init__(self, keep_prob=0.5, p=None, dtype=mstype.float32):
         """Initialize Dropout."""
-        super(Dropout, self).__init__()
+        super().__init__()
         if dtype != mstype.float32:
             logger.warning(
                 "This parameter `dtype` will be deleted or invisible in the future. Please don't use it.")
@@ -207,9 +216,9 @@ class DropoutExt(Cell):
     Dropout layer for the input.
 
     Dropout is a means of regularization that reduces overfitting by preventing correlations between neuronal nodes.
-    The operator randomly sets some neurons output to 0 according to `p`, which means the probability of discarding
+    The operator randomly sets some neurons' output to 0 according to `p`, which means the probability of discarding
     during training. And the return will be multiplied by :math:`\frac{1}{1-p}` during training.
-    During the reasoning, this layer returns the same Tensor as the `input`.
+    During inference, this layer returns the same Tensor as the `input`.
 
     This technique is proposed in paper `Dropout: A Simple Way to Prevent Neural Networks from Overfitting
     <http://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf>`_ and proved to be effective to reduce
@@ -219,32 +228,25 @@ class DropoutExt(Cell):
 
     Note:
         - Each channel will be zeroed out independently on every construct call.
-        - Parameter `p` means the probability of the element of the input tensor to be zeroed.
+        - Parameter `p` means the probability that an element of the input tensor will be zeroed.
 
     Args:
-        p (float, optional): The dropout rate of input neurons, E.g. `p` =0.9, dropping out 90% of input neurons.
-            Default: ``0.5`` .
-        inplace (bool, optional): Whether to enable the operation in-place.
-            If set to ``True`` , will do this operation in-place. Default: ``False`` .
+        p (float, optional): Probability of an element to be zeroed. Default: ``0.5``.
+        inplace (bool, optional): Whether to enable the operation in-place. Default: ``False``.
 
     Inputs:
-        - **input** (Tensor) - The input of Dropout.
+        - **input** (Tensor) - The input tensor.
 
     Outputs:
-        Tensor, output tensor with the same shape as the `input`.
-
-    Raises:
-        TypeError: If the dtype of `inplace` is not bool.
+        Tensor.
 
     Supported Platforms:
         ``Ascend``
 
     Examples:
         >>> import mindspore
-        >>> from mindspore import Tensor, nn
-        >>> import numpy as np
-        >>> x = Tensor(np.ones([2, 2, 3]), mindspore.float32)
-        >>> net = nn.DropoutExt(p=0.2)
+        >>> x = mindspore.tensor(mindspore.mint.ones([2, 2, 3]), mindspore.float32)
+        >>> net = mindspore.nn.layer.basic.DropoutExt(p=0.2)
         >>> net.set_train()
         >>> output = net(x)
         >>> print(output.shape)
@@ -253,7 +255,7 @@ class DropoutExt(Cell):
 
     def __init__(self, p=0.5, inplace=False):
         """Initialize DropoutExt."""
-        super(DropoutExt, self).__init__()
+        super().__init__()
         self.p = p
         self.inplace = inplace
         self.generator_step = Tensor(12, mstype.int64)
@@ -278,12 +280,16 @@ class Dropout1d(Cell):
     from a Bernoulli distribution.
 
     The paper `Dropout: A Simple Way to Prevent Neural Networks from Overfitting
-    <http://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf>`_ mentioned this technology, And it is proved that
+    <http://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf>`_ mentioned this technology, and it is proved that
     it can effectively reduce over fitting and prevent neuronal coadaptation.
     For more details, refer to `Improving neural networks by preventing co-adaptation of feature detectors
     <https://arxiv.org/pdf/1207.0580.pdf>`_ .
 
     `Dropout1d` can improve the independence between channel feature maps.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward input `x` will be renamed to `input`,
+        and an optional constructor parameter `inplace` will be added.
 
     Args:
         p (float, optional): The dropping probability of a channel, between 0 and 1, e.g. `p` = 0.8,
@@ -317,7 +323,7 @@ class Dropout1d(Cell):
 
     def __init__(self, p=0.5):
         """Initialize Dropout1d."""
-        super(Dropout1d, self).__init__()
+        super().__init__()
         Validator.check_value_type('p', p, [float], self.cls_name)
         if p < 0 or p > 1:
             raise ValueError(f"For '{self.cls_name}', the 'p' must be a number in range [0, 1], "
@@ -347,6 +353,10 @@ class Dropout2d(Cell):
 
     Refer to :func:`mindspore.ops.dropout2d` for more details.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward input `x` will be renamed to `input`,
+        and an optional constructor parameter `inplace` will be added.
+
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
 
@@ -363,7 +373,7 @@ class Dropout2d(Cell):
 
     def __init__(self, p=0.5):
         """Initialize Dropout2d."""
-        super(Dropout2d, self).__init__()
+        super().__init__()
         Validator.check_value_type('p', p, [float], self.cls_name)
         if p < 0 or p > 1:
             raise ValueError(f"For '{self.cls_name}', the 'p' must be a number in range [0, 1], "
@@ -385,12 +395,12 @@ class Dropout2d(Cell):
 
 class Dropout2dExt(Cell):
     r"""
-    During training, randomly zeroes some channels of the input tensor with probability `p`
-    from a Bernoulli distribution (For a 4-dimensional tensor with a shape of :math:`NCHW`,
-    the channel feature map refers to a 2-dimensional feature map with the shape of :math:`HW`).
+    During training, randomly zeros some channels of the input tensor with probability `p`
+    (For a 4-D tensor with a shape of :math:`(N, C, H, W)`, the channel feature map refers to a 2-D feature map
+    with the shape of :math:`(H, W)`).
 
-    For example, the :math:`j\_th` channel of the :math:`i\_th` sample in the batched input is a to-be-processed
-    `2D` tensor input[i,j].
+    For example, the :math:`j` -th channel of the :math:`i` -th sample in the batched input is a to-be-processed
+    2-D tensor input[i,j].
     Each channel will be zeroed out independently on every forward call with probability `p` using samples
     from a Bernoulli distribution.
 
@@ -406,18 +416,16 @@ class Dropout2dExt(Cell):
 
     Examples:
         >>> import mindspore
-        >>> from mindspore import Tensor, mint
-        >>> import numpy as np
-        >>> dropout = mint.nn.Dropout2d(p=0.5)
-        >>> x = Tensor(np.ones([2, 1, 2, 3]), mindspore.float32)
+        >>> dropout = mindspore.nn.Dropout2dExt(p=0.5)
+        >>> x = mindspore.mint.ones(([2, 1, 2, 3]), dtype=mindspore.float32)
         >>> output = dropout(x)
         >>> print(output.shape)
         (2, 1, 2, 3)
     """
 
     def __init__(self, p=0.5, inplace=False):
-        """Initialize Dropout2d."""
-        super(Dropout2dExt, self).__init__()
+        """Initialize Dropout2dExt."""
+        super().__init__()
         self.p = p
         self.inplace = inplace
         self.generator_step = Tensor(12, mstype.int64)
@@ -439,12 +447,16 @@ class Dropout3d(Cell):
 
     For example, the :math:`j\_th` channel of the :math:`i\_th` sample in the batched input is a to-be-processed
     `3D` tensor input[i,j].
-    Each channel will be zeroed out independently on every forward call which based on Bernoulli distribution
+    Each channel will be zeroed out independently on every forward call based on Bernoulli distribution
     probability `p`.
 
     `Dropout3d` can improve the independence between channel feature maps.
 
     Refer to :func:`mindspore.ops.dropout3d` for more details.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward input `x` will be renamed to `input`,
+        and an optional constructor parameter `inplace` will be added.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -462,7 +474,7 @@ class Dropout3d(Cell):
 
     def __init__(self, p=0.5):
         """Initialize Dropout3d."""
-        super(Dropout3d, self).__init__()
+        super().__init__()
         Validator.check_value_type('p', p, [float], self.cls_name)
         if p < 0 or p > 1:
             raise ValueError(f"For '{self.cls_name}', the 'p' must be a number in range [0, 1], "
@@ -508,7 +520,7 @@ class Upsample(Cell):
 
     def __init__(self, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None):
         """Initialize Upsample."""
-        super(Upsample, self).__init__()
+        super().__init__()
         self.size = size
         self.scale_factor = scale_factor
         self.mode = mode
@@ -552,7 +564,7 @@ class UpsampleExt(Cell):
 
     def __init__(self, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None):
         """Initialize Upsample."""
-        super(UpsampleExt, self).__init__()
+        super().__init__()
         self.size = size
         self.scale_factor = scale_factor
         self.mode = mode
@@ -568,6 +580,9 @@ class UpsampleExt(Cell):
 class Flatten(Cell):
     r"""
     Flatten the input Tensor along dimensions from `start_dim` to `end_dim`.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward input name `x` will be renamed to `input`.
 
     Args:
         start_dim (int, optional): The first dimension to flatten. Default: ``1`` .
@@ -608,11 +623,12 @@ class Flatten(Cell):
 
     def __init__(self, start_dim=1, end_dim=-1):
         """Initialize Flatten."""
-        super(Flatten, self).__init__()
+        super().__init__()
         self.start_dim = start_dim
         self.end_dim = end_dim
 
     def check_axis_valid(self, axis, ndim):
+        """Check if axis is within valid range for given ndim."""
         if axis < -ndim or axis >= ndim:
             raise ValueError("'start_dim' or 'end_dim' out of range.")
 
@@ -654,7 +670,7 @@ class Identity(Cell):
 
     def __init__(self, *args, **kwargs):
         """Initialize Identity."""
-        super(Identity, self).__init__()
+        super().__init__()
 
     def construct(self, input):
         return input
@@ -669,13 +685,14 @@ class Dense(Cell):
     .. math::
         \text{outputs} = \text{activation}(\text{X} * \text{kernel} + \text{bias}),
 
-    where :math:`X` is the input tensors, :math:`\text{activation}` is the activation function passed as the activation
+    where :math:`X` is the input tensor, :math:`\text{activation}` is the activation function passed as the activation
     argument (if passed in), :math:`\text{kernel}` is a weight matrix with the same
     data type as the :math:`X` created by the layer, and :math:`\text{bias}` is a bias vector
     with the same data type as the :math:`X` created by the layer (only if `has_bias` is ``True``).
 
     .. warning::
-        On the Ascend platform, if `bias` is ``False`` , the `x` cannot be greater than 6D in PYNATIVE or KBK mode.
+        - After version 2.9.0, this interface will be renamed to `Linear`.
+        - On the Ascend platform, if `bias` is ``False`` , the `x` cannot be greater than 6D in PYNATIVE or KBK mode.
 
     Args:
         in_channels (int): The number of channels in the input space.
@@ -739,7 +756,7 @@ class Dense(Cell):
                  activation=None,
                  dtype=mstype.float32):
         """Initialize Dense."""
-        super(Dense, self).__init__()
+        super().__init__()
         self.in_channels = Validator.check_positive_int(
             in_channels, "in_channels", self.cls_name)
         self.out_channels = Validator.check_positive_int(
@@ -820,7 +837,7 @@ class Linear(Cell):
 
     where :math:`X` is the input tensors, :math:`\text{kernel}` is a weight matrix with the same
     data type as the :math:`X` created by the layer, and :math:`\text{bias}` is a bias vector
-    with the same data type as the :math:`X` created by the layer (only if the parameter `bias` is True).
+    with the same data type as the :math:`X` created by the layer (only if the parameter `bias` is ``True``).
 
     .. warning::
         In PyNative mode, if `bias` is ``False`` , the `x` cannot be greater than 6D.
@@ -828,48 +845,32 @@ class Linear(Cell):
     Args:
         in_features (int): The number of features in the input space.
         out_features (int): The number of features in the output space.
-        bias (bool, optional): Specifies whether the layer uses a bias vector :math:`\text{bias}`. Default: ``True``.
+        bias (bool, optional): Specify whether the layer use a bias vector :math:`\text{bias}`. Default: ``True``.
         weight_init (Union[Tensor, str, Initializer, numbers.Number], optional):
             The trainable weight_init parameter. The dtype
             is same as `x`. The values of str refer to the function :func:`mindspore.common.initializer.initializer`.
-            Default: ``None`` ,
+            Default: ``None``,
             weight will be initialized using HeUniform.
         bias_init (Union[Tensor, str, Initializer, numbers.Number], optional):
             The trainable bias_init parameter. The dtype is
             same as `x`. The values of str refer to the function :func:`mindspore.common.initializer.initializer`.
-            Default: ``None`` ,
+            Default: ``None``,
             bias will be initialized using Uniform.
-        dtype (:class:`mindspore.dtype`, optional): Data type of Parameter. Default: ``None`` .
-            If `dtype` is ``None`` , `dtype` is set to ``mstype.float32`` when initializing the method.
-            When `weight_init` is Tensor, Parameter has the same data type as `weight_init` ,
-            in other cases, Parameter has the same data type as `dtype`, the same goes for `bias_init`.
+        dtype (:class:`mindspore.dtype`, optional): Data type of parameter. Default: ``None``.
 
     Inputs:
-        - **x** (Tensor) - Tensor of shape :math:`(*, in\_features)`. The `in_features` in `Args` should be equal
-          to :math:`in\_features` in `Inputs`.
+        - **x** (Tensor) - Tensor of shape :math:`(*, in\_features)`.
 
     Outputs:
         Tensor of shape :math:`(*, out\_features)`.
-
-    Raises:
-        TypeError: If `in_features` or `out_features` is not an int.
-        TypeError: If `bias` is not a bool.
-        ValueError: If length of shape of `weight_init` is not equal to 2 or shape[0] of `weight_init`
-                    is not equal to `out_features` or shape[1] of `weight_init` is not equal to `in_features`.
-        ValueError: If length of shape of `bias_init` is not equal to 1
-                    or shape[0] of `bias_init` is not equal to `out_features`.
-        RuntimeError: On the Ascend platform, if `bias` is ``False`` and `x` is greater than 6D in PYNATIVE or KBK mode.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
 
     Examples:
         >>> import mindspore
-        >>> from mindspore import Tensor
-        >>> from mindspore import mint
-        >>> import numpy as np
-        >>> x = Tensor(np.array([[180, 234, 154], [244, 48, 247]]), mindspore.float32)
-        >>> net = mint.nn.Linear(3, 4)
+        >>> x = mindspore.tensor([[180, 234, 154], [244, 48, 247]], mindspore.float32)
+        >>> net = mindspore.mint.nn.Linear(3, 4)
         >>> output = net(x)
         >>> print(output.shape)
         (2, 4)
@@ -884,7 +885,7 @@ class Linear(Cell):
                  bias_init=None,
                  dtype=None):
         """Initialize Linear."""
-        super(Linear, self).__init__()
+        super().__init__()
         self.in_features = Validator.check_positive_int(
             in_features, "in_features", self.cls_name)
         self.out_features = Validator.check_positive_int(
@@ -934,6 +935,8 @@ class Linear(Cell):
 def _is_equal_one(x):
     if x is None:
         return False
+    if hasattr(x, 'created_empty_tensor') and x.created_empty_tensor:
+        return False
     return ops.equal(ops.reduce_mean(x), 1.0)
 
 
@@ -961,6 +964,10 @@ def _need_reduce_all(axis):
 
 class ClipByNorm(Cell):
     r"""
+    `nn.ClipByNorm` is deprecated from version 2.8.0
+    and will be removed after version 2.9.0,
+    please use :func:`mindspore.ops.clip_by_norm` instead.
+
     Clips tensor values to a maximum :math:`L_2`-norm.
 
     The output of this layer remains the same if the :math:`L_2`-norm of the input tensor
@@ -988,7 +995,7 @@ class ClipByNorm(Cell):
         TypeError: If dtype of `x` is neither float32 nor float16.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1003,9 +1010,10 @@ class ClipByNorm(Cell):
 
     """
 
+    @deprecated("2.8.0", "ops.clip_by_norm", False)
     def __init__(self, axis=None):
         """Initialize ClipByNorm."""
-        super(ClipByNorm, self).__init__()
+        super().__init__()
         self.clip_by_norm = inner.ClipByNorm(axis)
 
     def construct(self, x, clip_norm):
@@ -1015,14 +1023,14 @@ class ClipByNorm(Cell):
 
 class Norm(Cell):
     r"""
-    The Norm class will be deprecated in the future,
-    this function can be replaced by :func:`ops.norm`
+    `nn.Norm` is deprecated from version 2.8.0 and will be removed in a future
+    version, please use :func:`mindspore.ops.norm` instead.
     """
 
     @deprecated("2.0", "ops.norm", False)
     def __init__(self, axis=(), keep_dims=False):
         """Initialize Norm."""
-        super(Norm, self).__init__()
+        super().__init__()
         Validator.check_value_type(
             "keep_dims", keep_dims, [bool], self.cls_name)
         self.axis = axis
@@ -1051,7 +1059,7 @@ class OneHot(Cell):
     @deprecated("2.0", "ops.one_hot", False)
     def __init__(self, axis=-1, depth=1, on_value=1.0, off_value=0.0, dtype=mstype.float32):
         """Initialize OneHot."""
-        super(OneHot, self).__init__()
+        super().__init__()
         self.onehot = ops.OneHot(axis)
         self.depth = depth
         self.dtype = dtype
@@ -1066,6 +1074,9 @@ class OneHot(Cell):
 class Pad(Cell):
     r"""
     Pads the input tensor according to the paddings and mode.
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         paddings (tuple): The shape of parameter `paddings` is :math:`(N, 2)` . N is the rank of input data. All
@@ -1097,14 +1108,14 @@ class Pad(Cell):
 
         - If `mode` is "CONSTANT", it fills the edge with 0, regardless of the values of the `x`.
           If the `x` is [[1,2,3], [4,5,6], [7,8,9]] and `paddings` is [[1,1], [2,2]], then the
-          Outputs is [[0,0,0,0,0,0,0], [0,0,1,2,3,0,0], [0,0,4,5,6,0,0], [0,0,7,8,9,0,0], [0,0,0,0,0,0,0]].
+          output is [[0,0,0,0,0,0,0], [0,0,1,2,3,0,0], [0,0,4,5,6,0,0], [0,0,7,8,9,0,0], [0,0,0,0,0,0,0]].
         - If `mode` is "REFLECT", it uses a way of symmetrical copying through the axis of symmetry to fill in.
           If the `x` is [[1,2,3], [4,5,6], [7,8,9]] and `paddings` is [[1,1], [2,2]], then the
-          Outputs is [[6,5,4,5,6,5,4], [3,2,1,2,3,2,1], [6,5,4,5,6,5,4], [9,8,7,8,9,8,7], [6,5,4,5,6,5,4]].
+          output is [[6,5,4,5,6,5,4], [3,2,1,2,3,2,1], [6,5,4,5,6,5,4], [9,8,7,8,9,8,7], [6,5,4,5,6,5,4]].
         - If `mode` is "SYMMETRIC", the filling method is similar to the "REFLECT". It is also copied
           according to the symmetry axis, except that it includes the symmetry axis. If the `x`
-          is [[1,2,3], [4,5,6], [7,8,9]] and `paddings` is [[1,1], [2,2]], then the Outputs is
-          [[2,1,1,2,3,3,2], [2,1,1,2,3,3,2], [5,4,4,5,6,6,5], [8,7,7,8,9,9,8], [8,7,7,8,9,9,8]].
+          is [[1,2,3], [4,5,6], [7,8,9]] and `paddings` is [[1,1], [2,2]], then the
+          output is [[2,1,1,2,3,3,2], [2,1,1,2,3,3,2], [5,4,4,5,6,6,5], [8,7,7,8,9,9,8], [8,7,7,8,9,9,8]].
 
     Raises:
         TypeError: If `paddings` is not a tuple.
@@ -1135,26 +1146,26 @@ class Pad(Cell):
          [0. 0. 0. 0. 0. 0. 0.]]
         >>> # Another way to call
         >>> pad = ops.Pad(paddings=((1, 1), (2, 2)))
-        >>> # From the above code, we can see following:
+        >>> # From the above code, we can see the following:
         >>> # "paddings=((1, 1), (2, 2))",
-        >>> # paddings[0][0] = 1, indicates a row of values is filled top of the input data in the 1st dimension.
+        >>> # paddings[0][0] = 1, indicates a row of values is filled top of the input data in the first dimension.
         >>> # Shown as follows:
         >>> # [[0. 0. 0.]
         >>> #  [1. 2. 3.]
         >>> #  [4. 5. 6.]]
-        >>> # paddings[0][1] = 1 indicates a row of values is filled below input data in the 1st dimension.
+        >>> # paddings[0][1] = 1 indicates a row of values is filled below input data in the first dimension.
         >>> # Shown as follows:
         >>> # [[0. 0. 0.]
         >>> #  [1. 2. 3.]
         >>> #  [4. 5. 6.]
         >>> #  [0. 0. 0.]]
-        >>> # paddings[1][0] = 2, indicates 2 rows of values is filled in front of input data in the 2nd dimension.
+        >>> # paddings[1][0] = 2, indicates 2 rows of values are filled in front of input data in the second dimension.
         >>> # Shown as follows:
         >>> # [[0. 0. 0. 0. 0.]
         >>> #  [0. 0. 1. 2. 3.]
         >>> #  [0. 0. 4. 5. 6.]
         >>> #  [0. 0. 0. 0. 0.]]
-        >>> # paddings[1][1] = 2, indicates 2 rows of values is filled in front of input data in the 2nd dimension.
+        >>> # paddings[1][1] = 2, indicates 2 rows of values are filled in front of input data in the second dimension.
         >>> # Shown as follows:
         >>> # [[0. 0. 0. 0. 0. 0. 0.]
         >>> #  [0. 0. 1. 2. 3. 0. 0.]
@@ -1200,7 +1211,7 @@ class Pad(Cell):
 
     def __init__(self, paddings, mode="CONSTANT"):
         """Initialize Pad."""
-        super(Pad, self).__init__()
+        super().__init__()
         self.mode = mode
         self.paddings = paddings
         Validator.check_string(
@@ -1233,6 +1244,12 @@ class Unfold(Cell):
     r"""
     Extracts patches from images.
     The input tensor must be a 4-D tensor and the data format is NCHW.
+
+    .. warning::
+        After version 2.9.0, the constructor signature will be changed to
+        ``mindspore.nn.Unfold(kernel_size, dilation=1, padding=0, stride=1)``.
+        Parameters `ksizes`, `strides`, and `rates` will be renamed to `kernel_size`, `stride`, and `dilation`,
+        and `padding` will change from string semantics to an integer or tuple.
 
     Args:
         ksizes (Union[tuple[int], list[int]]): The size of sliding window, must be a tuple or a list of integers,
@@ -1268,7 +1285,7 @@ class Unfold(Cell):
         ValueError: If the second and third element of `ksizes`, `strides` or `rates` is less than 1.
 
     Supported Platforms:
-        ``Ascend`` ``GPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1289,9 +1306,10 @@ class Unfold(Cell):
         (2, 12, 2, 2)
     """
 
+    @deprecated("2.8.0", "ops.unfold", False)
     def __init__(self, ksizes, strides, rates, padding="valid"):
         """Initialize Unfold."""
-        super(Unfold, self).__init__()
+        super().__init__()
 
         def _check_tuple_or_list(arg_name, arg_val, prim_name):
             Validator.check_value_type(f"{arg_name}s", ksizes, [
@@ -1321,7 +1339,7 @@ class Unfold(Cell):
 
 class UnfoldExt(Cell):
     r"""
-    Extracts sliding local blocks from a batched input tensor.
+    Extracts sliding local blocks from a batched input tensor into a column matrix.
 
     For details, please refer to :func:`mindspore.mint.nn.functional.unfold`.
 
@@ -1331,15 +1349,14 @@ class UnfoldExt(Cell):
     Examples:
         >>> import mindspore
         >>> import numpy as np
-        >>> from mindspore import Tensor, nn
-        >>> input = Tensor(np.random.rand(4, 4, 32, 32), mindspore.float64)
-        >>> unfold = nn.UnfoldExt(kernel_size=3, dilation=1, stride=1)
+        >>> input = mindspore.tensor(np.random.rand(4, 4, 32, 32), mindspore.float32)
+        >>> unfold = mindspore.nn.UnfoldExt(kernel_size=3, dilation=1, stride=1)
         >>> output = unfold(input)
         >>> print(output.shape)
         (4, 36, 900)
     """
     def __init__(self, kernel_size, dilation=1, padding=0, stride=1):
-        super(UnfoldExt, self).__init__()
+        super().__init__()
         self.kernel_size = kernel_size
         self.dilation = dilation
         self.padding = padding
@@ -1359,17 +1376,16 @@ class Fold(Cell):
         ``Ascend``
 
     Examples:
+        >>> import mindspore
         >>> import numpy as np
-        >>> from mindspore import Tensor, nn
-        >>> from mindspore import dtype as mstype
-        >>> fold = nn.Fold([8, 8], [2, 2], [2, 2], [2, 2], [2, 2])
-        >>> input = Tensor(input_data=np.random.rand(16, 64, 25), dtype=mstype.float32)
+        >>> fold = mindspore.nn.Fold([8, 8], [2, 2], [2, 2], [2, 2], [2, 2])
+        >>> input = mindspore.tensor(input_data=np.random.rand(16, 64, 25), dtype=mindspore.float32)
         >>> output = fold(input)
         >>> print(output.shape)
         (16, 16, 8, 8)
     """
     def __init__(self, output_size, kernel_size, dilation=1, padding=0, stride=1):
-        super(Fold, self).__init__()
+        super().__init__()
         self.output_size = output_size
         self.kernel_size = kernel_size
         self.dilation = dilation
@@ -1398,7 +1414,7 @@ class Tril(Cell):
     @deprecated("2.0", "ops.tril", False)
     def __init__(self):
         """Initialize Tril."""
-        super(Tril, self).__init__()
+        super().__init__()
         self.dtype = ops.DType()
         self.mul = ops.Mul()
         self.cast = ops.Cast()
@@ -1427,7 +1443,7 @@ class Triu(Cell):
     @deprecated("2.0", "ops.triu", False)
     def __init__(self):
         """Initialize Triu."""
-        super(Triu, self).__init__()
+        super().__init__()
         self.dtype = ops.DType()
         self.mul = ops.Mul()
         self.cast = ops.Cast()
@@ -1477,7 +1493,7 @@ class MatrixDiag(Cell):
     @deprecated("2.0", "ops.diag", False)
     def __init__(self):
         """Initialize MatrixDiag."""
-        super(MatrixDiag, self).__init__()
+        super().__init__()
         self.matrix_diag = inner.MatrixDiag()
         self.dtype = ops.DType()
 
@@ -1498,7 +1514,7 @@ class MatrixDiagPart(Cell):
     @deprecated("2.0", "ops.diagonal", False)
     def __init__(self):
         """Initialize MatrixDiagPart."""
-        super(MatrixDiagPart, self).__init__()
+        super().__init__()
         self.matrix_diag_part = inner.MatrixDiagPart()
         self.dtype = ops.DType()
 
@@ -1512,6 +1528,8 @@ class MatrixDiagPart(Cell):
 
 class MatrixSetDiag(Cell):
     r"""
+    `mindspore.nn.MatrixSetDiag` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Modifies the batched diagonal part of a batched tensor.
 
     Assume `x` has :math:`k+1` dimensions :math:`[I, J, K, ..., M, N]` and `diagonal` has :math:`k`
@@ -1539,7 +1557,7 @@ class MatrixSetDiag(Cell):
         ValueError: If x_shape[-2] >= x_shape[-1] and x_shape[:-2] + x_shape[-1:] != diagonal_shape.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1557,9 +1575,10 @@ class MatrixSetDiag(Cell):
           [ 0.  1.]]]
     """
 
+    @deprecated("2.10.0", None, False)
     def __init__(self):
         """Initialize MatrixSetDiag."""
-        super(MatrixSetDiag, self).__init__()
+        super().__init__()
         self.matrix_set_diag = inner.MatrixSetDiag()
         self.dtype = ops.DType()
 
@@ -1585,7 +1604,7 @@ class Roll(Cell):
     @deprecated("2.0", "ops.roll", False)
     def __init__(self, shift, axis):
         """Initialize Roll"""
-        super(Roll, self).__init__()
+        super().__init__()
         Validator.check_value_type(
             "shift", shift, [int, tuple, list], self.cls_name)
         Validator.check_value_type(
@@ -1651,22 +1670,25 @@ class Unflatten(Cell):
     r"""
     Unflattens a Tensor dim according to `axis` and `unflattened_size`.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `axis` will be renamed to `dim`.
+
     Args:
         axis (int): specifies the dimension of the input Tensor to be unflattened.
         unflattened_size (Union(tuple[int], list[int])): the new shape of the unflattened dimension of
             the Tensor and it can be a tuple of ints or a list of ints. The product of `unflattened_size`
-            must equal to input_shape[axis].
+            must equal input_shape[axis].
 
     Inputs:
         - **input** (Tensor) - The input Tensor to be unflattened.
 
     Outputs:
-        Tensor that has been unflattend.
+        Tensor that has been unflattened.
 
     Raises:
         TypeError: If `axis` is not int.
         TypeError: If `unflattened_size` is neither tuple of ints nor list of ints.
-        TypeError: The product of `unflattened_size` does not equal to input_shape[axis].
+        TypeError: The product of `unflattened_size` does not equal input_shape[axis].
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -1686,7 +1708,7 @@ class Unflatten(Cell):
 
     def __init__(self, axis, unflattened_size):
         """Initialize Unflatten."""
-        super(Unflatten, self).__init__()
+        super().__init__()
         self.shape = ops.Shape()
         self.reshape = ops.Reshape()
         Validator.check_is_int(axis, 'axis', 'Unflatten')

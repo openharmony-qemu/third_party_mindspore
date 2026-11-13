@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2024 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,8 +17,9 @@
 #include <pybind11/chrono.h>
 #include <memory>
 #include "utils/ms_context.h"
+#include "utils/ascend_soc_traits.h"
 #include "utils/log_adapter.h"
-#include "include/common/pybind_api/api_register.h"
+#include "pybind_api/utils/utils_api.h"
 
 namespace mindspore {
 namespace {
@@ -80,6 +81,8 @@ void RegMsContextDefs(const py::module *m) {
     .def("get_backend_policy", &mindspore::MsContext::backend_policy, "Get backend policy.")
     .def("set_backend_policy", &mindspore::MsContext::set_backend_policy, "Set backend policy.")
     .def("get_ascend_soc_version", &mindspore::MsContext::ascend_soc_version, "Get ascend soc version.")
+    .def("ascend_soc_supports_feature", &mindspore::MsContext::AscendSocSupportsFeature,
+         "Whether current normalized Ascend SOC supports a named feature (see ascend_soc_traits.h string constants).")
     .def("enable_dump_ir", &mindspore::MsContext::enable_dump_ir, "Get the ENABLE_DUMP_IR.")
     .def("is_ascend_plugin_loaded", &mindspore::MsContext::IsAscendPluginLoaded,
          "Get the status that has ascend plugin been loaded.")
@@ -100,7 +103,6 @@ void RegMsContext(const py::module *m) {
     .value("check_bprop", MsCtxParam::MS_CTX_CHECK_BPROP_FLAG)
     .value("enable_graph_kernel", MsCtxParam::MS_CTX_ENABLE_GRAPH_KERNEL)
     .value("enable_reduce_precision", MsCtxParam::MS_CTX_ENABLE_REDUCE_PRECISION)
-    .value("precompile_only", MsCtxParam::MS_CTX_PRECOMPILE_ONLY)
     .value("enable_profiling", MsCtxParam::MS_CTX_ENABLE_PROFILING)
     .value("save_graphs", MsCtxParam::MS_CTX_SAVE_GRAPHS_FLAG)
     .value("enable_parallel_split", MsCtxParam::MS_CTX_ENABLE_PARALLEL_SPLIT)
@@ -131,7 +133,6 @@ void RegMsContext(const py::module *m) {
     .value("max_call_depth", MsCtxParam::MS_CTX_MAX_CALL_DEPTH)
     .value("env_config_path", MsCtxParam::MS_CTX_ENV_CONFIG_PATH)
     .value("graph_kernel_flags", MsCtxParam::MS_CTX_GRAPH_KERNEL_FLAGS)
-    .value("grad_for_scalar", MsCtxParam::MS_CTX_GRAD_FOR_SCALAR)
     .value("pynative_synchronize", MsCtxParam::MS_CTX_ENABLE_PYNATIVE_SYNCHRONIZE)
     .value("disable_format_transform", MsCtxParam::MS_CTX_DISABLE_FORMAT_TRANSFORM)
     .value("memory_optimize_level", MsCtxParam::MS_CTX_MEMORY_OPTIMIZE_LEVEL)

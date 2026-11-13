@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2023 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,7 +22,6 @@
 #include <map>
 
 #include "extendrt/infer_session.h"
-#include "runtime/hardware_abstract/device_context/device_context.h"
 #include "extendrt/session/lite_graph_executor.h"
 #include "extendrt/delegate/ascend_acl/ascend_allocator_plugin.h"
 namespace mindspore {
@@ -37,9 +36,9 @@ struct DelegateGraphInfo {
 class GraphSinkSession : public InferSession {
  public:
   GraphSinkSession() = default;
-  explicit GraphSinkSession(std::shared_ptr<LiteGraphExecutor> graph_executor) {
-    graph_executor_ = std::dynamic_pointer_cast<mindspore::LiteGraphExecutor>(graph_executor);
-  }
+
+  explicit GraphSinkSession(std::shared_ptr<LiteGraphExecutor> graph_executor) : graph_executor_(graph_executor) {}
+
   ~GraphSinkSession() override;
 
   Status Init(const std::shared_ptr<Context> &context, const ConfigInfos &config_info = {}) override;
@@ -62,16 +61,14 @@ class GraphSinkSession : public InferSession {
   MutableTensorImplPtr GetInputByTensorName(uint32_t graph_id, const std::string &name) override;
   void SetConfigInfo(ConfigInfos config_infos) { config_infos_ = config_infos; }
   Status UpdateWeights(const std::vector<std::vector<mindspore::MSTensor>> &weights) override;
-  Status Finalize() {
-    MS_LOG(INFO) << "Finalize is only implemented in single_op_session now.";
-    return AscendAllocatorPlugin::GetInstance().Finalize();
-  }
+  Status Finalize();
 
  private:
   Status InitGraphInfo(DelegateGraphInfo *graph_info_ptr, uint32_t graph_id);
   Status InitGraphInputsOutputs(const FuncGraphPtr &graph, DelegateGraphInfo *graph_info);
   Status UpdateGraphInputsOutputs(uint32_t graph_id, DelegateGraphInfo *graph_info);
   std::string GetConfigOption(const std::string &section_name, const std::string &option_name);
+  bool CheckCompileGraphParallel();
 
   std::shared_ptr<mindspore::LiteGraphExecutor> graph_executor_;
   std::map<std::string, std::string> options_;

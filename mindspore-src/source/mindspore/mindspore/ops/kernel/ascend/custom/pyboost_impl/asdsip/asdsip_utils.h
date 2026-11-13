@@ -21,7 +21,7 @@
 #include <string>
 #include <map>
 #include "acl/acl.h"
-#include "pyboost/custom/pyboost_extension.h"
+#include "include/pynative/utils/pyboost/custom/pyboost_extension.h"
 #include "kernel/ascend/acl_ir/op_api_convert.h"
 #include "plugin/ascend/res_manager/symbol_interface/symbol_utils.h"
 
@@ -74,7 +74,12 @@ using AsdFftExecFunc = int (*)(asdFftHandle handle, aclTensor *input, aclTensor 
 
 inline std::string GetAsdSipLibPath() {
   auto ascend_path = mindspore::device::ascend::GetAscendPath();
-  return ascend_path + "/../../nnal/asdsip/latest/lib/libasdsip.so";
+  const std::string kLatest = "latest";
+  auto posLatest = ascend_path.rfind(kLatest);
+  if (posLatest != std::string::npos) {
+    return ascend_path + "/../../nnal/asdsip/latest/lib/libasdsip.so";
+  }
+  return ascend_path + "/../nnal/asdsip/latest/lib/libasdsip.so";
 }
 
 inline uint64_t HashFFTParam(const FFTParam &param) {

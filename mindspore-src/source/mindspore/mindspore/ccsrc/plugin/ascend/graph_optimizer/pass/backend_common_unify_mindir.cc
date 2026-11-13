@@ -19,17 +19,17 @@
 #include <sstream>
 #include <string>
 
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "mindspore/ccsrc/utils/ir_dump/dump_proto.h"
-#include "include/backend/optimizer/optimizer.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/utils/ir_dump/dump_proto_interface.h"
+#include "include/backend/common/pass_manager/optimizer.h"
 #include "tools/profiler/profiling.h"
-#include "include/common/utils/parallel_context.h"
+#include "include/utils/parallel_context.h"
 #include "backend/common/pass/erase_visit_attr.h"
 #include "backend/common/pass/communication_op_fusion.h"
 #include "backend/common/pass/concat_outputs_for_all_gather.h"
 #include "backend/common/pass/split_inputs_for_reduce_scatter.h"
-#include "backend/common/pass/ir_fission/cdist_fission.h"
 #include "backend/common/pass/ir_fission/batch_norm_grad_infer_fission.h"
+#include "backend/common/pass/ir_fission/cdist_grad_fission.h"
 #include "backend/common/pass/ir_fission/bn_split.h"
 #include "backend/common/pass/ir_fission/bn_grad_split.h"
 #include "backend/common/pass/ir_fission/ascend_convert_tuple_input_to_dynamic_input.h"
@@ -52,7 +52,6 @@
 #include "backend/common/pass/other/adjust_print_for_ge.h"
 #include "backend/common/pass/other/add_attr_to_dump.h"
 #include "backend/common/pass/other/getnext_for_ge.h"
-#include "backend/common/pass/ir_fusion/adaptive_max_pool2d_fusion.h"
 #include "backend/common/pass/ir_fusion/flash_attention_fusion.h"
 #include "plugin/ascend/graph_optimizer/pass/ir_fusion/grouped_matmul_assignadd_fusion.h"
 #include "plugin/ascend/graph_optimizer/pass/ir_fusion/matmul_assignadd_fusion.h"
@@ -63,6 +62,7 @@
 #include "plugin/ascend/graph_optimizer/pass/ir_fusion_infer/add_cast_rms_norm_cast_quant_fusion.h"
 #include "plugin/ascend/graph_optimizer/pass/ir_fusion_infer/add_cast_rms_norm_cast_fusion.h"
 #include "plugin/ascend/graph_optimizer/pass/ir_fusion_infer/transpose_batch_matmul_transpose_fusion.h"
+#include "plugin/ascend/graph_optimizer/pass/ir_fusion_infer/transpose_ext_matmul_ext_transpose_fusion.h"
 #include "backend/common/pass/other/avg_pool_grad_for_ge.h"
 #include "backend/common/pass/ir_fusion/mc2_fusion.h"
 #include "plugin/ascend/graph_optimizer/pass/ir_fusion_infer/shape_reshape_fusion.h"
@@ -113,7 +113,7 @@ PassManagerPtr GetBackendCommonUnifyMindIRPassManager() {
     // from the python frontend matching the pattern defined in
     // PynativeSparseSoftmaxCrossEntropyWithLogitsUnifyMindIR.
     // TODO(hbhu_bin): In mindspore, SparseSoftmaxCrossEntropyWithLogits has different outputs based on the "is_grad"
-    // attribute, but it has two outputs in CANN. These pass cann be removed when convert "is_grad" attribute to input.
+    // attribute, but it has two outputs in CANN. These pass can be removed when convert "is_grad" attribute to input.
     pm->AddPass(std::make_shared<opt::PynativeGradSparseSoftmaxCrossEntropyWithLogitsUnifyMindIRV2>());
     pm->AddPass(std::make_shared<opt::PynativeGradSparseSoftmaxCrossEntropyWithLogitsUnifyMindIR>());
     pm->AddPass(std::make_shared<opt::PynativeSparseSoftmaxCrossEntropyWithLogitsUnifyMindIR>());
@@ -151,12 +151,10 @@ PassManagerPtr GetBackendFusionGroupPassManager() {
   auto pm = std::make_shared<PassManager>("backend_fusion");
   MS_EXCEPTION_IF_NULL(pm);
   pm->AddFusionPass(std::make_shared<opt::ClipByNormFission>());
-  pm->AddFusionPass(std::make_shared<CdistFission>());
-  pm->AddFusionPass(std::make_shared<CdistGradFission>());
+  pm->AddFusionPass(std::make_shared<opt::CdistGradFission>());
   pm->AddFusionPass(std::make_shared<opt::BatchMatMulReduceScatterAllToAllFusion>());
   pm->AddFusionPass(std::make_shared<opt::AllToAllAllGatherBatchMatMulFusion>());
   pm->AddFusionPass(std::make_shared<opt::LambFissionGe>());
-  pm->AddFusionPass(std::make_shared<opt::AdaptiveMaxPool2DGeFusion>());
   pm->AddFusionPass(std::make_shared<opt::MatmulReduceScatterFusion>());
   pm->AddFusionPass(std::make_shared<opt::AllGatherMatmulFusion>());
   pm->AddFusionPass(std::make_shared<opt::FlashAttentionFusionV1>());
@@ -200,6 +198,7 @@ PassManagerPtr GetBackendFusionGroupPassManager() {
   pm->AddFusionPass(std::make_shared<opt::QbmmAllReduceAddFusion>());
   pm->AddFusionPass(std::make_shared<opt::RemoveFATensorToTupleOps>(), infer_boost);
   pm->AddFusionPass(std::make_shared<opt::TransposeBatchMatmulTranspose>(), infer_boost);
+  pm->AddFusionPass(std::make_shared<opt::TransposeExtMatmulExtTranspose>(), infer_boost);
   pm->AddFusionPass(std::make_shared<opt::MoeInitRoutingDynQuantV2Fusion>(), infer_boost);
   pm->AddFusionPass(std::make_shared<opt::MatmulSplitFusion>(), infer_boost);
   pm->AddFusionPass(std::make_shared<opt::MatmulAddExtSplitFusion>(), infer_boost);

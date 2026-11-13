@@ -46,7 +46,7 @@ def _check_padding_dimension(dimension, padding):
     _check_padding(dimension, padding)
     # add place holders
     if dimension > len(padding):
-        padding = [(0, 0) for _ in range(dimension - len(padding))] + [x for x in padding]
+        padding = [(0, 0) for _ in range(dimension - len(padding))] + list(padding)
     return padding
 
 
@@ -96,7 +96,7 @@ def _check(input_shape, padding, name):
         if len(padding) == 2 and isinstance(padding[0], int):
             padding = [(0, 0) for i in range(len(input_shape) - 1)] + [padding]
         else:
-            padding = [(0, 0) for i in range(len(input_shape) - len(padding))] + [x for x in padding]
+            padding = [(0, 0) for i in range(len(input_shape) - len(padding))] + list(padding)
     for index, item in enumerate(padding):
         if index == 0:
             dim_name = '1st'
@@ -117,9 +117,9 @@ def _check(input_shape, padding, name):
 def _get_new_padding(padding):
     """get non-negative padding and make negative position."""
     new_padding = [[item[0], item[1]] for item in padding]
-    start = [0 for i in range(len(new_padding))]
-    end = [0 for i in range(len(new_padding))]
-    for index in range(len(new_padding)):
+    start = [0 for i, _ in enumerate(new_padding)]
+    end = [0 for i, _ in enumerate(new_padding)]
+    for index, _ in enumerate(new_padding):
         item = new_padding[index]
         if item[0] < 0:
             start[index] = item[0]
@@ -134,8 +134,8 @@ def _get_new_padding(padding):
 @_primexpr
 def _get_begin_size(shape, begin, end):
     """Calculate begin and size for ops.Slice."""
-    size = tuple([shape[i] + begin[i] + end[i] for i in range(len(shape))])
-    begin = tuple([int(-i) for i in begin])
+    size = tuple(v + begin[i] + end[i] for i, v in enumerate(shape))
+    begin = tuple(int(-i) for i in begin)
     return begin, size
 
 
@@ -170,7 +170,7 @@ class _ConstantPadNd(Cell):
 
     def __init__(self, padding, value, name='ConstantPadNd'):
         """Initialize Pad."""
-        super(_ConstantPadNd, self).__init__()
+        super().__init__()
         if isinstance(padding, int):
             if name == 'ConstantPad1d':
                 padding = (padding, padding)
@@ -219,6 +219,9 @@ class ConstantPad1d(_ConstantPadNd):
     r"""
     Using a given constant value to pads the last dimensions of input tensor.
 
+    .. warning::
+        After version 2.9.0, the forward input `x` will be renamed to `input`.
+
     Args:
         padding (Union[int, tuple]): The padding size to pad the last dimension of input tensor.
             If is int, uses the same padding in both boundaries of input's last dimension.
@@ -236,12 +239,12 @@ class ConstantPad1d(_ConstantPadNd):
         Tensor, the tensor after padding.
 
     Raises:
-        TypeError: If `padding` is not a tuple or int.
-        TypeError: If `value` is not int or float.
+        TypeError: If `padding` is not a tuple or an int.
+        TypeError: If `value` is not an int or a float.
         ValueError: If the length of `padding` with tuple type is not equal to 2.
         ValueError: If the output shape after padding is not positive.
-        ValueError: If the rank of 'x' is more than 5 while running in Ascend.
-        ValueError: If `padding` contains negative value while running in Ascend.
+        ValueError: If the rank of `x` is greater than 5 while running on Ascend.
+        ValueError: If `padding` contains negative values while running on Ascend.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -282,12 +285,15 @@ class ConstantPad1d(_ConstantPadNd):
     """
 
     def __init__(self, padding, value):
-        super(ConstantPad1d, self).__init__(padding, value, name='ConstantPad1d')
+        super().__init__(padding, value, name='ConstantPad1d')
 
 
 class ConstantPad2d(_ConstantPadNd):
     r"""
     Using a given constant value to pads the last two dimensions of input tensor.
+
+    .. warning::
+        After version 2.9.0, the forward input `x` will be renamed to `input`.
 
     Args:
         padding (Union[int, tuple]): The padding size to pad the last two dimensions of input tensor.
@@ -307,12 +313,12 @@ class ConstantPad2d(_ConstantPadNd):
         Tensor, the tensor after padding.
 
     Raises:
-        TypeError: If `padding` is not a tuple or int.
-        TypeError: If `value` is not int or float.
+        TypeError: If `padding` is not a tuple or an int.
+        TypeError: If `value` is not an int or a float.
         ValueError: If the length of `padding` is more than 4 or not a multiple of 2.
         ValueError: If the output shape after padding is not positive.
-        ValueError: If the rank of 'x' is more than 5 while running in Ascend.
-        ValueError: If `padding` contains negative value while running in Ascend.
+        ValueError: If the rank of `x` is greater than 5 while running on Ascend.
+        ValueError: If `padding` contains negative values while running on Ascend.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -340,12 +346,15 @@ class ConstantPad2d(_ConstantPadNd):
     """
 
     def __init__(self, padding, value):
-        super(ConstantPad2d, self).__init__(padding, value, name='ConstantPad2d')
+        super().__init__(padding, value, name='ConstantPad2d')
 
 
 class ConstantPad3d(_ConstantPadNd):
     r"""
     Using a given constant value to pads the last three dimensions of input tensor.
+
+    .. warning::
+        After version 2.9.0, the forward input `x` will be renamed to `input`.
 
     Args:
         padding (Union[int, tuple]): The padding size to pad the last three dimensions of input tensor.
@@ -367,12 +376,12 @@ class ConstantPad3d(_ConstantPadNd):
         Tensor, the tensor after padding.
 
     Raises:
-        TypeError: If `padding` is not a tuple or int.
-        TypeError: If `value` is not int or float.
+        TypeError: If `padding` is not a tuple or an int.
+        TypeError: If `value` is not an int or a float.
         ValueError: If the length of `padding` is more than 6 or not a multiple of 2.
         ValueError: If the output shape after padding is not positive.
-        ValueError: If the rank of 'x' is more than 5 while running in Ascend.
-        ValueError: If `padding` contains negative value while running in Ascend.
+        ValueError: If the rank of `x` is greater than 5 while running on Ascend.
+        ValueError: If `padding` contains negative values while running on Ascend.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -404,7 +413,7 @@ class ConstantPad3d(_ConstantPadNd):
     """
 
     def __init__(self, padding, value):
-        super(ConstantPad3d, self).__init__(padding, value, name='ConstantPad3d')
+        super().__init__(padding, value, name='ConstantPad3d')
 
 
 class _ReflectionPadNd(Cell):
@@ -414,7 +423,7 @@ class _ReflectionPadNd(Cell):
     """
 
     def __init__(self, padding, name="ReflectionPadNd"):
-        super(_ReflectionPadNd, self).__init__()
+        super().__init__()
         self.name = name
         # check if padding and its elements are valid
         if not isinstance(padding, tuple):
@@ -444,23 +453,26 @@ class ReflectionPad1d(_ReflectionPadNd):
     r"""
     Using a given padding to do reflection pad on the given tensor. 1d means the dimension of padding is 1-dimension.
 
+    .. warning::
+        Starting after version 2.9.0, the forward input `x` will be renamed to `input`.
+
     Args:
-        padding (union[int, tuple]): The padding size to pad the last dimension of input tensor.
+        padding (Union[int, tuple]): The padding size to pad the last dimension of input tensor.
             If padding is an integer: all directions will be padded with the same size.
-            If padding is a tuple: uses :math:`(pad\_left, pad\_right)` to pad.
+            If padding is a tuple: uses :math:`(\text{padding_left}, \text{padding_right})` to pad.
 
     Inputs:
         - **x** (Tensor) - 2D or 3D, shape: :math:`(C, W_{in})` or :math:`(N, C, W_{in})`.
 
     Outputs:
         Tensor, after padding. Shape: :math:`(C, W_{out})` or :math:`(N, C, W_{out})`,
-        where :math:`W_{out} = W_{in} + pad\_left + pad\_right`.
+        where :math:`W_{out} = W_{in} + \text{padding_left} + \text{padding_right}`.
 
     Raises:
-        TypeError: If 'padding' is not a tuple or int.
-        TypeError: If there is an element in 'padding' that is not int.
-        ValueError: If the length of 'padding' is not divisible by 2.
-        ValueError: If there is an element in 'padding' that is negative.
+        TypeError: If `padding` is not a tuple or int.
+        TypeError: If there is an element in `padding` that is not int.
+        ValueError: If the length of `padding` is not divisible by 2.
+        ValueError: If there is an element in `padding` that is negative.
         ValueError: If the there is a dimension mismatch between the padding and the tensor.
 
     Supported Platforms:
@@ -472,7 +484,7 @@ class ReflectionPad1d(_ReflectionPadNd):
         >>> x = ms.Tensor(np.array([[[0, 1, 2, 3], [4, 5, 6, 7]]]).astype(np.float32))
         >>> # x has shape (1, 2, 4)
         >>> padding = (3, 1)
-        >>> # The first and the second dimension of x remain the same.
+        >>> # The first and the second dimensions of x remain the same.
         >>> # The third dimension of x: W_out = W_in + pad_left + pad_right = 4 + 3 + 1 = 8
         >>> pad1d = ms.nn.ReflectionPad1d(padding)
         >>> out = pad1d(x)
@@ -485,31 +497,36 @@ class ReflectionPad1d(_ReflectionPadNd):
     def __init__(self, padding):
         if isinstance(padding, int):
             padding = (padding, padding)
-        super(ReflectionPad1d, self).__init__(padding, 'ReflectionPad1d')
+        super().__init__(padding, 'ReflectionPad1d')
 
 
 class ReflectionPad2d(_ReflectionPadNd):
     r"""
     Using a given padding to do reflection pad the given tensor. 2d means the dimension of padding is 2-dimension.
 
+    .. warning::
+        Starting after version 2.9.0, the forward input `x` will be renamed to `input`.
+
     Args:
-        padding (union[int, tuple]): The padding size to pad the input tensor.
+        padding (Union[int, tuple]): The padding size to pad the input tensor.
             If padding is an integer: all directions will be padded with the same size.
-            If padding is a tuple: uses :math:`(pad\_left, pad\_right, pad\_up, pad\_down)` to pad.
+            If padding is a tuple: uses
+            :math:`(\text{padding_left}, \text{padding_right}, \text{padding_top}, \text{padding_bottom})` to pad.
 
     Inputs:
         - **x** (Tensor) - 3D or 4D, shape: :math:`(C, H_{in}, W_{in})` or :math:`(N, C, H_{in}, W_{in})`.
 
     Outputs:
         Tensor, after padding. Shape: :math:`(C, H_{out}, W_{out})` or :math:`(N, C, H_{out}, W_{out})`,
-        where :math:`H_{out} = H_{in} + pad\_up + pad\_down`,  :math:`W_{out} = W_{in} + pad\_left + pad\_right`.
+        where :math:`H_{out} = H_{in} + \text{padding_top} + \text{padding_bottom}`,
+        :math:`W_{out} = W_{in} + \text{padding_left} + \text{padding_right}`.
 
     Raises:
-        TypeError: If 'padding' is not a tuple or int.
-        TypeError: If there is an element in 'padding' that is not int.
-        ValueError: If the length of 'padding' is not divisible by 2.
-        ValueError: If there is an element in 'padding' that is negative.
-        ValueError: If the there is a dimension mismatch between the padding and the tensor.
+        TypeError: If `padding` is not a tuple or int.
+        TypeError: If there is an element in `padding` that is not int.
+        ValueError: If the length of `padding` is not divisible by 2.
+        ValueError: If there is an element in `padding` that is negative.
+        ValueError: If there is a dimension mismatch between the padding and the tensor.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -537,7 +554,7 @@ class ReflectionPad2d(_ReflectionPadNd):
     def __init__(self, padding):
         if isinstance(padding, int):
             padding = (padding, padding, padding, padding)
-        super(ReflectionPad2d, self).__init__(padding, 'ReflectionPad2d')
+        super().__init__(padding, 'ReflectionPad2d')
 
 
 class ReflectionPad3d(_ReflectionPadNd):
@@ -546,12 +563,16 @@ class ReflectionPad3d(_ReflectionPadNd):
     of padding is 3-dimension.
 
     Note:
-        ReflectionPad3d has not supported 5D tensor yet.
+        ReflectionPad3d does not support 5D tensor yet.
+
+    .. warning::
+        Starting after version 2.9.0, the forward input `x` will be renamed to `input`.
 
     Args:
-        padding (union[int, tuple]): The padding size to pad the input tensor.
+        padding (Union[int, tuple]): The padding size to pad the input tensor.
             If padding is an integer: all directions will be padded with the same size.
-            If padding is a tuple: uses :math:`(pad\_left, pad\_right, pad\_up, pad\_down, pad\_front, pad\_back)`
+            If padding is a tuple: uses :math:`(\text{padding_left}, \text{padding_right}, \\
+            \text{padding_top}, \text{padding_bottom}, \text{padding_front}, \text{padding_back})`
             to pad.
 
     Inputs:
@@ -559,15 +580,16 @@ class ReflectionPad3d(_ReflectionPadNd):
 
     Outputs:
         Tensor, after padding. Shape: :math:`(N, D_{out}, H_{out}, W_{out})`,
-        where :math:`D_{out} = D_{in} + pad\_front + pad\_back`, :math:`H_{out} = H_{in} + pad\_up + pad\_down`
-        :math:`W_{out} = W_{in} + pad\_left + pad\_right`.
+        where :math:`D_{out} = D_{in} + \text{padding_front} + \text{padding_back}`,
+        :math:`H_{out} = H_{in} + \text{padding_top} + \text{padding_bottom}`,
+        :math:`W_{out} = W_{in} + \text{padding_left} + \text{padding_right}`.
 
     Raises:
-        TypeError: If 'padding' is not a tuple or int.
-        TypeError: If there is an element in 'padding' that is not int.
-        ValueError: If the length of 'padding' is not divisible by 2.
-        ValueError: If there is an element in 'padding' that is negative.
-        ValueError: If the there is a dimension mismatch between the padding and the tensor.
+        TypeError: If `padding` is not a tuple or int.
+        TypeError: If there is an element in `padding` that is not int.
+        ValueError: If the length of `padding` is not divisible by 2.
+        ValueError: If there is an element in `padding` that is negative.
+        ValueError: If there is a dimension mismatch between the padding and the tensor.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -601,17 +623,20 @@ class ReflectionPad3d(_ReflectionPadNd):
     def __init__(self, padding):
         if isinstance(padding, int):
             padding = (padding, padding, padding, padding, padding, padding)
-        super(ReflectionPad3d, self).__init__(padding, 'ReflectionPad3d')
+        super().__init__(padding, 'ReflectionPad3d')
 
 
 class ZeroPad2d(_ConstantPadNd):
     r"""
     Pads the last two dimensions of input tensor with zero.
 
+    .. warning::
+        Starting after version 2.9.0, the forward input `x` will be renamed to `input`.
+
     Args:
         padding (Union[int, tuple]): The padding size to pad the last two dimensions of input tensor.
-            If is int, uses the same padding in boundaries of input's last two dimensions.
-            If is tuple and length of padding is 4 uses (padding_0, padding_1, padding_2, padding_3) to pad.
+            If an int, the same padding is applied to both boundaries of the input's last two dimensions.
+            If a tuple of length 4, uses (padding_0, padding_1, padding_2, padding_3) to pad.
             If the input is `x`, the size of last dimension of output is :math:`padding\_0 + x.shape[-1] + padding\_1`.
             The size of penultimate dimension of output is :math:`padding\_2 + x.shape[-2] + padding\_3`.
             The remaining dimensions of the output are consistent with those of the input.
@@ -626,10 +651,10 @@ class ZeroPad2d(_ConstantPadNd):
 
     Raises:
         TypeError: If `padding` is not a tuple or int.
-        ValueError: If the length of `padding` is more than 4 or not a multiple of 2.
+        ValueError: If the length of `padding` is greater than 4 or not a multiple of 2.
         ValueError: If the output shape after padding is not positive.
-        ValueError: If the rank of 'x' is more than 5 while running in Ascend.
-        ValueError: If `padding` contains negative value while running in Ascend.
+        ValueError: If the rank of `x` is greater than 5 while running in Ascend.
+        ValueError: If `padding` contains negative values while running in Ascend.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -657,7 +682,7 @@ class ZeroPad2d(_ConstantPadNd):
 
     def __init__(self, padding):
         value = 0
-        super(ZeroPad2d, self).__init__(padding, value, name='ZeroPad2d')
+        super().__init__(padding, value, name='ZeroPad2d')
 
 
 class _ReplicationPadNd(Cell):
@@ -667,7 +692,7 @@ class _ReplicationPadNd(Cell):
     """
 
     def __init__(self, padding, name="ReplicationPadNd"):
-        super(_ReplicationPadNd, self).__init__()
+        super().__init__()
         self.name = name
         if not isinstance(padding, tuple):
             raise TypeError(f"For '{self.name}' the input 'padding' must be an integer or tuple, "
@@ -701,18 +726,21 @@ class ReplicationPad1d(_ReplicationPadNd):
     r"""
     Pad on W dimension of input `x` according to `padding`.
 
+    .. warning::
+        Starting after version 2.9.0, the forward input `x` will be renamed to `input`.
+
     Args:
-        padding (union[int, tuple]): The padding size to pad the last dimension of `x` .
+        padding (Union[int, tuple]): The padding size to pad the last dimension of `x` .
 
             - If `padding` is an integer, all directions will be padded with the same size.
-            - If `padding` is a tuple, uses :math:`(pad_{left}, pad_{right})` to pad.
+            - If `padding` is a tuple, uses :math:`(\text{padding_left}, \text{padding_right})` to pad.
 
     Inputs:
         - **x** (Tensor) - 2D or 3D, shape: :math:`(C, W_{in})` or :math:`(N, C, W_{in})`.
 
     Outputs:
         Tensor, after padding. Shape: :math:`(C, W_{out})` or :math:`(N, C, W_{out})`,
-        where :math:`W_{out} = W_{in} + pad_{left} + pad_{right}`
+        where :math:`W_{out} = W_{in} + \text{padding_left} + \text{padding_right}`
 
     Raises:
         TypeError: If `padding` is neither a tuple nor an int.
@@ -745,7 +773,7 @@ class ReplicationPad1d(_ReplicationPadNd):
     def __init__(self, padding):
         if isinstance(padding, int):
             padding = (padding, padding)
-        super(ReplicationPad1d, self).__init__(padding, name="ReplicationPad1d")
+        super().__init__(padding, name="ReplicationPad1d")
 
     def _need_expend_dim(self, x):
         input_shape = x.shape
@@ -756,18 +784,23 @@ class ReplicationPad2d(_ReplicationPadNd):
     r"""
     Pad on HW dimension of input `x` according to `padding`.
 
+    .. warning::
+        Starting after version 2.9.0, the forward input `x` will be renamed to `input`.
+
     Args:
-        padding (union[int, tuple]): The padding size to pad the last two dimension of `x` .
+        padding (Union[int, tuple]): The padding size to pad the last two dimensions of `x` .
 
             - If `padding` is an integer, all directions will be padded with the same size.
-            - If `padding` is a tuple, uses :math:`(pad_{left}, pad_{right}, pad_{up}, pad_{down})` to pad.
+            - If `padding` is a tuple, it uses
+              :math:`(\text{padding_left}, \text{padding_right}, \text{padding_top}, \text{padding_bottom})` to pad.
 
     Inputs:
         - **x** (Tensor) - 3D or 4D, shape: :math:`(C, H_{in}, W_{in})` or :math:`(N, C, H_{in}, W_{in})`.
 
     Outputs:
         Tensor, after padding. Shape: :math:`(C, H_{out}, W_{out})` or :math:`(N, C, H_{out}, W_{out})`,
-        where :math:`H_{out} = H_{in} + pad_{up} + pad_{down}`, :math:`W_{out} = W_{in} + pad_{left} + pad_{right}`.
+        where :math:`H_{out} = H_{in} + \text{padding_top} + \text{padding_bottom}`,
+        :math:`W_{out} = W_{in} + \text{padding_left} + \text{padding_right}`.
 
     Raises:
         TypeError: If `padding` is neither a tuple nor an int.
@@ -809,7 +842,7 @@ class ReplicationPad2d(_ReplicationPadNd):
     def __init__(self, padding):
         if isinstance(padding, int):
             padding = (padding, padding, padding, padding)
-        super(ReplicationPad2d, self).__init__(padding, name="ReplicationPad2d")
+        super().__init__(padding, name="ReplicationPad2d")
 
     def _need_expend_dim(self, x):
         input_shape = x.shape
@@ -820,12 +853,17 @@ class ReplicationPad3d(_ReplicationPadNd):
     r"""
     Pad on DHW dimension of input `x` according to `padding`.
 
+    .. warning::
+        Starting after version 2.9.0, the forward input `x` will be renamed to `input`.
+
     Args:
-        padding (union[int, tuple]): The padding size to pad the last three dimension of `x` .
+        padding (Union[int, tuple]): The padding size to pad the last three dimensions of `x` .
 
             - If `padding` is an integer, all directions will be padded with the same size.
-            - If `padding` is a tuple, uses :math:`(pad_{left}, pad_{right}, pad_{up}, pad_{down},
-              pad_{front}, pad_{back})` to pad.
+            - If `padding` is a tuple, it uses
+              :math:`(\text{padding_left}, \text{padding_right}, \\
+              \text{padding_top}, \text{padding_bottom}, \\
+              \text{padding_front}, \text{padding_back})` to pad.
 
     Inputs:
         - **x** (Tensor) - 4D or 5D,
@@ -834,9 +872,9 @@ class ReplicationPad3d(_ReplicationPadNd):
     Outputs:
         Tensor, after padding, shape: :math:`(C, D_{out}, H_{out}, W_{out})` or
         :math:`(N, C, D_{out}, H_{out}, W_{out})`, where
-        :math:`D_{out} = D_{in} + pad_{front} + pad_{back}`,
-        :math:`H_{out} = H_{in} + pad_{up} + pad_{down}`,
-        :math:`W_{out} = W_{in} + pad_{left} + pad_{right}`.
+        :math:`D_{out} = D_{in} + \text{padding_front} + \text{padding_back}`,
+        :math:`H_{out} = H_{in} + \text{padding_top} + \text{padding_bottom}`,
+        :math:`W_{out} = W_{in} + \text{padding_left} + \text{padding_right}`.
 
     Raises:
         TypeError: If `padding` is neither a tuple nor an int.
@@ -874,7 +912,7 @@ class ReplicationPad3d(_ReplicationPadNd):
     def __init__(self, padding):
         if isinstance(padding, int):
             padding = (padding, padding, padding, padding, padding, padding)
-        super(ReplicationPad3d, self).__init__(padding, name="ReplicationPad3d")
+        super().__init__(padding, name="ReplicationPad3d")
 
     def _need_expend_dim(self, x):
         input_shape = x.shape

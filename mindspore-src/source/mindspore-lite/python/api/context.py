@@ -56,19 +56,7 @@ class Context:
                 [op_name1]=data_Type: float16 (The operator named op_name1 sets the data type as float16)
                 [op_name2]=data_Type: float32 (The operator named op_name2 sets the data type as float32)
 
-          - Usage 2: When GPU inference, set the configuration of TensorRT. The content and description of the
-            configuration file are as follows:
-
-            .. code-block::
-
-                [ms_cache]
-                serialize_Path=[serialization model path](storage path of serialization model)
-                [gpu_context]
-                input_shape=input_Name: [input_dim] (Model input dimension, for dynamic shape)
-                dynamic_Dims=[min_dim~max_dim] (dynamic dimension range of model input, for dynamic shape)
-                opt_Dims=[opt_dim] (the optimal input dimension of the model, for dynamic shape)
-
-          - Usage 3: For the large model, when using the model buffer to load and compile, you need to set the path
+          - Usage 2: For the large model, when using the model buffer to load and compile, you need to set the path
             of the weight file separately through passing the path of the large model. And it is necessary to ensure
             that the large model file and the folder where the weight file is located are in the same folder.
             For example, when the directory is as follows:
@@ -115,6 +103,11 @@ class Context:
         self.target = ["cpu"]
         if hasattr(_c_lite_wrapper, "RunnerConfigBind"):
             self.parallel = _Parallel(self._context)
+
+    @property
+    def _inner_context(self):
+        """Get the inner context used to bind Python API to C++ API."""
+        return self._context._inner_context  # pylint: disable=protected-access
 
     def __str__(self):
         res = f"target: {self.target}."
@@ -284,7 +277,7 @@ class Context:
 
         In the pipeline parallel scenario, different stage device nodes are in different communication groups. When
         exporting the model, set the `group_ckpt_save_file` parameter in interface
-        [mindspore.set_auto_parallel_context](https://www.mindspore.cn/docs/zh-CN/master/api_python/mindspore/mindspore.set_auto_parallel_context.html)
+        `mindspore.set_auto_parallel_context <https://www.mindspore.cn/docs/en/master/api_python/mindspore/mindspore.set_auto_parallel_context.html>`_
         to export the group file information. In addition, in non pipeline parallel scenarios, if there
         are communication operators involving local communication groups, the group file information also needs to be
         exported through the 'group_ckpt_save_file' parameter.
@@ -323,7 +316,7 @@ class _InnerContext:
         """Set the number of threads at runtime."""
         check_isinstance("cpu_thread_num", cpu_thread_num, int)
         if cpu_thread_num < 0:
-            raise ValueError(f"cpu_thread_num must be a non-negative int.")
+            raise ValueError("cpu_thread_num must be a non-negative int.")
         self._inner_context.set_thread_num(cpu_thread_num)
 
     @property
@@ -336,7 +329,7 @@ class _InnerContext:
         """Set the parallel number of operators at runtime."""
         check_isinstance("cpu_inter_op_parallel_num", cpu_inter_op_parallel_num, int)
         if cpu_inter_op_parallel_num < 0:
-            raise ValueError(f"Context's init failed, cpu_inter_op_parallel_num must be a non-negative int.")
+            raise ValueError("Context's init failed, cpu_inter_op_parallel_num must be a non-negative int.")
         self._inner_context.set_inter_op_parallel_num(cpu_inter_op_parallel_num)
 
     @property
@@ -372,7 +365,7 @@ class _InnerContext:
     def append_device_info(self, target):
         """Append one user-defined target device info to the context."""
         check_isinstance("target", target, _Target)
-        self._inner_context.append_device_info(target._device_info)
+        self._inner_context.append_device_info(target._device_info)  # pylint: disable=protected-access
 
     @property
     def group_info_file(self):
@@ -405,7 +398,7 @@ class _CPU(_Target):
     """
 
     def __init__(self, inner_context):
-        super(_CPU, self).__init__()
+        super().__init__()
         check_isinstance("inner_context", inner_context, _InnerContext)
         self._inner_context = inner_context
         self._device_info = _c_lite_wrapper.CPUDeviceInfoBind()
@@ -471,7 +464,7 @@ class _CPU(_Target):
         """
         check_isinstance("cpu_thread_num", cpu_thread_num, int)
         if cpu_thread_num < 0:
-            raise ValueError(f"cpu_thread_num must be a non-negative int.")
+            raise ValueError("cpu_thread_num must be a non-negative int.")
         self._inner_context.cpu_thread_num = cpu_thread_num
 
     @property
@@ -496,7 +489,7 @@ class _CPU(_Target):
         """
         check_isinstance("cpu_inter_op_parallel_num", cpu_inter_op_parallel_num, int)
         if cpu_inter_op_parallel_num < 0:
-            raise ValueError(f"cpu_inter_op_parallel_num must be a non-negative int.")
+            raise ValueError("cpu_inter_op_parallel_num must be a non-negative int.")
         self._inner_context.cpu_inter_op_parallel_num = cpu_inter_op_parallel_num
 
     @property
@@ -552,7 +545,7 @@ class _GPU(_Target):
     """
 
     def __init__(self):
-        super(_GPU, self).__init__()
+        super().__init__()
         self._device_info = _c_lite_wrapper.GPUDeviceInfoBind()
 
     def __str__(self):
@@ -613,7 +606,7 @@ class _GPU(_Target):
         """
         check_isinstance("gpu_device_id", gpu_device_id, int)
         if gpu_device_id < 0:
-            raise ValueError(f"gpu_device_id must be a non-negative int.")
+            raise ValueError("gpu_device_id must be a non-negative int.")
         self._device_info.set_device_id(gpu_device_id)
 
     @property
@@ -644,7 +637,7 @@ class _Ascend(_Target):
     """
 
     def __init__(self):
-        super(_Ascend, self).__init__()
+        super().__init__()
         self._device_info = _c_lite_wrapper.AscendDeviceInfoBind()
 
     def __str__(self):
@@ -706,7 +699,7 @@ class _Ascend(_Target):
         """
         check_isinstance("ascend_device_id", ascend_device_id, int)
         if ascend_device_id < 0:
-            raise ValueError(f"ascend_device_id must be a non-negative int.")
+            raise ValueError("ascend_device_id must be a non-negative int.")
         self._device_info.set_device_id(ascend_device_id)
 
     @property
@@ -733,7 +726,7 @@ class _Ascend(_Target):
         """
         check_isinstance("ascend_rank_id", ascend_rank_id, int)
         if ascend_rank_id < 0:
-            raise ValueError(f"ascend_rank_id must be a non-negative int.")
+            raise ValueError("ascend_rank_id must be a non-negative int.")
         self._device_info.set_rank_id(ascend_rank_id)
 
     @property
@@ -772,8 +765,8 @@ class _Parallel:
         if hasattr(_c_lite_wrapper, "RunnerConfigBind"):
             self._runner_config = _c_lite_wrapper.RunnerConfigBind()
         else:
-            raise RuntimeError(f"parallel init failed, If you want to set parallel, you need to build"
-                               f"MindSpore Lite serving package by export MSLITE_ENABLE_CLOUD_INFERENCE=on.")
+            raise RuntimeError("parallel init failed, If you want to set parallel, you need to build"
+                               "MindSpore Lite serving package by export MSLITE_ENABLE_CLOUD_INFERENCE=on.")
         if context is not None:
             self._runner_config.set_context(context._inner_context)
 
@@ -804,7 +797,7 @@ class _Parallel:
         """
         check_isinstance("workers_num", workers_num, int)
         if workers_num < 0:
-            raise ValueError(f"Set parallel failed, workers_num must be a non-negative int.")
+            raise ValueError("Set parallel failed, workers_num must be a non-negative int.")
         self._runner_config.set_workers_num(workers_num)
 
     @property
@@ -866,19 +859,7 @@ class _Parallel:
                       [op_name1]=data_Type: float16 (The operator named op_name1 sets the data type as float16)
                       [op_name2]=data_Type: float32 (The operator named op_name2 sets the data type as float32)
 
-                - Usage 2: When GPU inference, set the configuration of TensorRT. The content and description of the
-                  configuration file are as follows:
-
-                  .. code-block::
-
-                      [ms_cache]
-                      serialize_Path=[serialization model path](storage path of serialization model)
-                      [gpu_context]
-                      input_shape=input_Name: [input_dim] (Model input dimension, for dynamic shape)
-                      dynamic_Dims=[min_dim~max_dim] (dynamic dimension range of model input, for dynamic shape)
-                      opt_Dims=[opt_dim] (the optimal input dimension of the model, for dynamic shape)
-
-                - Usage 3: For the large model, when using the model buffer to load and compile, you need to set the
+                - Usage 2: For the large model, when using the model buffer to load and compile, you need to set the
                   path of the weight file separately through passing the path of the large model. And it is necessary to
                   ensure that the large model file and the folder where the weight file is located are in the same
                   folder. For example, when the directory is as follows:
@@ -905,7 +886,7 @@ class _Parallel:
         check_isinstance("config_path", config_path, str)
         if config_path != "":
             if not os.path.exists(config_path):
-                raise ValueError(f"Set parallel failed, config_path does not exist!")
+                raise ValueError("Set parallel failed, config_path does not exist!")
             self._runner_config.set_config_path(config_path)
 
     @property
@@ -931,5 +912,5 @@ class _Parallel:
         check_list_of_element("device_ids", device_ids, int, enable_none=False)
         for _, element in enumerate(device_ids):
             if element < 0:
-                raise ValueError(f"Set parallel failed, device_ids contain a negative number.")
+                raise ValueError("Set parallel failed, device_ids contain a negative number.")
         self._runner_config.set_device_ids(device_ids)

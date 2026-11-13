@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Huawei Technologies Co., Ltd
+ * Copyright 2024-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,25 +20,18 @@
 #include <vector>
 #include <string>
 #include <algorithm>
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "infer/cxx_api/activation.h"
+#include "src/common/ops/primitive/activation.h"
 #include "mindspore/ops/op_def/lite_ops.h"
 #include "infer/add_layernorm.h"
-#include "infer/cxx_api/layer_norm_fusion.h"
+#include "src/common/ops/primitive/layer_norm_fusion.h"
 #include "mindspore/ops/op_def/auto_generate/gen_lite_ops.h"
-#include "include/common/utils/utils.h"
-#include "include/common/utils/anfalgo.h"
-#include "include/backend/anf_runtime_algorithm.h"
+#include "tools/converter/ms_depend/utils.h"
+#include "tools/converter/ms_depend/anfalgo.h"
 #include "tools/optimizer/common/gllo_utils.h"
 #include "nnacl_c/op_base.h"
 #include "tools/optimizer/graph/node_infershape.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
 
 namespace mindspore {
@@ -56,6 +49,53 @@ constexpr int kInputIndex2 = 2;
 constexpr int kInvalidDim = -1;
 constexpr int kAdditionalOutIdx = 3;
 constexpr int kStructureNum = 2;
+
+// Build a CondVar that matches a node of the specified primitive type.
+template <const PrimitivePtr *prim>
+CondVarPtr NewCondVar() {
+  return std::make_shared<CondVar>(IsSpecifiedNode<prim>);
+}
+
+// Struct to hold results from the common LayerNormV3 pattern prefix builder.
+struct LayerNormV3PrefixResult {
+  VectorRef sub_ref;
+  VectorRef div_ref;
+};
+
+// Build the variance sub-chain of the common prefix: pow -> reduce_2 -> add_2 -> sqrt.
+// Returns sqrt(reduce_2(pow) + add_2_b) as a VectorRef.
+VectorRef BuildLayerNormV3SqrtRef(const VectorRef &pow_ref, const VarPtr &reduce_2_axis_var,
+                                  const VarPtr &add_2_b_var) {
+  auto is_reduce_2 = NewCondVar<&prim::kPrimReduceFusion>();
+  VectorRef reduce_2_ref({is_reduce_2, pow_ref, reduce_2_axis_var});
+  auto is_add_2 = NewCondVar<&prim::kPrimAddFusion>();
+  VectorRef add_2_ref({is_add_2, reduce_2_ref, add_2_b_var});
+  auto is_sqrt = NewCondVar<&prim::kPrimSqrt>();
+  return VectorRef({is_sqrt, add_2_ref});
+}
+
+// Build the common prefix: reduce_1 -> sub -> pow -> reduce_2 -> add_2 -> sqrt -> div
+LayerNormV3PrefixResult BuildLayerNormV3Prefix(int index, const std::vector<VarPtr> &reduce_1_x,
+                                               const std::vector<VarPtr> &reduce_1_axis,
+                                               const std::vector<VarPtr> &pow_y,
+                                               const std::vector<VarPtr> &reduce_2_axis,
+                                               const std::vector<VarPtr> &add_2_b) {
+  auto is_reduce_1 = NewCondVar<&prim::kPrimReduceFusion>();
+  VectorRef reduce_1_ref({is_reduce_1, reduce_1_x[index], reduce_1_axis[index]});
+
+  auto is_sub = NewCondVar<&prim::kPrimSubFusion>();
+  VectorRef sub_ref({is_sub, reduce_1_x[index], reduce_1_ref});
+
+  auto is_pow = NewCondVar<&prim::kPrimPowFusion>();
+  VectorRef pow_ref({is_pow, sub_ref, pow_y[index]});
+
+  auto sqrt_ref = BuildLayerNormV3SqrtRef(pow_ref, reduce_2_axis[index], add_2_b[index]);
+
+  auto is_div = NewCondVar<&prim::kPrimDivFusion>();
+  VectorRef div_ref({is_div, sub_ref, sqrt_ref});
+
+  return {sub_ref, div_ref};
+}
 constexpr int kLayerNormOutNum = 3;
 }  // namespace
 
@@ -166,29 +206,10 @@ bool LayerNormV3Fusion::Init() const {
 
 const VectorRef LayerNormV3Fusion::DefineLayerNormV3Pattern1() const {
   const int index = 0;
-  auto is_reduce_1 = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimReduceFusion>);
-  VectorRef reduce_1_ref({is_reduce_1, reduce_1_x_[index], reduce_1_axis_[index]});
-
-  auto is_sub = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimSubFusion>);
-  VectorRef sub_ref({is_sub, reduce_1_x_[index], reduce_1_ref});
-
-  auto is_pow = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimPowFusion>);
-  VectorRef pow_ref({is_pow, sub_ref, pow_y_[index]});
-
-  auto is_reduce_2 = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimReduceFusion>);
-  VectorRef reduce_2_ref({is_reduce_2, pow_ref, reduce_2_axis_[index]});
-
-  auto is_add_2 = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimAddFusion>);
-  VectorRef add_2_ref({is_add_2, reduce_2_ref, add_2_b_[index]});
-
-  auto is_sqrt = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimSqrt>);
-  VectorRef sqrt_ref({is_sqrt, add_2_ref});
-
-  auto is_div = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimDivFusion>);
-  VectorRef div_ref({is_div, sub_ref, sqrt_ref});
+  auto prefix = BuildLayerNormV3Prefix(index, reduce_1_x_, reduce_1_axis_, pow_y_, reduce_2_axis_, add_2_b_);
 
   auto is_mul = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimMulFusion>);
-  VectorRef mul_ref({is_mul, div_ref, mul_b_[index]});
+  VectorRef mul_ref({is_mul, prefix.div_ref, mul_b_[index]});
 
   auto is_add_3 = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimAddFusion>);
   VectorRef add_3_ref({is_add_3, mul_ref, add_3_b_[index]});
@@ -197,29 +218,10 @@ const VectorRef LayerNormV3Fusion::DefineLayerNormV3Pattern1() const {
 
 const VectorRef LayerNormV3Fusion::DefineLayerNormV3Pattern2() const {
   const int index = 1;
-  auto is_reduce_1 = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimReduceFusion>);
-  VectorRef reduce_1_ref({is_reduce_1, reduce_1_x_[index], reduce_1_axis_[index]});
-
-  auto is_sub = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimSubFusion>);
-  VectorRef sub_ref({is_sub, reduce_1_x_[index], reduce_1_ref});
-
-  auto is_pow = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimPowFusion>);
-  VectorRef pow_ref({is_pow, sub_ref, pow_y_[index]});
-
-  auto is_reduce_2 = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimReduceFusion>);
-  VectorRef reduce_2_ref({is_reduce_2, pow_ref, reduce_2_axis_[index]});
-
-  auto is_add_2 = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimAddFusion>);
-  VectorRef add_2_ref({is_add_2, reduce_2_ref, add_2_b_[index]});
-
-  auto is_sqrt = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimSqrt>);
-  VectorRef sqrt_ref({is_sqrt, add_2_ref});
-
-  auto is_div = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimDivFusion>);
-  VectorRef div_ref({is_div, sub_ref, sqrt_ref});
+  auto prefix = BuildLayerNormV3Prefix(index, reduce_1_x_, reduce_1_axis_, pow_y_, reduce_2_axis_, add_2_b_);
 
   auto is_cast = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimCast>);
-  VectorRef cast_ref({is_cast, div_ref, cast_to_[index]});
+  VectorRef cast_ref({is_cast, prefix.div_ref, cast_to_[index]});
 
   auto is_mul = std::make_shared<CondVar>(IsSpecifiedNode<&prim::kPrimMulFusion>);
   VectorRef mul_ref({is_mul, mul_b_[index], cast_ref});

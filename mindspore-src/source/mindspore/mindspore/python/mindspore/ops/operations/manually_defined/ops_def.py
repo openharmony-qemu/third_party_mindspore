@@ -28,7 +28,7 @@ from mindspore.ops._utils.arg_dtype_cast import DtypeToEnum
 from mindspore.common import Tensor, CSRTensor, COOTensor
 from mindspore._c_expression import typing
 from mindspore._c_expression import TensorPy as Tensor_
-from mindspore._c_expression import pyboost_cast, pyboost_tile, pyboost_zeros, pyboost_ones, pyboost_type_as
+from mindspore._c_expression import pyboost_cast, pyboost_tile, pyboost_type_as
 from mindspore.common import dtype as mstype
 from mindspore.common._utils import is_shape_unknown
 from mindspore import _checkparam as validator
@@ -36,7 +36,7 @@ from mindspore.ops.operations.manually_defined._inner import ScalarCast
 from mindspore.common.initializer import Zero
 from mindspore.common.parameter import Parameter
 from mindspore.ops.auto_generate.gen_ops_prim import FlashAttentionScore, FusedInferAttentionScore
-from mindspore.common.jit_context import jit_context
+from mindspore.graph.jit_context import jit_context
 
 
 dtype_to_type_id = DtypeToEnum()
@@ -1066,6 +1066,7 @@ class Tile(Primitive):
         return res
 
     def check_elim(self, *args):
+        """check elim"""
         base_tensor, dims = args
         if not isinstance(base_tensor, Tensor):
             raise TypeError(f"For '{self.name}', the type of 'input' must be Tensor, "
@@ -1085,21 +1086,21 @@ def tile(input, dims):
     r"""
     Creates a new tensor by repeating the elements in the input tensor `dims` times.
 
-    The i'th dimension of output tensor has `input.shape[i] * dims[i]` elements, and the values of `input`
-    are repeated `dims[i]` times along the i'th dimension.
+    The i-th dimension of output tensor has `input.shape[i] * dims[i]` elements, and the values of `input`
+    are repeated `dims[i]` times along the i-th dimension.
 
     Note:
         - On Ascend, the number of `dims` should not exceed 8, and currently does not support scenarios
           where more than 4 dimensions are repeated simultaneously.
         - If `input.dim = d`, then the shape of their corresponding positions can be multiplied, and
-          the shape of Outputs is :math:`(x_1*y_1, x_2*y_2, ..., x_S*y_S)`.
+          the shape of output is :math:`(x_1*y_1, x_2*y_2, ..., x_S*y_S)`.
         - If `input.dim < d`, prepend 1 to the shape of `input` until their lengths are consistent.
-          Such as set the shape of `input` as :math:`(1, ..., x_1, x_2, ..., x_S)`,
-          then the shape of their corresponding positions can be multiplied, and the shape of Outputs is
+          For example, set the shape of `input` as :math:`(1, ..., x_1, x_2, ..., x_S)`,
+          then the shape of their corresponding positions can be multiplied, and the shape of output is
           :math:`(1*y_1, ..., x_R*y_R, x_S*y_S)`.
-        - If `input.dim > d`, prepend 1 to `dims` until their lengths are consistent. Such as set the
+        - If `input.dim > d`, prepend 1 to `dims` until their lengths are consistent. For example, set the
           `dims` as :math:`(1, ..., y_1, y_2, ..., y_S)`, then the shape of their corresponding positions
-          can be multiplied, and the shape of Outputs is :math:`(x_1*1, ..., x_R*y_R, x_S*y_S)`.
+          can be multiplied, and the shape of output is :math:`(x_1*1, ..., x_R*y_R, x_S*y_S)`.
 
     Args:
         input (Tensor): The input tensor.
@@ -1306,7 +1307,15 @@ def infer_value_for_Tile(input, dims):
     """Infer value for Tile op."""
     if input is None or dims is None or None in dims:
         return None
-    return Tensor(np.tile(input.asnumpy(), dims))
+    if input.dtype == mstype.bfloat16:
+        a = input.astype(mstype.float32).asnumpy()
+        b = np.tile(a, dims)
+        c = Tensor(b)
+        return c.astype(mstype.bfloat16)
+    a = input.asnumpy()
+    b = np.tile(a, dims)
+    c = Tensor(b)
+    return c
 
 
 def infer_value_for_EqualExt(x, y):
@@ -1526,7 +1535,7 @@ def infer_value_for_Svd(input_x, full_matrices, compute_uv):
     if input_x is None:
         return None
     if bool(compute_uv):
-        s, u, v = np.linalg.svd(input_x.asnumpy(), full_matrices=full_matrices, compute_uv=True)
+        u, s, v = np.linalg.svd(input_x.asnumpy(), full_matrices=full_matrices, compute_uv=True)
         return Tensor(s), Tensor(u), Tensor(v)
     s = np.linalg.svd(input_x.asnumpy(), full_matrices=full_matrices, compute_uv=False)
     return Tensor(s), np.zeros(1), np.zeros(1)
@@ -1536,12 +1545,18 @@ def infer_value_for_Div(input_x, other_x):
     """Infer value for Div op."""
     if input_x is None or other_x is None:
         return None
-    return Tensor(np.true_divide(input_x.asnumpy(), other_x.asnumpy()))
+    # NumPy does not support bfloat16 arithmetic well.
+    if (input_x.dtype == mstype.bfloat16) or (other_x.dtype == mstype.bfloat16):
+        return None
+    out = np.true_divide(input_x.asnumpy(), other_x.asnumpy())
+    return Tensor(out)
 
 
 def infer_value_for_Divs(input_x, other_x):
     """Infer value for Divs op."""
     if input_x is None or other_x is None:
+        return None
+    if input_x.dtype == mstype.bfloat16:
         return None
     tmp = np.true_divide(input_x.asnumpy(), other_x)
     if not input_x.shape:
@@ -1560,6 +1575,8 @@ def infer_value_for_DivMod(input_x, other_x, rounding_mode):
     """Infer value for DivMod op."""
     if input_x is None or other_x is None:
         return None
+    if input_x.dtype == mstype.bfloat16 or other_x.dtype == mstype.bfloat16:
+        return None
     if rounding_mode == 1:
         # trunc
         return Tensor(np.trunc(np.true_divide(input_x.asnumpy(), other_x.asnumpy())))
@@ -1572,6 +1589,8 @@ def infer_value_for_DivMod(input_x, other_x, rounding_mode):
 def infer_value_for_DivMods(input_x, other_x, rounding_mode):
     """Infer value for DivMods op."""
     if input_x is None or other_x is None:
+        return None
+    if input_x.dtype == mstype.bfloat16:
         return None
     if rounding_mode == 1:
         # trunc
@@ -1740,127 +1759,6 @@ def infer_value_for_Reshape(x, shape):
     return out
 
 
-class Ones(Primitive):
-    r"""
-    Creates a tensor filled with value ones.
-
-    Refer to :func:`mindspore.ops.ones` for more details.
-
-    .. warning::
-        For argument `size`, Tensor type input will be deprecated in the future version.
-
-    Inputs:
-        - **shape** (Union[tuple[int], List[int], int, Tensor]) - The specified shape of output tensor.
-        - **type** (:class:`mindspore.dtype`) - The specified type of output tensor.
-
-    Outputs:
-        Tensor, whose dtype and size are defined by input.
-
-    Raises:
-        TypeError: If `shape` is neither an int nor a tuple/list/Tensor of int.
-
-    Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
-
-    Examples:
-        >>> import mindspore
-        >>> from mindspore import ops
-        >>> ones = ops.Ones()
-        >>> output = ones((2, 2), mindspore.float32)
-        >>> print(output)
-        [[1. 1.]
-         [1. 1.]]
-        >>> output = ones((3, 3), mindspore.float32)
-        >>> print(output)
-        [[1. 1. 1.]
-         [1. 1. 1.]
-         [1. 1. 1.]]
-    """
-
-    __mindspore_signature__ = (
-        sig.make_sig('size'),
-        sig.make_sig('type', default=None),
-    )
-
-    @prim_arg_register
-    def __init__(self):
-        pass
-
-    def __call__(self, size, type=None):
-        # Add for jit context.
-        if jit_context() and jit_context().compiled:
-            return jit_context().default_output()
-        res = pyboost_ones(self, [size, type if type is None \
-            else handler.dtype_to_type_id('Ones', 'type', type)])
-        # Add for jit context.
-        if jit_context():
-            if validator.is_stub_tensor(res):
-                res = res.stub_sync()
-            return jit_context().run_op(self, res, size, type if type is None \
-                else handler.dtype_to_type_id('Ones', 'type', type))
-        return res
-
-
-class Zeros(Primitive):
-    r"""
-    Zeros will be deprecated in the future. Please use class :func:`mindspore.ops.zeros` instead.
-
-    Creates a tensor filled with value zeros.
-
-    Creates a tensor with shape described by the first argument and
-    fills it with value zeros in type of the second argument.
-
-    .. warning::
-        For argument `size`, Tensor type input will be deprecated in the future version.
-
-    Inputs:
-        - **shape** (tuple[int], List[int], int, Tensor) - The specified shape of output tensor.
-        - **type** (mindspore.dtype) - The specified type of output tensor.
-
-    Outputs:
-        Tensor, whose dtype and size are defined by input.
-
-    Raises:
-        TypeError: If `shape` is neither an int nor a tuple/list/Tensor of int.
-
-    Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
-
-    Examples:
-        >>> import mindspore
-        >>> from mindspore import ops
-        >>> zeros = ops.Zeros()
-        >>> output = zeros((2, 2), mindspore.float32)
-        >>> print(output)
-        [[0. 0.]
-         [0. 0.]]
-
-    """
-
-    __mindspore_signature__ = (
-        sig.make_sig('size'),
-        sig.make_sig('type', default=None),
-    )
-
-    @prim_arg_register
-    def __init__(self):
-        pass
-
-    def __call__(self, size, type=None):
-        # Add for jit context.
-        if jit_context() and jit_context().compiled:
-            return jit_context().default_output()
-        res = pyboost_zeros(self, [size, type if type is None else \
-            handler.dtype_to_type_id('Zeros', 'type', type)])
-        # Add for jit context.
-        if jit_context():
-            if validator.is_stub_tensor(res):
-                res = res.stub_sync()
-            return jit_context().run_op(self, res, size, type if type is None else \
-                handler.dtype_to_type_id('Zeros', 'type', type))
-        return res
-
-
 def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mask=None, padding_mask=None,
                           attn_mask=None, prefix=None, actual_seq_qlen=None, actual_seq_kvlen=None, keep_prob=1.0,
                           scalar_value=1.0, pre_tokens=2147483647, next_tokens=2147483647, inner_precise=0,
@@ -1873,9 +1771,9 @@ def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mas
     - S2: Sequence length of `key` and `value`. Value range 1 to 512k.
     - N1: Num heads of `query`. Value range 1 to 256.
     - N2: Num heads of `key` and `value`, and N2 must be a factor of N1.
-    - D: Head size. The value ranges is a multiple of 16, with the max value of 512.
-    - H1: Hidden size of `query`, which equals to N1 * D.
-    - H2: Hidden size of `key` and `value`, which equals to N2 * D.
+    - D: Head size. The value ranges are a multiple of 16, with the max value of 512.
+    - H1: Hidden size of `query`, which equals N1 * D.
+    - H2: Hidden size of `key` and `value`, which equals N2 * D.
 
     The self attention calculation formula is defined as:
 
@@ -1887,8 +1785,7 @@ def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mas
         \end{array}
 
     .. warning::
-        - This is an experimental API that is subject to change or deletion.
-        - Only support on Atlas A2 training series.
+        This is an experimental API that is subject to change or deletion.
 
     Args:
         query (Tensor): The query tensor. Input tensor of shape :math:`(B, S1, H1)`,
@@ -1924,8 +1821,8 @@ def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mas
               :math:`(S1, S2)`.
 
         prefix (Union[Tensor, tuple[int], list[int]], optional): N value of each Batch in the prefix sparse calculation
-            scenario. Input tensor of shape :math:`(B,)`. B max value 32. Not none only when `sparse_mode` is 5.
-            Default: ``None``.
+            scenario. Input tensor of shape :math:`(B,)`. B max value 32. This parameter takes effect only when
+            `sparse_mode` is 5. Default: ``None``.
             If S1 > S2, N ranges from 0 to S2. If S1 <= S2, N ranges from S2 - S1 to S2.
         actual_seq_qlen (Union[Tensor, tuple[int], list[int]], optional): Size of query corresponding to each batch,
             array with increasing values and the last value equal to T1.
@@ -1958,7 +1855,7 @@ def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mas
             When input_layout is "TND", the following restrictions must be met.
             Assume there are two lists that represent the length of the input sequence: list_seq_q and list_seq_k. Each
             value in the list indicates the length of the sequence in the batch. For example, list_seq_q = [4, 2, 6],
-            list_seq_k = [10, 3, 9]. The element of list indicate S. T1 is sum(list_seq_q) = 12, T2 is
+            list_seq_k = [10, 3, 9]. The element of list indicates S. T1 is sum(list_seq_q) = 12, T2 is
             sum(list_seq_k) = 22.
             max_seqlen_q = max(list_seq_q), max_seqlen_k = max(list_seq_k).
             qk_pointer = sum(list_seq_q * list_seq_k), which is the sum of the element multiplication.
@@ -1972,7 +1869,7 @@ def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mas
             - If `real_shift` is not none, list_seq_q and list_seq_k must be same. The maximum value of list_seq_q and
               list_seq_k is greater than 1024. `real_shift` should be :math:`(B, N1, 1024, S2)` and
               :math:`(1, N1, 1024, S2)`, and S2 is equal to max_seqlen_k.
-            - `attn_mask` must be a lower trianglar matrix, so `sparse_mode` should be 2 or 3. The shape of `attn_mask`
+            - `attn_mask` must be a lower triangular matrix, so `sparse_mode` should be 2 or 3. The shape of `attn_mask`
               should be :math:`(2048, 2048)`.
             - The shape of `drop_mask` is :math:`(qk\_pointer * N1 // 8,)`.
             - `prefix` is none.
@@ -1989,13 +1886,13 @@ def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mas
             - 1: Represents allMask, that is, passing in the complete `attn_mask` matrix.
             - 2: Representing the leftUpCausal mode corresponds to the lower triangle scenario divided by the left
               vertex, and the optimized `attn_mask` matrix (2048*2048) is required.
-            - 3: Representing the rightDownCausal model corresponds to the lower triangle scene divided by the lower
+            - 3: Representing the rightDownCausal mode corresponds to the lower triangle scene divided by the lower
               right vertex, and the optimized `attn_mask` matrix (2048*2048) is required.
             - 4: Represents the band scenario, that is, the part between counting `next_tokens` and `pre_tokens`,
               and the optimized `attn_mask` matrix (2048*2048) is required.
-            - 5: Represents the prefix scenario, that is, on the basis of rightDownCasual, a matrix with length S1 and
-              width N is added to the left side. The value of N is obtained by the new input prefix, and the N value
-              of each Batch axis is different, not implemented yet.
+            - 5: Represents the prefix scenario, that is, on the basis of rightDownCausal, a matrix with length S1 and
+              width N is added to the left side. The value of N is obtained by the new input `prefix`, and the N value
+              of each Batch axis is different. `prefix` takes effect only when `sparse_mode` is 5.
             - 6: Represents the global scenario, not implemented yet.
             - 7: Represents the dilated scenario, not implemented yet.
             - 8: Represents the block_local scenario, not implemented yet.
@@ -2010,7 +1907,6 @@ def flash_attention_score(query, key, value, head_num, real_shift=None, drop_mas
         TypeError: Dtype of `real_shift` has a different dtype as `query`.
         TypeError: `scalar_value` or `keep_prob` is not a double number.
         TypeError: `input_layout` is not a string.
-        TypeError: `num_key_value_heads` is not an int.
         TypeError: `sparse_mode` is not an int.
         TypeError: `real_shift` is not Tensor type.
         TypeError: `drop_mask` is not Tensor type.
@@ -2066,9 +1962,7 @@ def fused_infer_attention_score(query, key, value, *, pse_shift=None, atten_mask
         Attention(Q,K,V) = Softmax(\frac{QK^{T}}{\sqrt{d}})V
 
     .. warning::
-        - This is an experimental API that is subject to change or deletion.
-        - For Ascend, only the Atlas A2 training series products and Atlas 800I A2 inference products are currently
-          supported.
+        This is an experimental API that is subject to change or deletion.
 
     Note:
         - The data layout formats of query, key and value can be interpreted from multiple dimensions, as shown below:
@@ -2157,7 +2051,7 @@ def fused_infer_attention_score(query, key, value, *, pse_shift=None, atten_mask
               not be intercepted, quantization should be performed outside the FIA interface, not enabled inside the
               FIA interface):
 
-              - sparse_mode = 0, if atten_mask is a not None and each batch's
+              - sparse_mode = 0, if atten_mask is not None and each batch's
                 actual_seq_lengths - actual_seq_lengths_kv - pre_tokens > 0 or next_tokens < 0, it will meet the
                 interception condition.
               - sparse_mode = 1 or 2, no interception condition will occur.
@@ -2251,12 +2145,12 @@ def fused_infer_attention_score(query, key, value, *, pse_shift=None, atten_mask
             Default: ``2147483647``. Invalid when Q_S is 1.
         input_layout (str, optional): Specifies the layout of input query, key and value. BSH, BNSD, BSND or
             BNSD_BSND is supported. When the layout is BNSD_BSND, it means the input is in the BNSD format and
-            the output is in the BSND format, this is only supported when Q_S > 1.
+            the output is in the BSND format. This is only supported when Q_S > 1.
             Default: ``BSH``.
         num_key_value_heads (int, optional): Head numbers of key/value which are used in GQA (Grouped-Query Attention)
             scenario. Default: ``0``. A value of 0 means it is equal to the number of key/value heads. The num_heads
             must be divisible by num_key_value_heads, and the ratio of num_heads to num_key_value_heads must not be
-            greater than 64. When the layout is BNSD, the num_key_value_heads must also equals to the N dimension of
+            greater than 64. When the layout is BNSD, the num_key_value_heads must also be equal to the N dimension of
             the key/value shapes, otherwise, an execution error will occur.
         sparse_mode (int, optional): Indicates sparse mode. Default ``0``. Invalid when Q_S is 1.
 
@@ -2319,8 +2213,7 @@ def fused_infer_attention_score(query, key, value, *, pse_shift=None, atten_mask
         taking exp, and then the sum is computed to obtain softmax_sum. Finally, the log of softmax_sum is taken,
         and softmax_max is added to obtain softmax_lse. The softmax_lse is only calculated when softmax_lse_flag
         is True, and the shape would be :math:`(B, N, Q\_S, 1)`. If softmax_lse_flag is False, then a tensor with
-        shape :math:`(1)` filled with zeros would be returned. In GE backend, please ensure that the softmax_lse_flag
-        is enabled before using softmax_lse; otherwise, an exception will occur.
+        shape :math:`(1)` filled with zeros would be returned.
 
     Constraints:
         - Full Inference Scenario (Q_S > 1):
@@ -2561,7 +2454,7 @@ class WhileLoop(Primitive):
                 val = loop_func(val)
         except Exception as e:
             raise ValueError(f"Invalid loop_func, please check input arguments and "
-                             f"return value, error info: {e}")
+                             f"return value, error info: {e}") from e
         return val
 
 
@@ -2657,7 +2550,7 @@ class Scan(Primitive):
                 i = i + 1
         except Exception as e:
             raise ValueError(f"Invalid loop_func, please check input arguments and "
-                             f"return value, error info: {e}")
+                             f"return value, error info: {e}") from e
         return carry, ys
 
 
@@ -2733,5 +2626,5 @@ class ForiLoop(Primitive):
                 val = loop_func(i, val)
         except Exception as e:
             raise ValueError(f"Invalid loop_func, please check input arguments and "
-                             f"return value, error info: {e}")
+                             f"return value, error info: {e}") from e
         return val

@@ -1,5 +1,5 @@
 /**
- * Copyright 2021-2022 Huawei Technologies Co., Ltd
+ * Copyright 2021-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,10 +18,9 @@
 #include "tools/optimizer/fusion/gelu_fusion.h"
 #include <memory>
 #include <string>
-#include "infer/cxx_api/activation.h"
-#include "include/common/utils/utils.h"
+#include "tools/converter/ms_depend/utils.h"
+#include "src/common/ops/primitive/activation.h"
 #include "tools/optimizer/common/gllo_utils.h"
-#include "nnacl_c/op_base.h"
 
 namespace mindspore {
 namespace opt {

@@ -18,7 +18,7 @@ from __future__ import absolute_import
 from mindspore.ops import functional as F, composite as C, operations as P
 from mindspore.common.parameter import Parameter
 from mindspore.common.tensor import Tensor
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 import mindspore.common.dtype as mstype
 from mindspore import _checkparam as validator
 from mindspore.nn.optim.optimizer import Optimizer
@@ -42,6 +42,10 @@ class SGD(Optimizer):
     Introduction to SGD can be found at `SGD <https://en.wikipedia.org/wiki/Stochastic_gradient_dencent>`_ .
     Nesterov momentum is based on the formula from paper `On the importance of initialization and
     momentum in deep learning <http://proceedings.mlr.press/v28/sutskever13.html>`_.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `learning_rate` will be renamed to `lr` and become
+        a required argument.
 
     .. math::
         v_{t+1} = u \ast v_{t} + gradient \ast (1-dampening)
@@ -106,7 +110,7 @@ class SGD(Optimizer):
               <https://www.mindspore.cn/docs/en/master/api_python/mindspore.nn.html#learningrateschedule-class>`_
               with step as the input to get the learning rate of current step.
 
-        momentum (float, optional): A floating point value the momentum. must be at least 0.0. Default: ``0.0`` .
+        momentum (float, optional): A floating point value the momentum. Must be at least 0.0. Default: ``0.0`` .
         dampening (float, optional): A floating point value of dampening for momentum. must be at least 0.0.
             Default: ``0.0`` .
         weight_decay (float, optional): Weight decay (L2 penalty). It must be equal to or greater than 0.
@@ -137,7 +141,7 @@ class SGD(Optimizer):
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.SGD(params=net.trainable_params())
@@ -145,7 +149,7 @@ class SGD(Optimizer):
         >>> #2) Use parameter groups and set different values
         >>> conv_params = list(filter(lambda x: 'conv' in x.name, net.trainable_params()))
         >>> no_conv_params = list(filter(lambda x: 'conv' not in x.name, net.trainable_params()))
-        >>> group_params = [{'params': conv_params,'grad_centralization':True},
+        >>> group_params = [{'params': conv_params,'grad_centralization': True},
         ...                 {'params': no_conv_params, 'lr': 0.01},
         ...                 {'order_params': net.trainable_params()}]
         >>> optim = nn.SGD(group_params, learning_rate=0.1, weight_decay=0.0)
@@ -163,7 +167,7 @@ class SGD(Optimizer):
     def __init__(self, params, learning_rate=0.1, momentum=0.0, dampening=0.0, weight_decay=0.0, nesterov=False,
                  loss_scale=1.0):
 
-        super(SGD, self).__init__(learning_rate, params, weight_decay, loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale)
 
         if isinstance(momentum, int):
             momentum = float(momentum)

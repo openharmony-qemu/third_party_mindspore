@@ -17,9 +17,9 @@
 #include <vector>
 #include "kernel/ascend/aclop/kernel_mod_impl/acl_kernel_mod.h"
 #include "abstract/ops/primitive_infer_map.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
 #include "utils/trace_base.h"
 #include "include/runtime/hardware_abstract/kernel_base/ms_factory.h"
 
@@ -68,7 +68,6 @@ KernelModPtr AclOpBuild(const std::shared_ptr<AnfNode> &anf_node) {
 
   if (kernel::CheckResizeCondition(cnode)) {
     kernel_mod_ptr->SetDynamic(false);
-    kernel_mod_ptr->Resize(input_kernel_tensors, output_kernel_tensors);
   }
 
   MS_LOG(INFO) << "Finished creating acl kernel module for primitive " << primitive->name();

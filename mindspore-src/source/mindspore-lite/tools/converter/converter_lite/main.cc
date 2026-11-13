@@ -15,6 +15,7 @@
  */
 
 #if defined(__linux__) && !defined(Debug)
+#include <unistd.h>
 #include <csignal>
 #endif
 #define USE_DEPRECATED_API
@@ -25,9 +26,16 @@
 #include "include/securec.h"
 
 #if defined(__linux__) && !defined(Debug)
+namespace {
+// POSIX convention: processes terminated by a signal report exit status 128 + signal number.
+constexpr int kSignalExitBase = 128;
+}  // namespace
+
 void SignalHandler(int sig) {
-  printf("encounter an unknown error, please verify the input model file or build the debug version\n");
-  exit(1);
+  const char msg[] = "encounter an unknown error, please verify the input model file or build the debug version\n";
+  ssize_t ret = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+  (void)ret;
+  _exit(kSignalExitBase + sig);
 }
 #endif
 
@@ -87,14 +95,6 @@ int main(int argc, const char **argv) {
       converter.SetInputDataType(flags.inputDataType);
       converter.SetOutputDataType(flags.outputDataType);
       converter.SetSaveType(flags.save_type);
-      converter.SetDecryptKey(flags.dec_key);
-      (void)memset_s(&flags.dec_key[0], flags.dec_key.size(), 0, flags.dec_key.size());
-      flags.dec_key.clear();
-      converter.SetDecryptMode(flags.dec_mode);
-      converter.SetEnableEncryption(flags.encryption);
-      converter.SetEncryptKey(flags.encKeyStr);
-      (void)memset_s(&flags.encKeyStr[0], flags.encKeyStr.size(), 0, flags.encKeyStr.size());
-      flags.encKeyStr.clear();
       converter.SetInfer(flags.infer);
       converter.SetTrainModel(flags.trainModel);
       converter.SetNoFusion(flags.disableFusion);

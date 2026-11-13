@@ -1,5 +1,5 @@
 /**
- * Copyright 2022-2024 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,12 +15,14 @@
  */
 
 #include "extendrt/delegate/ascend_ge/ge_graph_executor.h"
-#include <tuple>
+
 #include <algorithm>
+#include <fstream>
+#include <future>
 #include <utility>
+#include <nlohmann/json.hpp>
 #include "extendrt/delegate/factory.h"
-#include "include/common/utils/scoped_long_running.h"
-#include "mindspore/ccsrc/include/backend/common/ms_device_shape_transfer.h"
+#include "include/utils/scoped_long_running.h"
 #include "src/common/common.h"
 #include "src/common/file_utils.h"
 #include "cxx_api/acl_utils.h"
@@ -48,13 +50,13 @@ constexpr auto kProviderGe = "ge";
 constexpr auto kDump = "dump";
 constexpr auto kDumpMode = "dump_mode";
 constexpr auto kProfiling = "profiler";
-constexpr auto kUnkonwnSessionId = -1;
 constexpr auto kRefModeNone = "none";
 constexpr auto kRefModeVariable = "variable";
 constexpr auto kRefModeAll = "all";
+constexpr auto kIsAdapted = "is_adapted";
 constexpr size_t kAlignRefData = 32;
 constexpr size_t kErrorSize = 0;
-
+std::mutex g_compile_graph_mutex;
 size_t ALIGN_UP_REF_DATA(size_t size) {
   return ((size + kMemAlignSize + kAlignRefData - 1) / kMemAlignSize) * kMemAlignSize;
 }
@@ -473,8 +475,8 @@ bool GeGraphExecutor::SetModelCacheDir(std::map<std::string, std::string> *sessi
     MS_LOG(ERROR) << "Failed to create build cache dir " << build_cache_dir;
     return false;
   }
-  ge_options[kGeGraphCompilerCacheDir] = build_cache_dir;
-  MS_LOG(INFO) << "Update session attr " << kGeGraphCompilerCacheDir << " to " << build_cache_dir;
+  ge_options[lite::kGeGraphCompilerCacheDir] = build_cache_dir;
+  MS_LOG(INFO) << "Update session attr " << lite::kGeGraphCompilerCacheDir << " to " << build_cache_dir;
   return true;
 }
 
@@ -493,7 +495,7 @@ bool GeGraphExecutor::SetOfflineBuildModelCacheDir(std::map<std::string, std::st
   auto ge_session_context = GeSessionManager::GetGeSessionContext(session_id_);
   if (ge_session_context) {
     const auto &last_ge_options = ge_session_context->session_options;
-    if (auto it = last_ge_options.find(kGeGraphCompilerCacheDir); it != last_ge_options.end()) {
+    if (auto it = last_ge_options.find(lite::kGeGraphCompilerCacheDir); it != last_ge_options.end()) {
       build_cache_dir = it->second;
       build_cache_enabled = true;
     }
@@ -514,57 +516,73 @@ bool GeGraphExecutor::SetOfflineBuildModelCacheDir(std::map<std::string, std::st
     MS_LOG(ERROR) << "Failed to create build cache dir " << build_cache_dir;
     return false;
   }
-  ge_options[kGeGraphCompilerCacheDir] = build_cache_dir;
-  MS_LOG(INFO) << "Update session attr " << kGeGraphCompilerCacheDir << " to " << build_cache_dir;
+  ge_options[lite::kGeGraphCompilerCacheDir] = build_cache_dir;
+  MS_LOG(INFO) << "Update session attr " << lite::kGeGraphCompilerCacheDir << " to " << build_cache_dir;
   if (build_cache_dir.find(output_dir) == 0) {
     build_cache_relative_dir_ = "./" + build_cache_dir.substr(output_dir.size());
   }
   return true;
 }
 
+void GeGraphExecutor::SetGeDumpOptions(const std::map<std::string, std::string> &config,
+                                       std::map<std::string, std::string> *ge_options_ptr) {
+  MS_EXCEPTION_IF_NULL(ge_options_ptr);
+  auto &ge_options = *ge_options_ptr;
+  auto option_id = config.find(lite::kDumpPathKey);
+  if (option_id == config.end()) {
+    return;
+  }
+  auto dump_path = option_id->second;
+  auto real_path = lite::RealPath(dump_path.c_str());
+  std::ifstream ifs(real_path);
+  if (!ifs.good() || !ifs.is_open()) {
+    MS_LOG(EXCEPTION) << "The dump config file is not exit or open failed.";
+  }
+  nlohmann::json dump_cfg_json;
+  try {
+    dump_cfg_json = nlohmann::json::parse(ifs);
+  } catch (const nlohmann::json::parse_error &error) {
+    MS_LOG(EXCEPTION) << "parse json failed, please check the file.";
+  }
+  if (dump_cfg_json[kDump] != nullptr && dump_cfg_json[kDump][kDumpMode] != nullptr) {
+    ge_options["ge.exec.enableDump"] = "1";
+    ge_options["ge.exec.dumpMode"] = dump_cfg_json[kDump][kDumpMode].get<std::string>();
+  }
+}
+
+void GeGraphExecutor::SetGeProfilingOptions(const std::map<std::string, std::string> &config,
+                                            std::map<std::string, std::string> *ge_options_ptr) {
+  MS_EXCEPTION_IF_NULL(ge_options_ptr);
+  auto &ge_options = *ge_options_ptr;
+  auto option_id = config.find(lite::kProfilingPathKey);
+  if (option_id == config.end()) {
+    return;
+  }
+  auto profiling_path = option_id->second;
+  auto real_path = lite::RealPath(profiling_path.c_str());
+  std::ifstream ifs(real_path);
+  if (!ifs.good() || !ifs.is_open()) {
+    MS_LOG(EXCEPTION) << "The profiling_path config file is not exit or open failed.";
+  }
+  nlohmann::json profiling_cfg_json;
+  try {
+    profiling_cfg_json = nlohmann::json::parse(ifs);
+  } catch (const nlohmann::json::parse_error &error) {
+    MS_LOG(EXCEPTION) << "parse json failed, please check the file.";
+  }
+  if (profiling_cfg_json[kProfiling] != nullptr) {
+    ge_options["ge.exec.profilingMode"] = "1";
+    ge_options["ge.exec.profilingOptions"] = profiling_cfg_json[kProfiling].dump();
+  }
+}
+
 void GeGraphExecutor::GetGeSessionOptionsFromAscendContext(const std::map<std::string, std::string> &config,
                                                            std::map<std::string, std::string> *ge_options_ptr) {
   MS_EXCEPTION_IF_NULL(ge_options_ptr);
   auto &ge_options = *ge_options_ptr;
-  auto option_id = config.find(lite::kDumpPathKey);
-  if (option_id != config.end()) {
-    auto dump_path = option_id->second;
-    auto real_path = lite::RealPath(dump_path.c_str());
-    std::ifstream ifs(real_path);
-    if (!ifs.good() || !ifs.is_open()) {
-      MS_LOG(EXCEPTION) << "The dump config file is not exit or open failed.";
-    }
-    nlohmann::json dump_cfg_json;
-    try {
-      dump_cfg_json = nlohmann::json::parse(ifs);
-    } catch (const nlohmann::json::parse_error &error) {
-      MS_LOG(EXCEPTION) << "parse json failed, please check the file.";
-    }
-    if (dump_cfg_json[kDump] != nullptr && dump_cfg_json[kDump][kDumpMode] != nullptr) {
-      ge_options["ge.exec.enableDump"] = "1";
-      ge_options["ge.exec.dumpMode"] = dump_cfg_json[kDump][kDumpMode].get<std::string>();
-    }
-  }
-  option_id = config.find(lite::kProfilingPathKey);
-  if (option_id != config.end()) {
-    auto profiling_path = option_id->second;
-    auto real_path = lite::RealPath(profiling_path.c_str());
-    std::ifstream ifs(real_path);
-    if (!ifs.good() || !ifs.is_open()) {
-      MS_LOG(EXCEPTION) << "The profiling_path config file is not exit or open failed.";
-    }
-    nlohmann::json profiling_cfg_json;
-    try {
-      profiling_cfg_json = nlohmann::json::parse(ifs);
-    } catch (const nlohmann::json::parse_error &error) {
-      MS_LOG(EXCEPTION) << "parse json failed, please check the file.";
-    }
-    if (profiling_cfg_json[kProfiling] != nullptr) {
-      ge_options["ge.exec.profilingMode"] = "1";
-      ge_options["ge.exec.profilingOptions"] = profiling_cfg_json[kProfiling].dump();
-    }
-  }
-  option_id = config.find(lite::kGeVariableMemoryMaxSize);
+  SetGeDumpOptions(config, ge_options_ptr);
+  SetGeProfilingOptions(config, ge_options_ptr);
+  auto option_id = config.find(lite::kGeVariableMemoryMaxSize);
   if (option_id != config.end()) {
     ge_options["ge.variableMemoryMaxSize"] = option_id->second;
   }
@@ -574,7 +592,7 @@ void GeGraphExecutor::GetGeSessionOptionsFromAscendContext(const std::map<std::s
   }
   option_id = config.find(lite::kGraphCompilerCacheDirKey);
   if (option_id != config.end()) {
-    ge_options[kGeGraphCompilerCacheDir] = option_id->second;
+    ge_options[lite::kGeGraphCompilerCacheDir] = option_id->second;
   }
 }
 
@@ -594,7 +612,7 @@ void GeGraphExecutor::GetGeGraphOptions(const FuncGraphPtr &anf_graph,
       c = '_';
     }
   }
-  ge_options[kGeGraphKey] = graph_name_;
+  ge_options[lite::kGeGraphKey] = graph_name_;
   auto config_it = config_infos_.find(lite::kGeGraphOptionsSection);
   if (config_it != config_infos_.end()) {
     for (auto &item : config_it->second) {
@@ -621,12 +639,12 @@ int64_t GeGraphExecutor::GetSessionId() {
   std::string inner_group_id;
   (void)GetConfigOption(lite::kLiteInnerGroupSection, lite::kLiteInnerGroupId, &inner_group_id);
   if (inner_group_id.empty()) {
-    return kUnkonwnSessionId;
+    return lite::kUnkonwnSessionId;
   }
-  int64_t session_id = kUnkonwnSessionId;
+  int64_t session_id = lite::kUnkonwnSessionId;
   if (!lite::ConvertStrToInt(inner_group_id, &session_id)) {
     MS_LOG(WARNING) << "Failed to parse session_id to int64_t";
-    return kUnkonwnSessionId;
+    return lite::kUnkonwnSessionId;
   }
   return session_id;
 }
@@ -640,7 +658,7 @@ bool GeGraphExecutor::CreateSession(const std::map<std::string, std::string> &ex
   (void)setenv("GE_TRAIN", "0", 1);
   std::map<std::string, std::string> session_options = extra_options;
   GetGeSessionOptions(&session_options);
-  if (auto option_id = session_options.find(kGeGraphCompilerCacheDir); option_id != session_options.end()) {
+  if (auto option_id = session_options.find(lite::kGeGraphCompilerCacheDir); option_id != session_options.end()) {
     build_cache_dir_ = option_id->second;
   }
   session_options_ = session_options;
@@ -685,7 +703,7 @@ void GeGraphExecutor::GetParams(const FuncGraphPtr &anf_graph, backend::ge_backe
       res.emplace(para_name, tensor);
     }
   }
-  if (session_id_ != kUnkonwnSessionId) {
+  if (session_id_ != lite::kUnkonwnSessionId) {
     std::vector<std::string> graph_params;
     std::transform(res.begin(), res.end(), std::back_inserter(graph_params),
                    [](const auto &item) { return item.first; });
@@ -992,12 +1010,12 @@ bool GeGraphExecutor::InitRefDataContext(const FuncGraphPtr &func_graph,
 backend::ge_backend::DfGraphPtr GeGraphExecutor::CreateFakeGraph(const std::map<std::string, std::string> &ge_options) {
   if (build_cache_dir_.empty()) {
     MS_LOG(INFO) << "Option model_cache_mode " << cache_mode_ << " is not mem_opt and not load offline model or "
-                 << kGeGraphCompilerCacheDir << " is empty, skip create small ge graph";
+                 << lite::kGeGraphCompilerCacheDir << " is empty, skip create small ge graph";
     return nullptr;
   }
-  auto graph_it = ge_options.find(kGeGraphKey);
+  auto graph_it = ge_options.find(lite::kGeGraphKey);
   if (graph_it == ge_options.end()) {
-    MS_LOG(INFO) << "Cannot find option " << kGeGraphKey << ", skip create small ge graph";
+    MS_LOG(INFO) << "Cannot find option " << lite::kGeGraphKey << ", skip create small ge graph";
     return nullptr;
   }
   auto graph_key = graph_it->second;
@@ -1164,18 +1182,34 @@ backend::ge_backend::DfGraphPtr GeGraphExecutor::CompileGraphCommon(
   return df_graph;
 }
 
-bool GeGraphExecutor::CompileGraph(const FuncGraphPtr &anf_graph, const std::map<string, string> &,
-                                   uint32_t *graph_id) {
-  MS_CHECK_TRUE_RET(graph_id != nullptr, false);
+Status GeGraphExecutor::CompileGraph(const FuncGraphPtr &anf_graph, const std::map<string, string> &,
+                                     uint32_t *graph_id) {
+  MS_CHECK_TRUE_RET(anf_graph != nullptr, Status(kLiteNullptr, "anf_graph is nullptr."));
+  MS_CHECK_TRUE_RET(graph_id != nullptr, Status(kLiteNullptr, "graph_id is nullptr"));
+
+  std::string compile_graph_parallel;
+  GetConfigOption(lite::kCommonContextSection, lite::kCompileGraphParallel, &compile_graph_parallel);
+  if (compile_graph_parallel == lite::kEnableValue) {
+    MS_LOG(WARNING) << lite::kCompileGraphParallel << " does not support ge provider";
+  }
+
+  std::lock_guard lock(g_compile_graph_mutex);
+
+  bool is_adapted = anf_graph->has_attr(kIsAdapted);
+  if (!is_adapted) {
+    auto ret = GeUtils::AdaptGraph(anf_graph);
+    MS_CHECK_TRUE_MSG(ret == kSuccess, kLiteError, "Adapt graph failed");
+    anf_graph->set_attr(kIsAdapted, MakeValue(true));
+  }
   uint32_t compute_graph_id = 0;
   if (CustomAscendUtils::IsCustomFuncGraph(anf_graph)) {
     MS_LOG(ERROR) << "Offline converted MindIR is not supported currently";
-    return false;
+    return Status(kLiteError, "Offline converted MindIR is not supported currently");
   } else {
     auto ret = LoadOnlineGraph(anf_graph, &compute_graph_id);
     if (!ret) {
       MS_LOG(ERROR) << "Failed to load online model";
-      return false;
+      return Status(kLiteError, "Failed to load online model");
     }
   }
   compute_graph_id_list_.push_back(compute_graph_id);
@@ -1183,14 +1217,14 @@ bool GeGraphExecutor::CompileGraph(const FuncGraphPtr &anf_graph, const std::map
   if (ref_mode_flag_ != backend::ge_backend::RefModeFlag::kRefModeNone) {
     if (!BuildGraphRefMode(anf_graph, compute_graph_id)) {
       MS_LOG(ERROR) << "Failed to build ge graph with refdata";
-      return false;
+      return Status(kLiteError, "Failed to build ge graph with refdata");
     }
   }
   std::vector<MSTensorPtr> orig_output;
   std::vector<std::string> output_names;
   FuncGraphUtils::GetFuncGraphOutputsInfo(anf_graph, &orig_output, &output_names);
   original_graph_outputs_[*graph_id] = orig_output;
-  return true;
+  return kSuccess;
 }
 
 bool GeGraphExecutor::GetOneRealInputs(const FuncGraphPtr &anf_graph, std::vector<ge::Tensor> *ge_tensors_ptr) {
@@ -1533,11 +1567,11 @@ bool GeGraphExecutor::RunGraphWithStreamAsync(uint32_t graph_id, void *stream, c
   return true;
 }
 
-bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &inputs, std::vector<MSTensor> *outputs,
-                               const std::map<string, string> & /* compile_options */) {
+Status GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &inputs, std::vector<MSTensor> *outputs,
+                                 const std::map<string, string> & /* compile_options */) {
   if (outputs == nullptr) {
     MS_LOG(ERROR) << " Input param is nullptr.";
-    return false;
+    return kLiteError;
   }
 
   MS_LOG(INFO) << "Run ge graph [" << graph_id << "] with " << inputs.size() << " ms_tensor_inputs";
@@ -1548,7 +1582,10 @@ bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &i
   }
   if (ref_mode_flag_ != backend::ge_backend::RefModeFlag::kRefModeNone) {
     MS_LOG(ERROR) << "RunGraphRefMode";
-    return RunGraphRefMode(graph_id, inputs, outputs);
+    auto ret = RunGraphRefMode(graph_id, inputs, outputs);
+    if (!ret) {
+      return kLiteError;
+    }
   }
   std::vector<::ge::Tensor> ge_inputs;
   for (size_t i = 0; i < inputs.size(); i++) {
@@ -1556,7 +1593,7 @@ bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &i
     auto ge_tensor = ConvertMSTensor(std::make_shared<MSTensor>(ms_tensor_input), kOpFormat_NCHW, false);
     if (ge_tensor == nullptr) {
       MS_LOG(ERROR) << "Failed to converter input " << i << " ME Tensor to GE Tensor";
-      return false;
+      return kLiteError;
     }
     ge_inputs.emplace_back(*ge_tensor);
   }
@@ -1568,7 +1605,7 @@ bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &i
   auto ret = RunGeGraphAsync(graph_id, ge_inputs, &ge_outputs);
   if (!ret) {
     MS_LOG(ERROR) << "Exec compute graph failed, graph id " << graph_id;
-    return false;
+    return kLiteError;
   }
   auto time_cost =
     std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now() - time_start).count();
@@ -1579,7 +1616,7 @@ bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &i
     if (outputs->size() != ge_outputs.size()) {
       MS_LOG(ERROR) << "Invalid output size, outputs' size " << outputs->size() << "ge tensor size "
                     << ge_outputs.size();
-      return false;
+      return kLiteError;
     }
     for (size_t i = 0; i < outputs->size(); ++i) {
       const auto &tensor = ge_outputs[i];
@@ -1590,14 +1627,14 @@ bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &i
       }
       if ((*outputs)[i].Data() == nullptr) {
         MS_LOG(ERROR) << "Output data ptr is nullptr.";
-        return false;
+        return kLiteError;
       }
       auto mem_ret = common::huge_memcpy(static_cast<uint8_t *>(output.MutableData()), output.DataSize(),
                                          tensor.GetData(), tensor.GetSize());
       if (mem_ret != EOK) {
         MS_LOG(ERROR) << "Failed to copy output data, dst size: " << output.DataSize()
                       << ", src size: " << tensor.GetSize();
-        return false;
+        return kLiteError;
       }
     }
   } else {
@@ -1606,7 +1643,7 @@ bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &i
       auto ms_tensor = ConvertGeTensorNoCopy(&ge_tensor, graph_id, i);
       if (ms_tensor == nullptr) {
         MS_LOG(ERROR) << "Failed to converter output " << i << " GE Tensor to ME Tensor";
-        return false;
+        return kLiteError;
       }
       MS_LOG(INFO) << "Output " << i << " shape " << tensor::ShapeToString(ms_tensor->Shape()) << ", datatype "
                    << ms_tensor->DataType();
@@ -1616,7 +1653,7 @@ bool GeGraphExecutor::RunGraph(uint32_t graph_id, const std::vector<MSTensor> &i
   graph_inputs_[graph_id] = inputs;
   graph_outputs_[graph_id] = *outputs;
   MS_LOG(INFO) << "GE run graph " << graph_id << " end.";
-  return true;
+  return kSuccess;
 }
 
 std::vector<mindspore::MSTensor> GeGraphExecutor::GetInputInfos(uint32_t graph_id) {
@@ -1806,110 +1843,12 @@ std::shared_ptr<GeTensor> GeGraphExecutor::ConvertMSTensor(const std::shared_ptr
   return tensor_ptr;
 }
 
-std::map<int64_t, std::shared_ptr<GeSessionContext>> GeSessionManager::ge_session_map_;
-std::mutex GeSessionManager::session_mutex_;
-
-std::shared_ptr<ge::Session> GeSessionManager::CreateGeSession(
-  int64_t session_id, const std::map<std::string, std::string> &session_options) {
-  std::shared_ptr<ge::Session> ge_session = nullptr;
-  if (session_id == kUnkonwnSessionId) {
-    ge_session = std::make_shared<ge::Session>(session_options);
-    if (ge_session == nullptr) {
-      MS_LOG(ERROR) << "Failed to create ge session";
-      return nullptr;
-    }
-    MS_LOG(INFO) << "Create ge session successfully, which will not be shared with other graph";
-    return ge_session;
-  }
-  std::lock_guard<std::mutex> lock(session_mutex_);
-  auto s_it = ge_session_map_.find(session_id);
-  if (s_it != ge_session_map_.end() && s_it->second != nullptr) {
-    ge_session = s_it->second->ge_session.lock();
-  }
-  if (ge_session == nullptr) {
-    ge_session = std::make_shared<ge::Session>(session_options);
-    if (ge_session == nullptr) {
-      MS_LOG(ERROR) << "Failed to create ge session";
-      return nullptr;
-    }
-    auto session_context = std::make_shared<GeSessionContext>();
-    if (session_context == nullptr) {
-      MS_LOG(ERROR) << "Failed to create GeSessionContext";
-      return nullptr;
-    }
-    session_context->ge_session = ge_session;
-    session_context->session_options = session_options;
-    ge_session_map_[session_id] = session_context;
-    MS_LOG(INFO) << "Create ge session successfully, lite session id: " << session_id;
-  } else {
-    auto old_options = s_it->second->session_options;
-    if (old_options != session_options) {
-      MS_LOG(ERROR) << "Session options is not equal in diff config infos when models' weights are shared, last "
-                       "session options != current session options, please check your session options.";
-      return nullptr;
-    }
-    MS_LOG(INFO) << "Get ge session from session map, lite session id: " << session_id;
-  }
-  return ge_session;
-}
-
-std::set<std::string> GeSessionManager::UpdateSessionVariables(int64_t session_id,
-                                                               const std::vector<std::string> &graph_variables) {
-  std::set<std::string> new_variables;
-  if (session_id == kUnkonwnSessionId) {
-    std::transform(graph_variables.begin(), graph_variables.end(), std::inserter(new_variables, new_variables.begin()),
-                   [](const auto &item) { return item; });
-    return new_variables;
-  }
-  std::lock_guard<std::mutex> lock(session_mutex_);
-  std::shared_ptr<ge::Session> ge_session = nullptr;
-  auto s_it = ge_session_map_.find(session_id);
-  if (s_it != ge_session_map_.end() && s_it->second != nullptr) {
-    ge_session = s_it->second->ge_session.lock();
-  }
-  if (ge_session == nullptr) {
-    std::transform(graph_variables.begin(), graph_variables.end(), std::inserter(new_variables, new_variables.begin()),
-                   [](const auto &item) { return item; });
-    return new_variables;
-  }
-  auto &current_session_variables = s_it->second->session_variables;
-  for (auto &item : graph_variables) {
-    if (current_session_variables.find(item) == current_session_variables.end()) {
-      new_variables.insert(item);
-      current_session_variables.insert(item);
-    }
-  }
-  return new_variables;
-}
-
-void GeSessionManager::TryReleaseGeSessionContext(int64_t session_id) {
-  std::lock_guard<std::mutex> lock(session_mutex_);
-  auto s_it = ge_session_map_.find(session_id);
-  if (s_it != ge_session_map_.end()) {
-    if (s_it->second != nullptr) {
-      auto ge_session = s_it->second->ge_session.lock();
-      if (ge_session == nullptr) {
-        ge_session_map_.erase(s_it);
-      }
-    } else {
-      ge_session_map_.erase(s_it);
-    }
-  }
-}
-
-std::shared_ptr<GeSessionContext> GeSessionManager::GetGeSessionContext(int64_t session_id) {
-  std::lock_guard<std::mutex> lock(session_mutex_);
-  auto s_it = ge_session_map_.find(session_id);
-  if (s_it != ge_session_map_.end()) {
-    return s_it->second;
-  }
-  return nullptr;
-}
-
 static std::shared_ptr<LiteGraphExecutor> GeGraphExecutorCreator(const std::shared_ptr<Context> &ctx,
                                                                  const ConfigInfos &config_infos) {
   auto ge_executor = std::make_shared<GeGraphExecutor>(ctx, config_infos);
-  if (ge_executor == nullptr || !ge_executor->Init()) {
+  MS_CHECK_TRUE_RET(ge_executor != nullptr, nullptr);
+  auto ret = ge_executor->Init();
+  if (!ret) {
     MS_LOG(ERROR) << "Failed to init GeGraphExecutor";
     return nullptr;
   }

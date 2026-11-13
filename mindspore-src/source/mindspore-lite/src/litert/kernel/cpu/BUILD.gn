@@ -6,7 +6,7 @@ cpu_kernel_sources = [
   "base/call.cc",
   "base/constant_of_shape.cc",
   "base/convolution_base.cc",
-  "base/custom_base.cc",
+  "base/custom_base_cpu_kernel.cc",
   "base/custom_is_inf.cc",
   "base/custom_masked_fill.cc",
   "base/custom_tensor_scatter.cc",
@@ -100,6 +100,7 @@ cpu_kernel_sources = [
   "fp32/topk_fp32.cc",
   "fp32/transpose_server_fp32.cc",
   "fp32/uniform_real_fp32.cc",
+  "fp32/unsorted_segment_sum.cc",
   "fp32/unstack_fp32.cc",
   "nnacl/cxx_utils.cc",
   "nnacl/nnacl_convolution.cc",
@@ -108,8 +109,8 @@ cpu_kernel_sources = [
   "nnacl/nnacl_matmul.cc",
   "nnacl/nnacl_reduce.cc",
   "nnacl/nnacl_reshape.cc",
-  "nnacl/nnacl_where.cc",
   "nnacl/nnacl_strided_slice.cc",
+  "nnacl/nnacl_where.cc",
 ]
 
 if (target_cpu != "arm" && target_cpu != "arm64") {
@@ -167,6 +168,7 @@ fp16_kernel_sources = [
   "fp16/matmul_fp16.cc",
   "fp16/quant_dtype_cast_fp16.cc",
   "fp16/resize_fp16.cc",
+  "fp16/unsorted_segment_sum_fp16.cc",
 ]
 
 int8_kernel_sources = [
@@ -193,6 +195,7 @@ int8_kernel_sources = [
   "int8/div_int8.cc",
   "int8/dynamic_gather_int8.cc",
   "int8/dynamic_quant.cc",
+  "int8/elu_int8.cc",
   "int8/fullconnection_int8.cc",
   "int8/gatherNd_int8.cc",
   "int8/gather_int8.cc",
@@ -220,6 +223,7 @@ int8_kernel_sources = [
   "int8/slice_int8.cc",
   "int8/softmax_int8.cc",
   "int8/space_to_batch_int8.cc",
+  "int8/space_to_depth_int8.cc",
   "int8/split_int8.cc",
   "int8/squeeze_int8.cc",
   "int8/sub_int8.cc",
@@ -297,6 +301,7 @@ ohos_source_set("cpu_kernel_obj") {
   deps = [ "nnacl_c/:nnacl_obj" ]
 
   external_deps = [
+    "bounds_checking_function:libsec_shared",
     "flatbuffers:libflatbuffers_static",
     ohos_hilog_dep,
   ]
@@ -320,7 +325,7 @@ ohos_source_set("cpu_kernel_obj") {
     "ENABLE_MINDRT",
     "MS_COMPILE_OHOS",
     "PRIMITIVE_WRITEABLE",
-    "VERSION_STR=\"2.3.0\"",
+    "VERSION_STR=\"2.10.0\"",
   ]
   if (target_cpu == "arm") {
     defines += [

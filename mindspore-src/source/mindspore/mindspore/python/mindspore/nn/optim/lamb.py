@@ -22,7 +22,7 @@ from mindspore.ops import composite as C
 from mindspore.ops import functional as F
 from mindspore.ops.operations import _inner_ops as inner
 from mindspore.common.tensor import Tensor
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 from mindspore import _checkparam as validator
 from mindspore.nn.optim.optimizer import Optimizer
 from mindspore.nn.optim.optimizer import opt_init_args_register
@@ -128,8 +128,14 @@ class Lamb(Optimizer):
     `beta1_power` and `beta2_power`, :math:`\gamma` represents `learning_rate`, :math:`w` represents `params`,
     :math:`\epsilon` represents `eps`, :math:`\lambda` represents `weight_decay`.
 
+    .. warning::
+        - This interface is deprecated and will be removed after version 2.9.0.
+        - The update process of the Lamb optimizer is not completely elementwise, and the sharding of weights in
+          distributed parallel may affect the update result.
+
     Note:
-        There is usually no connection between a optimizer and mixed precision. But when `FixedLossScaleManager` is used
+        There is usually no connection between an optimizer and mixed precision.
+        But when `FixedLossScaleManager` is used
         and `drop_overflow_update` in `FixedLossScaleManager` is set to False, optimizer needs to set the 'loss_scale'.
         As this optimizer has no argument of `loss_scale`, so `loss_scale` needs to be processed by other means.
 
@@ -137,10 +143,6 @@ class Lamb(Optimizer):
         'beta' or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight. When
         parameters are grouped, each group can set `weight_decay`. If not, the `weight_decay` in optimizer will be
         applied.
-
-    .. warning::
-        The update process of the Lamb optimizer is not completely elementwise, and the sharding of weights in
-        distributed parallel may affect the update result.
 
     Args:
         params (Union[list[Parameter], list[dict]]): Must be list of `Parameter` or list of `dict`. When the
@@ -209,7 +211,7 @@ class Lamb(Optimizer):
 
     Raises:
         TypeError: If `learning_rate` is not one of int, float, Tensor, Iterable, LearningRateSchedule.
-        TypeError: If element of `parameters` is neither Parameter nor dict.
+        TypeError: If an element of `params` is neither Parameter nor dict.
         TypeError: If `beta1`, `beta2` or `eps` is not a float.
         TypeError: If `weight_decay` is neither float nor int.
         ValueError: If `eps` is less than or equal to 0.
@@ -224,7 +226,7 @@ class Lamb(Optimizer):
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.Lamb(params=net.trainable_params(), learning_rate=0.1)
@@ -236,7 +238,7 @@ class Lamb(Optimizer):
         >>> no_conv_params = list(filter(lambda x: 'conv' not in x.name, net.trainable_params()))
         >>> group_params = [{'params': conv_params, 'weight_decay': 0.01, 'grad_centralization':True},
         ...                 {'params': no_conv_params, 'lr': poly_decay_lr},
-        ...                 {'order_params': net.trainable_params(0.01)}]
+        ...                 {'order_params': net.trainable_params()}]
         >>> optim = nn.Lamb(group_params, learning_rate=0.1, weight_decay=0.0)
         >>> # The conv_params's parameters will use default learning rate of 0.1 and weight decay of 0.01 and grad
         >>> # centralization of True.
@@ -251,7 +253,7 @@ class Lamb(Optimizer):
 
     @opt_init_args_register
     def __init__(self, params, learning_rate, beta1=0.9, beta2=0.999, eps=1e-6, weight_decay=0.0):
-        super(Lamb, self).__init__(learning_rate, params, weight_decay)
+        super().__init__(learning_rate, params, weight_decay)
         _check_param_value(beta1, beta2, eps, self.cls_name)
 
         # turn them to scalar when me support scalar/tensor mix operations

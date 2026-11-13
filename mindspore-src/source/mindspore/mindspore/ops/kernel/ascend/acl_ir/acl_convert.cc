@@ -24,8 +24,8 @@
 #include "kernel/ascend/acl_ir/acl_adapter_info.h"
 #include "kernel/ascend/acl_ir/acl_helper.h"
 #include "ops_utils/op_utils.h"
-#include "ir/device_address.h"
-#include "include/backend/anf_runtime_algorithm.h"
+#include "device_address/device_address.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
 #include "kernel/ascend/acl_ir/op_api_util.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_base_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_rt_symbol.h"
@@ -49,11 +49,9 @@ static const std::map<TypeId, aclDataType> kDataTypeToAclDataTypeTable = {{kNumb
                                                                           {kNumberTypeFloat32, ACL_FLOAT},
                                                                           {kNumberTypeFloat64, ACL_DOUBLE},
                                                                           {kNumberTypeBFloat16, ACL_BF16},
-#ifdef EXPERIMENT_A5
                                                                           {kNumberTypeFloat8E4M3FN, ACL_FLOAT8_E4M3FN},
                                                                           {kNumberTypeFloat8E5M2, ACL_FLOAT8_E5M2},
                                                                           {kNumberTypeHiFloat8, ACL_HIFLOAT8},
-#endif
                                                                           {kNumberTypeDouble, ACL_DOUBLE},
                                                                           {kNumberTypeComplex, ACL_DT_UNDEFINED},
                                                                           {kNumberTypeComplex64, ACL_COMPLEX64},
@@ -90,11 +88,9 @@ static const std::map<aclDataType, std::string> kAclDatatypeToStr = {
   {ACL_COMPLEX64, "complex64"},
   {ACL_COMPLEX128, "complex128"},
   {ACL_BF16, "bf16"},
-#ifdef EXPERIMENT_A5
   {ACL_HIFLOAT8, "hifloat8"},
   {ACL_FLOAT8_E5M2, "float8_e5m2"},
   {ACL_FLOAT8_E4M3FN, "float8_e4m3fn"},
-#endif
 };
 
 static const std::map<aclFormat, std::string> kAclFormatToStr = {
@@ -963,11 +959,11 @@ void AclConverter::GenerateRealGeIdx() {
     MS_LOG(DEBUG) << "Dynamic info:[ms_adapter_idx] " << adapter_idx.first << ",[ge_adapter_idx] " << adapter_idx.second
                   << ",[ms_real_idx] " << mapping_info.first << ",[ge_real_idx] " << mapping_info.second;
   }
-  std::transform(
-    ms_and_ge_inputs_sort_info_.begin(), ms_and_ge_inputs_sort_info_.end(),
-    std::inserter(ms_and_ge_inputs_idx_info_, ms_and_ge_inputs_idx_info_.begin()), [](const auto &pair) {
-      return std::make_pair(pair.first.first, MsInputIdxToGe{pair.first.second, pair.second.first, pair.second.second});
-    });
+  std::transform(ms_and_ge_inputs_sort_info_.begin(), ms_and_ge_inputs_sort_info_.end(),
+                 std::inserter(ms_and_ge_inputs_idx_info_, ms_and_ge_inputs_idx_info_.begin()), [](const auto &pair) {
+                   return std::make_pair(pair.first.first,
+                                         MsInputIdxToGe{pair.first.second, pair.second.first, pair.second.second});
+                 });
 
   if (device::ascend::AclHelper::IsPrintDebugString()) {
     input_str_.clear();

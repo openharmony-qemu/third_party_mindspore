@@ -19,13 +19,14 @@
 #include <unistd.h>
 #include <fstream>
 #include <string>
-#include "include/common/debug/common.h"
+#include "include/utils/common.h"
 #include "acl/acl_rt.h"
 #include "utils/distributed_meta.h"
 #include "utils/log_adapter.h"
 #include "utils/convert_utils_base.h"
 #include "utils/temp_file_manager.h"
 #include "utils/ms_context.h"
+#include "utils/ascend_soc_traits.h"
 #include "plugin/ascend/res_manager/device_context_conf/op_debug_conf.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_rt_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_symbol.h"
@@ -111,7 +112,7 @@ void AscendHalManager::SetDeviceSatMode(const aclrtFloatOverflowMode &overflow_m
 }
 
 void AscendHalManager::SetOpWaitTimeout(uint32_t op_wait_timeout) {
-  MS_LOG(DEBUG) << "Set op wait timeout: " << op_wait_timeout << " s";
+  MS_LOG(INFO) << "Set op wait timeout: " << op_wait_timeout << " s";
   auto acl_ret = CALL_ASCEND_API(aclrtSetOpWaitTimeout, op_wait_timeout);
   if (acl_ret != ACL_SUCCESS) {
     MS_LOG(EXCEPTION) << "Set op wait timeout failed, error: " << acl_ret;
@@ -119,7 +120,7 @@ void AscendHalManager::SetOpWaitTimeout(uint32_t op_wait_timeout) {
 }
 
 void AscendHalManager::SetOpExecuteTimeOut(uint32_t op_execute_timeout) {
-  MS_LOG(DEBUG) << "Set op execute timeout: " << op_execute_timeout << " s";
+  MS_LOG(INFO) << "Set op execute timeout: " << op_execute_timeout << " s";
   auto acl_ret = CALL_ASCEND_API(aclrtSetOpExecuteTimeOut, op_execute_timeout);
   if (acl_ret != ACL_SUCCESS) {
     MS_LOG(EXCEPTION) << "Set op execute timeout failed, error: " << acl_ret;
@@ -210,8 +211,7 @@ void AscendHalManager::InitializeAcl() {
 }
 
 bool AscendHalManager::EnableLccl() {
-  auto ascend_soc_version = MsContext::GetInstance()->ascend_soc_version();
-  if (ascend_soc_version != "ascend910b" && ascend_soc_version != "ascend910_93") {
+  if (!MsContext::GetInstance()->AscendSocSupportsFeature(ascend_soc::kAscendFeatureMc2Lccl)) {
     return false;
   }
   auto enable_infer_boost = MsContext::GetInstance()->IsEnableInferBoost();
@@ -224,7 +224,9 @@ bool AscendHalManager::EnableLccl() {
   } else {
     static bool enable_lccl = common::GetEnv("MS_ENABLE_LCCL") == "on";
     if (enable_lccl) {
-      return true;
+      MS_LOG(EXCEPTION)
+        << "Currently, the LCCL communication library is only supported in the inference boost scenario. "
+           "Please remove the environment variable MS_ENABLE_LCCL=on.";
     }
     return false;
   }

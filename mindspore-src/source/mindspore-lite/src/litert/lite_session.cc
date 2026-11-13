@@ -47,11 +47,11 @@
 #ifdef SUPPORT_NPU
 #include "src/litert/delegate/npu/npu_delegate.h"
 #endif
+#ifdef SUPPORT_FT78
+#include "src/litert/delegate/pnna/pnna_delegate.h"
+#endif
 #ifdef GPU_OPENCL
 #include "src/litert/kernel/opencl/opencl_subgraph.h"
-#endif
-#ifdef GPU_TENSORRT
-#include "src/litert/delegate/tensorrt/tensorrt_delegate.h"
 #endif
 #ifdef SUPPORT_NNAPI
 #include "src/litert/delegate/nnapi/nnapi_delegate.h"
@@ -147,8 +147,8 @@ void LiteSession::ConvertTensorsQuantParam(const schema::Tensor *src_tensor, lit
       }
       if (dst_tensor->data_type() == kNumberTypeInt8 && quant_arg.inited &&
           (quant_arg.zeroPoint < INT8_MIN || quant_arg.zeroPoint > INT8_MAX)) {
-        MS_LOG(ERROR) << "Invalid zeroPoint " << quant_arg.zeroPoint << " for int8 tensor, clamping to ["
-                      << INT8_MIN << ", " << INT8_MAX << "]";
+        MS_LOG(ERROR) << "Invalid zeroPoint " << quant_arg.zeroPoint << " for int8 tensor, clamping to [" << INT8_MIN
+                      << ", " << INT8_MAX << "]";
         quant_arg.zeroPoint = std::max(INT8_MIN, std::min(INT8_MAX, quant_arg.zeroPoint));
       }
       dst_tensor->AddQuantParam(quant_arg);
@@ -556,7 +556,7 @@ void LiteSession::MarkSharedWeight(const std::vector<kernel::KernelExec *> &kern
   for (auto *kernel : kernels) {
     MS_ASSERT(kernel != nullptr);
     if (kernel->subgraph_type() == kernel::kNotSubGraph) {
-      if (IsPackedOp(static_cast<int>(kernel::SchemaType(kernel->type())))) {
+      if (IsPackedOp(static_cast<int>(kernel::SchemaType(kernel->type()))) && kernel->desc().arch != kernel::kDSP) {
         continue;
       }
     } else {
@@ -654,6 +654,7 @@ int LiteSession::CompileGraph(Model *model) {
     this->context_->set_infer_checker(InferCheckerAll);
   }
   is_running_.store(false);
+  MS_LOG(INFO) << "CompileGraph for current model success.";
   return RET_OK;
 }
 
@@ -811,6 +812,7 @@ int LiteSession::PrepareKernels(const Model *model) {
         MS_LOG(ERROR) << "Prepare kernel " << kernel->name() << " failed: " << ret;
         return ret;
       }
+      MS_LOG(INFO) << "Set Allocator For Delegate Kernels success.";
     }
 
     if (!is_train_session_ && kernel->desc().arch != kernel::kDelegate && kernel->desc().arch != kernel::kGPU) {
@@ -1130,6 +1132,18 @@ int LiteSession::CreateCoreMLDelegate() {
   return RET_OK;
 }
 
+int LiteSession::CreatePNNADelegate() {
+#ifdef SUPPORT_FT78
+  delegate_ = std::make_shared<PNNADelegate>();
+  if (delegate_ == nullptr) {
+    MS_LOG(ERROR) << "New delegate_ failed";
+    return RET_ERROR;
+  }
+  this->context_->delegate = delegate_;
+#endif
+  return RET_OK;
+}
+
 int LiteSession::InitDelegate() {
 #ifndef DELEGATE_CLIP
   int ret = RET_OK;
@@ -1143,6 +1157,9 @@ int LiteSession::InitDelegate() {
         break;
       case kCoreML:
         ret = CreateCoreMLDelegate();
+        break;
+      case kPNNA:
+        ret = CreatePNNADelegate();
         break;
       default:
         MS_LOG(ERROR) << "Unsupported built-in delegate mode: " << context_->delegate_mode_;
@@ -1159,6 +1176,7 @@ int LiteSession::InitDelegate() {
   }
 
   if (ret != RET_OK) {
+    MS_LOG(ERROR) << "Create Delegate failed. ret info: " << ret;
     return ret;
   }
   if (delegate_ != nullptr) {
@@ -1221,6 +1239,13 @@ int LiteSession::Init(const std::shared_ptr<InnerContext> &context) {
   ret = InitGPURuntime();
   if (ret != RET_OK) {
     MS_LOG(ERROR) << "Init GPU runtime failed.";
+    is_running_.store(false);
+    return ret;
+  }
+
+  ret = InitDSPRuntime();
+  if (ret != RET_OK) {
+    MS_LOG(ERROR) << "Init DSP runtime failed.";
     is_running_.store(false);
     return ret;
   }
@@ -1290,6 +1315,10 @@ LiteSession::~LiteSession() {
 #ifdef GPU_OPENCL
   delete opencl_runtime_wrapper_;
   opencl_runtime_wrapper_ = nullptr;
+#endif
+#ifdef ENABLE_DSP
+  delete dsp_runtime_wrapper_;
+  dsp_runtime_wrapper_ = nullptr;
 #endif
   delete ms_context_;
   ms_context_ = nullptr;
@@ -1816,6 +1845,26 @@ int LiteSession::RuntimeAllocatorSetData() {
   return RET_OK;
 }
 
+int LiteSession::InitDSPRuntime() {
+#ifdef ENABLE_DSP
+  if (this->context_->IsDeviceTypeEnabled(DT_DSP)) {
+    dsp_runtime_wrapper_ = new (std::nothrow) dsp::DSPRuntimeInnerWrapper();
+    if (dsp_runtime_wrapper_ == nullptr) {
+      MS_LOG(ERROR) << "create DSPRuntimeInnerWrapper failed";
+      return RET_ERROR;
+    }
+    auto dsp_runtime = dsp_runtime_wrapper_->GetInstance();
+    if (dsp_runtime->Init() != RET_OK) {
+      this->context_->device_list_ = {{DT_CPU, {false, MID_CPU}}};
+      MS_LOG(WARNING) << "Init DSP runtime failed, change to CPU mode.";
+    } else {
+      MS_LOG(INFO) << "Init DSP runtime success.";
+    }
+  }
+#endif
+  return RET_OK;
+}
+
 int LiteSession::InitGPURuntime() {
   if (context_->IsDeviceTypeEnabled(DT_CPU)) {
     CpuBindMode cpu_bind_mode = context_->GetDeviceInfo(DT_CPU).cpu_device_info_.cpu_bind_mode_;
@@ -1911,8 +1960,7 @@ mindspore::ModelType lite::LiteSession::LoadModelByBuff(const char *model_buf, c
     return mindspore::ModelType::kUnknownType;
   }
 
-  flatbuffers::Verifier verify((const uint8_t *)model_buf, buf_size,
-                               FLATBUFFERS_MAX_DEPTH, FLATBUFFERS_MAX_TABLES);
+  flatbuffers::Verifier verify((const uint8_t *)model_buf, buf_size, FLATBUFFERS_MAX_DEPTH, FLATBUFFERS_MAX_TABLES);
   auto version_verify = lite::LiteModel::VersionVerify(&verify);
   if (version_verify != SCHEMA_INVALID) {
     MS_LOG(DEBUG) << "The kMindIR type model buffer is valid mslite model buffer";

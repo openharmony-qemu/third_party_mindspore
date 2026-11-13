@@ -26,9 +26,9 @@
 #include "utils/ms_context.h"
 #include "utils/ms_exception.h"
 #include "proto/topology.pb.h"
-#include "include/backend/distributed/ps/ps_context.h"
-#include "include/backend/distributed/rpc/tcp/constants.h"
-#include "include/backend/distributed/collective/collective_manager.h"
+#include "include/cluster/topology/ps_context.h"
+#include "cluster/rpc/tcp/constants.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 #include "utils/convert_utils_base.h"
 #include "utils/file_utils.h"
 
@@ -55,7 +55,7 @@ bool MetaServerNode::Initialize() {
   // Init metadata for the cluster.
   SetMetaData();
 
-  MS_LOG(DEBUG) << "Begin to Initialize TcpNodeBase.";
+  MS_LOG(WARNING) << "Begin to Initialize MetaServerNode.";
   if (address_id_.empty()) {
     MS_LOG(DEBUG) << "MetaServerNode address_id_ is None.";
     // Init the address of meta server node.
@@ -74,6 +74,7 @@ bool MetaServerNode::Initialize() {
 
   // Init the thread for monitoring the state of the cluster topo.
   topo_monitor_ = std::thread(&MetaServerNode::UpdateTopoState, this);
+  MS_LOG(WARNING) << "Finish to Initialize MetaServerNode.";
   return true;
 }
 
@@ -201,6 +202,7 @@ MessageBase *const MetaServerNode::ProcessRegister(MessageBase *const message) {
   const auto &host_ip = registration.host_ip();
   const auto &role = registration.role();
   const auto &device_id = registration.device_id();
+  const auto &allocated_rank_id = registration.allocated_rank_id();
   std::unique_lock<std::shared_mutex> lock(nodes_mutex_);
   if (nodes_.find(node_id) == nodes_.end()) {
     uint32_t rank_id = 0;
@@ -209,7 +211,10 @@ MessageBase *const MetaServerNode::ProcessRegister(MessageBase *const message) {
       rank_id = static_cast<uint32_t>(std::atoi(node_id.c_str()));
     }
     if (role != kEnvRoleOfClient) {
-      if (!common::IsStrNumeric(node_id)) {
+      if (!allocated_rank_id.empty()) {
+        rank_id = static_cast<uint32_t>(std::atoi(allocated_rank_id.c_str()));
+        MS_LOG(INFO) << "Re-Register rank_id " << rank_id;
+      } else if (!common::IsStrNumeric(node_id)) {
         rank_id = AllocateRankId(role);
       }
 

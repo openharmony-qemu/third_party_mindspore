@@ -18,25 +18,19 @@
 #define MINDSPORE_LITE_TOOLS_CONVERTER_MICRO_CODER_OPCODERS_NNACL_FP32_TILE_FP32_CODER_H_
 
 #include <vector>
-#include "coder/opcoders/op_coder.h"
-#include "nnacl_c/base/tile_base.h"
+#include "coder/opcoders/base/tile_base_coder.h"
 
 namespace mindspore::lite::micro::nnacl {
-class TileFP32Coder final : public OperatorCoder {
+class TileFP32Coder final : public TileBaseCoder {
  public:
   TileFP32Coder(const std::vector<Tensor *> &in_tensors, const std::vector<Tensor *> &out_tensors,
                 const LiteGraph::Node *node, size_t node_index, Target target)
-      : OperatorCoder(in_tensors, out_tensors, node, node_index, target) {}
+      : TileBaseCoder(in_tensors, out_tensors, node, node_index, target) {}
   ~TileFP32Coder() override = default;
 
   int Prepare(CoderContext *const context) override;
 
   int DoCode(CoderContext *const context) override;
-
- private:
-  void ComputeStrides(const int *shape, int *strides, int ndim) const;
-  int Resize();
-  TileStruct tile_struct_;
 };
 }  // namespace mindspore::lite::micro::nnacl
 #endif  // MINDSPORE_LITE_TOOLS_CONVERTER_MICRO_CODER_OPCODERS_NNACL_FP32_TILE_FP32_CODER_H_

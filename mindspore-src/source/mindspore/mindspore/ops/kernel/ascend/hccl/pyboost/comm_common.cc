@@ -15,22 +15,25 @@
  */
 
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "include/backend/distributed/collective/collective_manager.h"
-#include "include/backend/debug/execute_order_tracker/execute_order_tracker.h"
+#include <memory>
+#include <string>
+#include <vector>
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
+#include "primitive/framework_ops.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
+#include "include/backend/common/exec_order/execute_order_tracker.h"
 #include "include/backend/common/ms_device_shape_transfer.h"
 #include "plugin/ascend/res_manager/collective/ascend_collective_comm_lib.h"
 #include "plugin/ascend/res_manager/stream_manager/ascend_stream_manager.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_rt_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/symbol_utils.h"
-#include "mindspore/ccsrc/pyboost/comm_utils.h"
-#include "runtime/pipeline/pipeline.h"
-#include "include/backend/debug/execute_order_tracker/kernel_cache.h"
+#include "include/pynative/utils/pyboost/comm_utils.h"
+#include "include/runtime/pipeline/pipeline.h"
+#include "include/backend/common/exec_order/kernel_cache.h"
 #include "include/runtime/utils/runtime_conf/runtime_conf.h"
 #include "include/runtime/utils/runtime_conf/runtime_env.h"
 #include "utils/ms_utils.h"
-#include "tools/silent_detect/silent_check/silent_check.h"
+#include "kernel/ascend/aclnn/pyboost_impl/aclnn_utils.h"
 
 namespace mindspore {
 namespace kernel {
@@ -74,43 +77,17 @@ void CommonCommRunTask(const std::function<void(void)> &run_func) {
   }
 }
 
-void CommonCommAscendFunc(const std::shared_ptr<OpRunner> &op, const TensorPtr &input_tensor, const StringImmPtr &group,
-                          const std::function<void(const HcclComm &, void *)> &launch_func,
-                          const std::function<void(const DeviceEventPtr &, size_t)> &post_func, int64_t rank) {
-  const auto &op_name = op->primitive()->name();
-  MS_LOG(DEBUG) << "Run device task " << op_name << " end";
-
-  const auto &group_str = GetValue<std::string>(group);
-  // Before calling each hccl operator, we need to wait for communicator to be initialized.
-  distributed::collective::CollectiveManager::instance()->WaitCommInitDone(group_str);
-  const auto &hccl_comm = device::ascend::AscendCollectiveCommLib::GetInstance().GetHcomByGroup(group_str);
-  auto checker = silentcheck::SilentCheckerBase::GetInstance();
-  if (checker != nullptr) {
-    MS_VLOG(VL_ASCEND_SILENT_CHECK) << "Run device task " << op_name << " with group " << group_str;
-    checker->DoSilentCheck(op_name, group_str, input_tensor);
-  }
-
-  auto comm_handle = op->comm_handle();
-  auto device_context = op->device_context();
+namespace {
+void DispatchCommLaunchTask(const std::shared_ptr<OpRunner> &op, const HcclComm &hccl_comm, size_t comm_stream_id,
+                            const std::function<void(const HcclComm &, void *)> &launch_func,
+                            const std::string &group_str, const TensorPtr &avg_div_tensor) {
   static auto sync = runtime::RuntimeConf::GetInstance()->launch_blocking();
+  const auto &op_name = op->primitive()->name();
+  const auto &comm_handle = op->comm_handle();
+  const auto *device_context = op->device_context();
+  const auto op_stream_id = op->stream_id();
 
-  // Need to bind context if the comm_op is the first op launched in this thread.
-  device_context->device_res_manager_->BindDeviceToCurrentThread(false);
-
-  size_t comm_stream_id = 0;
-  if (runtime::IsEnableRuntimeConfig(runtime::kRuntimeMultiStream)) {
-    // multi_stream:true, all communication op use the same communication stream
-    comm_stream_id = device_context->device_res_manager_->GetCommunicationStreamID();
-  } else if (runtime::IsDisableRuntimeConfig(runtime::kRuntimeMultiStream)) {
-    // multi_stream:false, all communication op use the same op stream
-    comm_stream_id = op->stream_id();
-  } else {
-    // Default scene, multi_stream:group, all communication op use the communication stream by group
-    comm_stream_id = device_context->device_res_manager_->GetCommunicationStreamIDByGroup(group_str);
-  }
-
-  auto func = [device_context, group_str, op_stream_id = op->stream_id(), comm_handle, hccl_comm, comm_stream_id,
-               op_name, launch_func]() {
+  auto func = [device_context, op_stream_id, hccl_comm, comm_stream_id, op_name, launch_func]() {
     runtime::ProfilerRecorder profiler(runtime::ProfilerModule::kPynative, runtime::ProfilerEvent::kPyNativeLaunchTask,
                                        op_name, false);
 
@@ -130,15 +107,58 @@ void CommonCommAscendFunc(const std::shared_ptr<OpRunner> &op, const TensorPtr &
         }
       }
     }
-    comm_handle->RecordEvent(comm_stream_id);
   };
+
+  if (MS_UNLIKELY(avg_div_tensor != nullptr)) {
+    runtime::OpExecutor::DispatchLaunchTask(func);
+    InplaceDivByGroupSize(device_context, comm_stream_id, avg_div_tensor, group_str);
+    runtime::OpExecutor::DispatchLaunchTask(
+      [comm_handle, comm_stream_id]() { comm_handle->RecordEvent(comm_stream_id); });
+  } else {
+    runtime::OpExecutor::DispatchLaunchTask([func, comm_handle, comm_stream_id]() {
+      func();
+      comm_handle->RecordEvent(comm_stream_id);
+    });
+  }
+}
+}  // namespace
+
+void CommonCommAscendFunc(const std::shared_ptr<OpRunner> &op, const TensorPtr &input_tensor, const StringImmPtr &group,
+                          const std::function<void(const HcclComm &, void *)> &launch_func,
+                          const std::function<void(const DeviceEventPtr &, size_t)> &post_func, int64_t rank,
+                          const TensorPtr &avg_div_tensor) {
+  const auto &op_name = op->primitive()->name();
+  MS_LOG(DEBUG) << "Run device task " << op_name << " end";
+
+  const auto &group_str = GetValue<std::string>(group);
+  // Before calling each hccl operator, we need to wait for communicator to be initialized.
+  distributed::collective::CollectiveManager::instance()->WaitCommInitDone(group_str);
+  const auto &hccl_comm = device::ascend::AscendCollectiveCommLib::GetInstance().GetHcomByGroup(group_str);
+  auto comm_handle = op->comm_handle();
+  auto device_context = op->device_context();
+  static auto sync = runtime::RuntimeConf::GetInstance()->launch_blocking();
+
+  // Need to bind context if the comm_op is the first op launched in this thread.
+  device_context->device_res_manager_->BindDeviceToCurrentThread(false);
+
+  size_t comm_stream_id = 0;
+  if (runtime::IsEnableRuntimeConfig(runtime::kRuntimeMultiStream)) {
+    // multi_stream:true, all communication op use the same communication stream
+    comm_stream_id = device_context->device_res_manager_->GetCommunicationStreamID();
+  } else if (runtime::IsDisableRuntimeConfig(runtime::kRuntimeMultiStream)) {
+    // multi_stream:false, all communication op use the same op stream
+    comm_stream_id = op->stream_id();
+  } else {
+    // Default scene, multi_stream:group, all communication op use the communication stream by group
+    comm_stream_id = device_context->device_res_manager_->GetCommunicationStreamIDByGroup(group_str);
+  }
 
   static bool dry_run = common::IsExecuteSimulation();
   if (MS_UNLIKELY(dry_run)) {
     SimuExecSetOutput(op->output(0), op->primitive()->name());
   }
 
-  runtime::OpExecutor::DispatchLaunchTask(func);
+  DispatchCommLaunchTask(op, hccl_comm, comm_stream_id, launch_func, group_str, avg_div_tensor);
 
   static runtime::KernelCache &cache = runtime::KernelCache::GetInstance();
   if (MS_UNLIKELY(cache.need_add)) {
@@ -156,6 +176,7 @@ void CommonCommAscendFunc(const std::shared_ptr<OpRunner> &op, const TensorPtr &
     // Default post function
     runtime::DeviceAddressUtils::ProcessCrossStreamAddressWithEvent(
       op->primitive()->name(), device_context, comm_stream_id, comm_handle->event(), input_tensor, op->output(0));
+    comm_handle->UpdateMemoryStreamId(input_tensor, op->output(0));
   }
   comm_handle->UpdateTaskId(comm_stream_id);
 
@@ -165,6 +186,13 @@ void CommonCommAscendFunc(const std::shared_ptr<OpRunner> &op, const TensorPtr &
     }
   }
   MS_LOG(DEBUG) << "Run device task " << op_name << " end";
+}
+
+void InplaceDivByGroupSize(const device::DeviceContext *device_context, size_t stream_id, const TensorPtr &tensor,
+                           const std::string &group_name) {
+  auto group_size = distributed::collective::CollectiveManager::instance()->GetGroupSize(group_name);
+  ScalarPtr other = std::make_shared<FP32Imm>(static_cast<float>(group_size));
+  LAUNCH_ACLNN(aclnnInplaceDivs, device_context, stream_id, tensor, other);
 }
 
 void *GetDevicePtrFromTensor(const std::string &op_name, const tensor::TensorPtr &tensor) {

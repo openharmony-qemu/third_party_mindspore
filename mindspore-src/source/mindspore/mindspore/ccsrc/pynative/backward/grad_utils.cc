@@ -18,46 +18,51 @@
 #define MINDSPORE_CCSRC_PIPELINE_PYNATIVE_GRAD_GRAD_UTILS_H_
 
 #include "pynative/backward/grad_utils.h"
-
+#include <string>
+#include <memory>
+#include <utility>
 #include <algorithm>
 #include <vector>
 
 #include "ir/tensor_new.h"
-#include "mindspore/ops/op_def/sparse_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/array_op_name.h"
-#include "frontend/operator/primitive_py.h"
+#include "primitive/sparse_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/framework_ops.h"
+#include "primitive/array_op_name.h"
+#include "include/frontend/operator/primitive_py.h"
 #include "pybind_api/gil_scoped_long_running.h"
 #include "pynative/backward/hook/hook_py.h"
 #include "utils/ms_context.h"
-#include "include/common/utils/utils.h"
+#include "include/utils/utils.h"
 #include "frontend/jit/ps/pipeline.h"
-#include "include/common/utils/convert_utils_py.h"
-#include "include/common/pynative/common_utils.h"
-#include "frontend/optimizer/fallback_rewriter.h"
+#include "include/utils/convert_utils_py.h"
+#include "include/utils/pynative/common_utils.h"
+#include "include/frontend/jit/ps/pass_interface.h"
+#include "include/frontend/jit/ps/action_interface.h"
+#include "include/frontend/jit/ps/resource_interface.h"
+#include "include/frontend/optimizer/environ_conversion.h"
+#include "include/frontend/optimizer/fallback_rewriter_opt.h"
 #include "pynative/backward/jit_grad/jit_grad.h"
-#include "frontend/optimizer/environ_conversion.h"
-#include "mindspore/ops/op_def/sequence_op_name.h"
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
-#include "include/common/pynative/abstract_converter.h"
-#include "mindspore/ccsrc/pyboost/auto_generate/clone.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
-#include "pynative/utils/pynative_utils.h"
-#include "mindspore/ccsrc/pyboost/functions/auto_generate/functions.h"
-#include "mindspore/ccsrc/pyboost/functions/auto_grad_guard.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_o.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_z.h"
-#include "frontend/expander/bprop/bprop.h"
+#include "primitive/sequence_op_name.h"
+#include "primitive/structure_ops.h"
+#include "primitive/other_ops.h"
+#include "include/utils/pynative/abstract_converter.h"
+#include "include/pynative/utils/pyboost/auto_generate/clone.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pynative_utils.h"
+#include "mindspore/ccsrc/include/pynative/utils/pyboost/functions/auto_generate/functions.h"
+#include "include/pynative/utils/pyboost/functions/auto_grad_guard.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_o.h"
+#include "primitive/auto_generate/gen_ops_primitive_z.h"
 #include "pynative/backward/op_grad/func_grad.h"
-#include "mindspore/ccsrc/frontend/optimizer/optimizer.h"
-#include "mindspore/ccsrc/frontend/jit/ps/pass.h"
-#include "mindspore/ccsrc/frontend/optimizer/ad/grad.h"
-#include "mindspore/ccsrc/pyboost/grad_functions/pyboost_grad_functions.h"
+#include "mindspore/ccsrc/include/frontend/optimizer/optimizer.h"
+#include "include/frontend/optimizer/ad/grad_interface.h"
+#include "include/pynative/utils/pyboost/grad_functions/pyboost_grad_functions.h"
 #include "utils/device_manager_conf.h"
 #include "ir/func_graph_flag.h"
+#include "pynative/backward/op_grad/auto_generate/pyboost_native_grad_functions.h"
+#include "include/runtime/utils/dispatch/dispatch_env.h"
 
 namespace mindspore {
 namespace pynative {
@@ -172,59 +177,6 @@ InputType SetValueGradInfoForTensor(const ValuePtr &value, InputType grad_type) 
   return grad_type;
 }
 }  // namespace
-
-bool TensorMeta::IsBroadcastTo(const ShapeVector &expand_shape) const {
-  size_t rank = shape_.size();
-  size_t target_rank = expand_shape.size();
-  if (rank > target_rank) {
-    return false;
-  }
-  for (size_t i = 0; i < rank; ++i) {
-    const auto &axis_size = shape_[rank - i - 1];
-    const auto &target_axis_size = expand_shape[target_rank - i - 1];
-    if (axis_size != target_axis_size && axis_size != 1) {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool TensorMeta::IsSameShape(const ShapeVector &shape) const { return shape_ == shape; }
-
-tensor::TensorPtr TensorMeta::ReduceGrad(const tensor::TensorPtr &grad) const {
-  kernel::pyboost::OpStatus status{false, DeviceManagerConf::GetInstance()->device_type()};
-  kernel::pyboost::OpRunStatus::Get().set_run_info(std::move(status));
-  auto src_size = shape_.size();
-  auto grad_size = grad->shape().size();
-  auto keep_axis = std::make_shared<BoolImm>(false);
-  std::vector<ValuePtr> reduce_axis;
-  reduce_axis.reserve(grad_size);
-  if (src_size == 0) {
-    std::vector<ValuePtr> axes;
-    return kernel::pyboost::sum_ext(grad, std::make_shared<ValueTuple>(axes), keep_axis, std::nullopt);
-  }
-  size_t expanded_axis = grad_size - src_size;
-  for (size_t i = 0; i < expanded_axis; ++i) {
-    (void)reduce_axis.emplace_back(std::make_shared<Int64Imm>(i));
-  }
-  for (size_t i = expanded_axis; i < grad_size; ++i) {
-    if (shape()[i] != grad->shape()[i] && shape()[i] == 1) {
-      (void)reduce_axis.emplace_back(std::make_shared<Int64Imm>(i));
-    }
-  }
-  return kernel::pyboost::sum_ext(grad, std::make_shared<ValueTuple>(reduce_axis), keep_axis, std::nullopt);
-}
-
-tensor::TensorPtr TensorMeta::Cast(const tensor::TensorPtr &grad) const {
-  if (grad->data_type() != dtype_->type_id()) {
-    MS_LOG(DEBUG) << "grad dtype is not same as input, try to cast dtype";
-
-    kernel::pyboost::OpStatus status{false, DeviceManagerConf::GetInstance()->device_type()};
-    kernel::pyboost::OpRunStatus::Get().set_run_info(std::move(status));
-    return kernel::pyboost::cast(grad, std::make_shared<Int64Imm>(static_cast<int64_t>(dtype_->type_id())));
-  }
-  return grad;
-}
 
 InputType AutoGradUtil::SetValueGradInfo(const ValuePtr &value, InputType grad_type) {
   MS_EXCEPTION_IF_NULL(value);
@@ -381,27 +333,6 @@ void AutoGradUtil::BuildViewAutoGradMeta(const tensor::TensorPtr &src_tensor, co
   }
 }
 
-void AutoGradUtil::SetInferOutputToGrad(const PyboostOpRunInfoPtr &op_run_info, const kernel::pyboost::OpPtr &op) {
-  if (op->output_value_simple_info() != nullptr) {
-    op_run_info->output_value_simple_info = op->output_value_simple_info();
-    op_run_info->output_value_simple_info->is_tuple_output_ = false;
-  }
-}
-
-void AutoGradUtil::SetInferOutputToGrad(const OpGradInfoPtr &op_grad_info, const kernel::pyboost::OpPtr &op) {
-  if (op->output_value_simple_info() != nullptr) {
-    op_grad_info->output_value_simple_info = op->output_value_simple_info();
-    op_grad_info->output_value_simple_info->is_tuple_output_ = false;
-  }
-}
-
-void AutoGradUtil::SetInferMultiOutputToGrad(const OpGradInfoPtr &op_grad_info, const kernel::pyboost::OpPtr &op) {
-  if (op->output_value_simple_info() != nullptr) {
-    op_grad_info->output_value_simple_info = op->output_value_simple_info();
-    op_grad_info->output_value_simple_info->is_tuple_output_ = true;
-  }
-}
-
 ValuePtr AutoGradUtil::MakeOutput(bool requires_grad, const kernel::pyboost::OpPtr &op,
                                   const tensor::TensorPtr &base_view) {
   return MakeOutput(requires_grad, op->outputs()[0], base_view);
@@ -531,6 +462,10 @@ ValuePtr AutoGradUtil::BuildSpecialValueGrad(const ValuePtr &value, const tensor
   }
   if (value->isa<tensor::Tensor>()) {
     const auto tensor = value->cast<tensor::TensorPtr>();
+    if (EnableDispatch()) {
+      NativeFunc::set_device_target(tensor->device_type());
+      MS_LOG(DEBUG) << "[Dispatch]Change device target to " << device::GetDeviceNameByType(tensor->device_type());
+    }
     return (type == SpecialType::kZerosLikeType ? func_builder->Zeros(tensor) : func_builder->Ones(tensor));
   }
   if (value->isa<ValueSequence>()) {
@@ -623,6 +558,7 @@ CallBackFn AutoGradUtil::CreateGraphCallBack(const FuncGraphPtr &call_graph, con
           g->set_flag(kFlagJitCallGraph, false);
         }
       }
+      pipeline::JitCompilingScope jit_compiling_scope;
       (void)TaskEmitAction(resource);
       (void)ExecuteAction(resource);
       resource->SetResult(kNeedCompile, false);
@@ -767,19 +703,17 @@ void AutoGradUtil::CacheOutputAbstract(const ValuePtr &v, const abstract::Abstra
   }
 }
 
-void AutoGradUtil::CheckAndCloneInplaceInput(const kernel::pyboost::OpPtr &inplace_op, const PrimitivePtr &prim,
-                                             device::DeviceType device_target, ValuePtrList &&inputs) {
+TensorPtr AutoGradUtil::CheckAndCloneInplaceInput(const PrimitivePtr &prim, ValuePtrList &&inputs) {
   auto input_tensor = inputs[0]->cast<tensor::TensorPtr>();
   MS_EXCEPTION_IF_NULL(input_tensor);
   ValuePtr val = nullptr;
   if (!kernel::pyboost::OpRunStatus::Get().RequireGrad() ||
       !BpropExpander::IsCloneInplaceInput(BpropCallback(prim, &inputs, &val))) {
-    return;
+    return nullptr;
   }
   MS_LOG(DEBUG) << "Begin clone src value for op " << prim->name();
-  kernel::pyboost::OpRunStatus::Get().set_run_info(kernel::pyboost::OpStatus(true, device_target));
   auto output = kernel::pyboost::clone(input_tensor);
-  inplace_op->set_clone_tensor(output);
+  return output;
 }
 
 ValuePtr AutoGradUtil::ShallowCopyAndDetach(const ValuePtr &value) {
@@ -816,6 +750,88 @@ TensorPtr AutoGradUtil::Clone(const TensorPtr &input) {
   kernel::pyboost::OpStatus status{false, DeviceManagerConf::GetInstance()->device_type()};
   kernel::pyboost::OpRunStatus::Get().set_run_info(std::move(status));
   return kernel::pyboost::clone(input);
+}
+
+std::vector<autograd::TensorMeta> AutoGradUtil::GenerateInputsMeta(const std::vector<autograd::Edge> &inputs) {
+  std::vector<autograd::TensorMeta> inputs_meta;
+  inputs_meta.reserve(inputs.size());
+  for (const auto &input : inputs) {
+    if (!input.is_defined()) {
+      (void)inputs_meta.emplace_back();
+      continue;
+    }
+    MS_EXCEPTION_IF_CHECK_FAIL(input.input_index < input.grad_node->mutable_metadata().size(),
+                               "index should less than metadata size!");
+    (void)inputs_meta.emplace_back(input.grad_node->mutable_metadata()[input.input_index]);
+  }
+  return inputs_meta;
+}
+
+ValuePtrList AutoGradUtil::AutoCastAndReduce(const ValuePtrList &gradients,
+                                             const std::vector<autograd::TensorMeta> &inputs_meta) {
+  ValuePtrList grads;
+  grads.reserve(gradients.size());
+  if (gradients.size() < inputs_meta.size()) {
+    MS_LOG(EXCEPTION) << "Grad size should lager than forward inputs, but got " << gradients.size() << " vs "
+                      << inputs_meta.size();
+  }
+  for (size_t i = 0; i < inputs_meta.size(); ++i) {
+    const auto &input_info = inputs_meta[i];
+    if (input_info.is_default() || gradients[i]->isa<None>()) {
+      (void)grads.emplace_back(gradients[i]);
+      continue;
+    }
+    MS_EXCEPTION_IF_NULL(gradients[i]);
+    auto grad_tensor = gradients[i]->cast<tensor::TensorPtr>();
+    MS_EXCEPTION_IF_NULL(grad_tensor);
+    if (input_info.IsSameShape(grad_tensor->shape())) {
+      (void)grads.emplace_back(Cast(grad_tensor, input_info.dtype()));
+      continue;
+    }
+    if (!input_info.IsBroadcastTo(grad_tensor->shape())) {
+      MS_LOG(EXCEPTION)
+        << "For grad interface or custom function, grad tensor should be broadcast to expected shape, but got "
+        << grad_tensor->shape() << " vs " << input_info.shape();
+    }
+    grad_tensor = Cast(ReduceGrad(grad_tensor, input_info.shape()), input_info.dtype());
+    (void)grads.emplace_back(grad_tensor);
+  }
+  return grads;
+}
+
+tensor::TensorPtr AutoGradUtil::ReduceGrad(const tensor::TensorPtr &grad, const std::vector<int64_t> &reduce_shape) {
+  kernel::pyboost::OpStatus status{false, DeviceManagerConf::GetInstance()->device_type()};
+  kernel::pyboost::OpRunStatus::Get().set_run_info(std::move(status));
+  auto src_size = reduce_shape.size();
+  auto grad_size = grad->shape().size();
+  auto keep_axis = std::make_shared<BoolImm>(false);
+  std::vector<ValuePtr> reduce_axis;
+  reduce_axis.reserve(grad_size);
+  if (src_size == 0) {
+    std::vector<ValuePtr> axes;
+    return kernel::pyboost::sum_ext(grad, std::make_shared<ValueTuple>(axes), keep_axis, std::nullopt);
+  }
+  size_t expanded_axis = grad_size - src_size;
+  for (size_t i = 0; i < expanded_axis; ++i) {
+    (void)reduce_axis.emplace_back(std::make_shared<Int64Imm>(i));
+  }
+  for (size_t i = expanded_axis; i < grad_size; ++i) {
+    if (grad->shape()[i] != 1 && reduce_shape[i - expanded_axis] == 1) {
+      (void)reduce_axis.emplace_back(std::make_shared<Int64Imm>(i));
+    }
+  }
+  return kernel::pyboost::sum_ext(grad, std::make_shared<ValueTuple>(reduce_axis), keep_axis, std::nullopt);
+}
+
+tensor::TensorPtr AutoGradUtil::Cast(const tensor::TensorPtr &grad, const TypePtr &cast_dtype) {
+  if (grad->data_type() != cast_dtype->type_id()) {
+    MS_LOG(DEBUG) << "grad dtype is not same as input, try to cast dtype";
+
+    kernel::pyboost::OpStatus status{false, DeviceManagerConf::GetInstance()->device_type()};
+    kernel::pyboost::OpRunStatus::Get().set_run_info(std::move(status));
+    return kernel::pyboost::cast(grad, std::make_shared<Int64Imm>(static_cast<int64_t>(cast_dtype->type_id())));
+  }
+  return grad;
 }
 
 bool BpropCallback::IsNotRequiresGrad(size_t index) const {

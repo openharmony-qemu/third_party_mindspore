@@ -2,7 +2,7 @@
 /build/
 output/
 .idea/
-
+.claude/settings.local.json
 ## third_party
 third_party/proto/caffe/caffe.proto
 third_party/proto/onnx/onnx.proto
@@ -19,6 +19,11 @@ third_party/proto/tensorflow/types.proto
 third_party/proto/tensorflow/versions.proto
 
 # IDE
-mindspore-lite/_deps/
-mindspore-lite/_ms_patch/
-mindspore-lite/cmake-build-debug/
+.vscode/
+.trae
+
+# Source inputs shipped with Lite 2.10.0
+!mindspore-lite/examples/train_lenet_cpp/Makefile
+!mindspore-lite/examples/train_lenet_cpp/scripts/batch_of32.dat
+!mindspore-lite/examples/transfer_learning/Makefile
+!mindspore-lite/test/ut/tools/converter/registry/test_data/tf_add.pb

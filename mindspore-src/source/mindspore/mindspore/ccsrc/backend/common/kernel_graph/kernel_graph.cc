@@ -13,37 +13,37 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "include/backend/kernel_graph.h"
+#include "include/backend/common/kernel_graph/kernel_graph.h"
 #include <algorithm>
 #include <exception>
 #include <queue>
 #include <set>
 #include "abstract/ops/primitive_infer_map.h"
 #include "backend/common/kernel_graph/exec_order_builder.h"
-#include "include/backend/anf_runtime_algorithm.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
 #include "include/runtime/hardware_abstract/kernel_base/kernel_info.h"
-#include "include/common/utils/anfalgo.h"
-#include "include/common/utils/convert_utils.h"
-#include "include/common/utils/utils.h"
+#include "include/utils/anfalgo.h"
+#include "utils/convert_utils.h"
+#include "include/utils/utils.h"
 #include "include/runtime/hardware_abstract/kernel_base/common_utils.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
 #include "include/runtime/hardware_abstract/kernel_base/kernel_build_info.h"
-#include "mindspore/ops/op_def/array_ops.h"
+#include "primitive/array_ops.h"
 #include "ops/op_def.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/nn_optimizer_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
+#include "primitive/framework_ops.h"
+#include "primitive/nn_optimizer_ops.h"
+#include "primitive/other_ops.h"
+#include "primitive/sequence_ops.h"
 #include "utils/anf_utils.h"
 #include "utils/check_convert_utils.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_i.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_i.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 
 namespace mindspore {
 namespace session {
@@ -83,12 +83,9 @@ void SyncDeviceInfoToValueNode(const ValueNodePtr &value_node, std::vector<std::
     device_types->clear();
     for (const auto &tensor : tensors) {
       MS_EXCEPTION_IF_NULL(tensor);
-      auto device_sync = tensor->device_address();
-      if (device_sync != nullptr) {
-        auto device_address = std::dynamic_pointer_cast<device::DeviceAddress>(device_sync);
-        MS_EXCEPTION_IF_NULL(device_address);
-        device_formats->emplace_back(device_address->format());
-        device_types->emplace_back(device_address->type_id());
+      if (tensor->device_address() != nullptr) {
+        device_formats->emplace_back(kernel::GetFormatFromEnumToStr(tensor->format()));
+        device_types->emplace_back(tensor->data_type());
         continue;
       }
       device_formats->emplace_back(kOpFormat_DEFAULT);
@@ -823,6 +820,17 @@ void KernelGraph::ReplaceRefPair(const AnfWithOutIndex &old_pair, const AnfWithO
     if (item.second == old_pair) {
       item.second = new_pair;
     }
+  }
+}
+
+void KernelGraph::ReplaceRefMapInput(const AnfWithOutIndex &ref_node_pair, const AnfWithOutIndex &new_input_pair) {
+  if (IsInRefOutputMap(ref_node_pair)) {
+    MS_LOG(DEBUG) << "Node: " << ref_node_pair.first->fullname_with_scope() << ", index:" << ref_node_pair.second
+                  << ". Old input: " << ref_out_in_map_[ref_node_pair].first->fullname_with_scope()
+                  << ", index:" << ref_out_in_map_[ref_node_pair].second
+                  << ". New input: " << new_input_pair.first->fullname_with_scope()
+                  << ", index:" << new_input_pair.second;
+    ref_out_in_map_[ref_node_pair] = new_input_pair;
   }
 }
 

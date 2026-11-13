@@ -71,7 +71,7 @@ class Optimizer(Cell):
     """
     Base class for updating parameters. Never use this class directly, but instantiate one of its subclasses instead.
 
-    Grouping parameters is supported. If parameters are grouped, different strategy of `learning_rate`, `weight_decay`
+    Grouping parameters is supported. If parameters are grouped, different strategies of `learning_rate`, `weight_decay`
     and `grad_centralization` can be applied to each group.
 
     Note:
@@ -151,7 +151,7 @@ class Optimizer(Cell):
         >>>
         >>> class MyMomentum(nn.Optimizer):
         ...     def __init__(self, params, learning_rate, momentum=0.9):
-        ...         super(MyMomentum, self).__init__(learning_rate, params)
+        ...         super().__init__(learning_rate, params)
         ...         self.moments = self.parameters.clone(prefix="moments", init="zeros")
         ...         self.momentum = momentum
         ...         self.opt = ops.ApplyMomentum()
@@ -195,7 +195,7 @@ class Optimizer(Cell):
     _support_parallel_optimizer = False
 
     def __init__(self, learning_rate, parameters, weight_decay=0.0, loss_scale=1.0):
-        super(Optimizer, self).__init__(auto_prefix=False)
+        super().__init__(auto_prefix=False)
         parameters = self._parameters_base_check(parameters, "parameters")
         self.param_rank = None
         self.optim_filter = None
@@ -247,8 +247,13 @@ class Optimizer(Cell):
         if self.is_group:
             self.parameters = ParameterTuple(self.group_params)
             self._parameters = self.parameters
-            decay_filter = lambda x: isinstance(x, Cell) or x > 0
-            dynamic_decay_filter = lambda x: isinstance(x, Cell)
+
+            def decay_filter(x):
+                return isinstance(x, Cell) or x > 0
+
+            def dynamic_decay_filter(x):
+                return isinstance(x, Cell)
+
             self.decay_flags = tuple(decay_filter(x) for x in self.group_weight_decay)
             self.dynamic_decay_flags = tuple(dynamic_decay_filter(x) for x in self.group_weight_decay)
             self.weight_decay = tuple(x if flag else Tensor(x, mstype.float32)
@@ -258,7 +263,10 @@ class Optimizer(Cell):
         else:
             self.parameters = ParameterTuple(parameters)
             self._parameters = self.parameters
-            decay_filter = lambda x: 'beta' not in x.name and 'gamma' not in x.name
+
+            def decay_filter(x):
+                return 'beta' not in x.name and 'gamma' not in x.name
+
             self.decay_flags = tuple(decay_filter(x) for x in self._parameters)
             self.dynamic_decay_flags = isinstance(weight_decay, Cell)
             self.exec_weight_decay = isinstance(weight_decay, Cell) or weight_decay > 0
@@ -320,7 +328,7 @@ class Optimizer(Cell):
         """
         Whether to make the gradients unique in optimizer. Generally, it is used in sparse networks. Set to True if the
         gradients of the optimizer are sparse, while set to False if the forward network has made the parameters unique,
-        that is, the gradients of the optimizer is no longer sparse.
+        that is, the gradients of the optimizer are no longer sparse.
         The default value is True when it is not set.
         """
         return self._unique
@@ -394,7 +402,7 @@ class Optimizer(Cell):
         on :class:`mindspore.nn.Optimizer` can also call this interface to apply weight decay.
 
         Args:
-            gradients (tuple[Tensor]):The gradients of network parameters, and have the same shape as the parameters.
+            gradients (tuple[Tensor]): The gradients of network parameters, and have the same shape as the parameters.
 
         Returns:
             tuple[Tensor], The gradients after weight decay.
@@ -505,8 +513,8 @@ class Optimizer(Cell):
             return learning_rate
 
         self.dynamic_lr = True
-        if isinstance(learning_rate, Iterable):
-            return Tensor(np.array(list(learning_rate)).astype(np.float32))
+        if isinstance(learning_rate, LearningRateSchedule):
+            return learning_rate
         if isinstance(learning_rate, Tensor):
             if learning_rate.ndim > 1:
                 raise ValueError(f"For 'Optimizer', if 'learning_rate' is Tensor type, then the dimension of it should "
@@ -518,8 +526,8 @@ class Optimizer(Cell):
                                "but got {}.".format(learning_rate.size))
             learning_rate = Tensor(learning_rate.asnumpy(), dtype=mstype.float32)
             return learning_rate
-        if isinstance(learning_rate, LearningRateSchedule):
-            return learning_rate
+        if isinstance(learning_rate, Iterable):
+            return Tensor(np.array(list(learning_rate)).astype(np.float32))
         raise TypeError("For 'Optimizer', the argument 'learning_rate' must be int, float, Tensor, Iterable or "
                         "LearningRateSchedule, but got {}.".format(type(learning_rate)))
 
@@ -600,6 +608,7 @@ class Optimizer(Cell):
         default_lr = self._build_single_lr(learning_rate, 'learning_rate')
 
         params_store = []
+        ordered_parameters = []
         for group_num, group_param in enumerate(parameters):
             if 'order_params' in group_param.keys():
                 ordered_parameters = group_param['order_params']
@@ -644,7 +653,7 @@ class Optimizer(Cell):
                 self.group_weight_decay.append(weight_decay_)
                 self.group_grad_centralization.append(grad_centralization_)
 
-        if self.is_group_params_ordered:
+        if self.is_group_params_ordered and ordered_parameters:
             self._order_and_adjust_group_params(ordered_parameters)
 
     def _order_and_adjust_group_params(self, ordered_parameters):
@@ -717,8 +726,8 @@ class Optimizer(Cell):
 
     def get_lr_parameter(self, param):
         """
-        When parameters is grouped and learning rate is different for each group, get the learning rate of the specified
-        `param`.
+        When parameters are grouped and learning rate is different for each group, get the learning rate of the
+        specified `param`.
 
         Args:
             param (Union[Parameter, list[Parameter]]): The `Parameter` or list of `Parameter`.
@@ -731,7 +740,7 @@ class Optimizer(Cell):
         Examples:
             >>> from mindspore import nn
             >>> # Define the network structure of LeNet5. Refer to
-            >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+            >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
             >>> net = LeNet5()
             >>> conv_params = list(filter(lambda x: 'conv' in x.name, net.trainable_params()))
             >>> no_conv_params = list(filter(lambda x: 'conv' not in x.name, net.trainable_params()))
@@ -777,7 +786,7 @@ class Optimizer(Cell):
         Determine whether the learning rate or weight decay is dynamic.
 
         Returns:
-             bool, represents the learning rate or weight decay is dynamic or not.
+            bool, represents the learning rate or weight decay is dynamic or not.
         """
         return self.dynamic_lr or self.dynamic_weight_decay
 
@@ -802,8 +811,8 @@ class Optimizer(Cell):
         Apply Broadcast operations in the sequential order of parameter groups.
 
         Args:
-            optim_result(bool): The results of updating parameters. This input is used to ensure that the parameters are
-              updated before they are broadcast.
+            optim_result (bool): The results of updating parameters. This input is used to ensure that the parameters
+              are updated before they are broadcast.
         Returns:
              The broadcast parameters.
         """
@@ -943,7 +952,7 @@ class _ConvertToCell(LearningRateSchedule):
     """Inner api, convert learning rate of scalar to LearningRateSchedule."""
 
     def __init__(self, learning_rate):
-        super(_ConvertToCell, self).__init__()
+        super().__init__()
         if not isinstance(learning_rate, Parameter):
             raise TypeError("For 'Optimizer', the argument 'learning_rate' must be Parameter, "
                             "but got {}.".format(type(learning_rate)))
@@ -957,7 +966,7 @@ class _IteratorLearningRate(LearningRateSchedule):
     """Inner api, convert learning rate of Tensor(list) to LearningRateSchedule."""
 
     def __init__(self, learning_rate, name):
-        super(_IteratorLearningRate, self).__init__()
+        super().__init__()
         if isinstance(learning_rate, Tensor):
             if learning_rate.ndim != 1:
                 raise ValueError(f"For 'Optimizer', the dimension of the argument 'learning_rate' should "
@@ -977,7 +986,7 @@ class _WrappedWeightDecay(Cell):
     """Inner api, a combination of dynamic or non-dynamic weight decay"""
 
     def __init__(self, weight_decay, loss_scale=1.0):
-        super(_WrappedWeightDecay, self).__init__()
+        super().__init__()
         self.weight_decay = weight_decay
         self.loss_scale = Tensor(loss_scale, mstype.float32)
 

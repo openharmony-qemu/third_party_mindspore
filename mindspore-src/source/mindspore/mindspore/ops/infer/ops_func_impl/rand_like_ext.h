@@ -21,7 +21,7 @@
 #include <set>
 #include "infer/ops_func_impl/eltwise_op.h"
 #include "mindapi/base/macros.h"
-#include "mindspore/ops/op_def/op_name.h"
+#include "primitive/op_name.h"
 
 namespace mindspore::ops {
 class OPS_API RandLikeExtFuncImpl : public OpFuncImpl {
@@ -35,6 +35,7 @@ class OPS_API RandLikeExtFuncImpl : public OpFuncImpl {
 
  protected:
   size_t dtype_idx_{3};
+  size_t device_idx_{4};
 };
 }  // namespace mindspore::ops
 #endif  // MINDSPORE_CORE_OPS_OP_FUNC_IMPL_RAND_LIKE_EXT_H

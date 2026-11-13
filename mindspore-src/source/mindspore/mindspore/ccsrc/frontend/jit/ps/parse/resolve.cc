@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2025 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,37 +24,39 @@
 #include <algorithm>
 #include <unordered_map>
 
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
+#include "primitive/structure_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/framework_ops.h"
 #include "ir/param_info.h"
 #include "ir/value.h"
 #include "ir/map_tensor.h"
 #include "ir/func_graph_cloner.h"
+#include "ir/func_graph_flag.h"
 #include "frontend/jit/ps/action.h"
 #include "frontend/jit/ps/fallback.h"
 #include "frontend/jit/ps/parse/data_converter.h"
 #include "frontend/jit/ps/parse/parse.h"
-#include "include/common/utils/python_adapter.h"
-#include "include/common/utils/parallel_context.h"
-#include "utils/any.h"
+#include "frontend/jit/ps/static_analysis/parameter_forward_hook.h"
+#include "frontend/jit/ps/static_analysis/stack_frame.h"
 #include "frontend/operator/ops.h"
 #include "frontend/optimizer/irpass.h"
 #include "frontend/optimizer/irpass/symbol_resolver.h"
-#include "include/common/fallback.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_dump_utils.h"
+#include "include/utils/ir_dump/anf_dump_utils_interface.h"
+#include "include/utils/parallel_context.h"
+#include "include/utils/pipeline/fallback.h"
+#include "include/utils/pynative/variable.h"
+#include "include/utils/python_adapter.h"
+#include "include/utils/tensor_py.h"
+#include "include/utils/tensor_py_wrapper.h"
+#include "utils/any.h"
 #include "utils/log_adapter.h"
 #include "utils/trace_info.h"
-#include "include/common/utils/tensor_py.h"
-#include "include/common/utils/tensor_py_wrapper.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
-#include "mindspore/ccsrc/include/common/pynative/variable.h"
-#include "ir/func_graph_flag.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 
 namespace mindspore {
 namespace parse {
@@ -438,6 +440,47 @@ AnfNodePtr Resolver::ConvertObjectToNode(const AnfNodePtr &origin_node, const py
   return output;
 }
 
+namespace {
+void ManageFuncGraphsInCNodeInner(const FuncGraphManagerPtr &manager, const AnfNodePtr &node,
+                                  std::set<AnfNodePtr> &visited) {
+  if (!node->isa<CNode>()) {
+    return;
+  }
+
+  auto res = visited.insert(node);
+  if (!res.second) {
+    return;
+  }
+
+  const auto &cnode = node->cast<CNodePtr>();
+  for (const auto &input : cnode->inputs()) {
+    if (input->isa<CNode>()) {
+      ManageFuncGraphsInCNodeInner(manager, input, visited);
+      continue;
+    }
+
+    if (!IsValueNode<FuncGraph>(input)) {
+      continue;
+    }
+
+    auto fg = GetValueNode<FuncGraphPtr>(input);
+    manager->AddFuncGraph(fg);
+    (void)TopoSort(fg->get_return(), SuccDeeperSimple, [&manager](const AnfNodePtr &n) {
+      auto fn = GetValueNode<FuncGraphPtr>(n);
+      if (fn != nullptr && fn->manager() == nullptr) {
+        manager->AddFuncGraph(fn);
+      }
+      return mindspore::IncludeType::FOLLOW;
+    });
+  }
+}
+
+void ManageFuncGraphsInCNode(const FuncGraphManagerPtr &manager, const AnfNodePtr &node) {
+  std::set<AnfNodePtr> visited;
+  return ManageFuncGraphsInCNodeInner(manager, node, visited);
+}
+}  // namespace
+
 // Resolve the python obj, and if the resolved node is valuenode with graphs, add the graphs to manager.
 AnfNodePtr Resolver::ResolveObjectAndAddToManager(const FuncGraphManagerPtr &manager, const py::object &obj,
                                                   const AnfNodePtr &node) {
@@ -466,6 +509,8 @@ AnfNodePtr Resolver::ResolveObjectAndAddToManager(const FuncGraphManagerPtr &man
     }
     manager->AddFuncGraph(new_fg);
   }
+
+  ManageFuncGraphsInCNode(manager, resolved_node);
 
   // If the constant node is constant of vector of graph, add graph to manager.
   auto new_node = HandleConstValueNode(resolved_node, node->func_graph(), manager);
@@ -524,7 +569,7 @@ bool Resolver::ResolveObjectToNode(const AnfNodePtr &origin_node, const py::obje
     return true;
   }
   if (IsParameterObject(obj)) {
-    auto param = ResolveParameterObj(func_graph, obj);
+    auto param = ResolveParameterObj(func_graph, obj, origin_node);
     if (param == nullptr) {
       MS_LOG(ERROR) << "Resolve parameter object failed, got nullptr";
       return false;
@@ -657,6 +702,21 @@ FuncGraphPtr ResolveCellHook(const py::object &obj, const std::string &hook_dict
   return hook_func;
 }
 
+FuncGraphPtr ResolveSaveTensorHook(const py::object &obj, const std::string &hook_name) {
+  auto hook_obj = py::getattr(obj, hook_name.c_str(), py::none());
+  if (py::isinstance<py::none>(hook_obj)) {
+    return nullptr;
+  }
+
+  if (!py::isinstance<py::function>(hook_obj)) {
+    MS_EXCEPTION(TypeError) << "The attribute '" << hook_name << "' from '" << py::str(obj)
+                            << "' should be a function.";
+  }
+  auto hook_func = parse::ParsePythonCode(hook_obj);
+  MS_EXCEPTION_IF_NULL(hook_func);
+  return hook_func;
+}
+
 namespace {
 FuncGraphPtr MakeDummyForwardPreHook() {
   auto forward_pre_hook = std::make_shared<FuncGraph>();
@@ -783,6 +843,36 @@ void UnsetTraceTag(const py::object &obj) {
   }
 }
 
+void MarkDeferInlineForSavedTensorsHooks(const AnfNodePtr &resolved_node, const py::object &obj) {
+  MS_EXCEPTION_IF_NULL(resolved_node);
+  auto func_graph = GetValueNode<FuncGraphPtr>(resolved_node);
+  if (func_graph == nullptr) {
+    return;
+  }
+
+  auto mark_when_has_hook = [&func_graph, &obj](const char *py_attr_name) {
+    auto attr = py::getattr(obj, py_attr_name, py::none());
+    if (!attr.is_none()) {
+      func_graph->set_flag(FUNC_GRAPH_FLAG_DEFER_INLINE, true);
+      return;
+    }
+
+    py::module mod = python_adapter::GetPyModule(parse::PYTHON_MOD_PARSE_MODULE);
+    auto construct_obj = python_adapter::CallPyModFn(mod, parse::PYTHON_MOD_GET_ORIGINAL_CELL_CONSTRUCT, obj);
+    if (construct_obj.is_none()) {
+      return;
+    }
+    attr = py::getattr(construct_obj, py_attr_name, py::none());
+    if (attr.is_none()) {
+      return;
+    }
+    func_graph->set_flag(FUNC_GRAPH_FLAG_DEFER_INLINE, true);
+  };
+
+  mark_when_has_hook(FUNC_GRAPH_FLAG_PACK_HOOK);
+  mark_when_has_hook(FUNC_GRAPH_FLAG_UNPACK_HOOK);
+}
+
 AnfNodePtr Resolver::ResolveSymbol(const FuncGraphManagerPtr &manager, const NameSpacePtr &name_space,
                                    const SymbolPtr &symbol, const AnfNodePtr &node) {
   MS_EXCEPTION_IF_NULL(node);
@@ -848,6 +938,8 @@ AnfNodePtr Resolver::ResolveSymbol(const FuncGraphManagerPtr &manager, const Nam
   if (name_space->module() != RESOLVE_NAMESPACE_NAME_ENTRY || py::hasattr(obj, compile_cell_hook)) {
     ApplyCellHooks(resolved_node, obj, manager);
   }
+
+  MarkDeferInlineForSavedTensorsHooks(resolved_node, obj);
 
   return resolved_node;
 }
@@ -1208,7 +1300,8 @@ TensorHookMapPtr ResolveTensorHooks(const pipeline::ResourceBasePtr &resource, c
 // If any mixed precision flag add a cast node after the parameter node.
 // argument obj should be python Parameter object
 // it will be converted to Parameter node here
-AnfNodePtr Resolver::ResolveParameterObj(const FuncGraphPtr &func_graph, const py::object &obj) {
+AnfNodePtr Resolver::ResolveParameterObj(const FuncGraphPtr &func_graph, const py::object &obj,
+                                         const AnfNodePtr &origin_node) {
   MS_EXCEPTION_IF_NULL(func_graph);
 
   // Parameter object should not be none
@@ -1274,7 +1367,15 @@ AnfNodePtr Resolver::ResolveParameterObj(const FuncGraphPtr &func_graph, const p
     }
   }
   func_graph->add_parameter_obj_node(para_node);
-  return para_node;
+
+  if (abstract::ShouldSkipParameterForwardHook(origin_node, para_node)) {
+    return para_node;
+  }
+
+  MS_LOG(DEBUG) << "Parameter forward hook would be applied to param: " << para_node->ToString()
+                << " in origin node: " << origin_node->DebugString();
+
+  return abstract::ApplyParameterForwardHook(func_graph, para_node);
 }
 
 std::optional<std::string> ToPyStr(const py::object &obj) {

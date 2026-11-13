@@ -50,4 +50,3 @@ static inline int FillInt32AVX512(int index, int *output, int size, int data) {
 }
 #endif
 #endif
-

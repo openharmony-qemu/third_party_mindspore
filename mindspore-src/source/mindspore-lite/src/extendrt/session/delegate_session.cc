@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2023 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,7 +19,6 @@
 #include <string>
 #include <mutex>
 #include <memory>
-#include "extendrt/utils/tensor_utils.h"
 #include "extendrt/delegate/factory.h"
 #include "extendrt/session/factory.h"
 #include "extendrt/utils/tensor_default_impl.h"
@@ -31,7 +30,6 @@
 #include "extendrt/delegate/plugin/ascend_acl_executor_plugin.h"
 namespace mindspore {
 namespace {
-constexpr auto kIsAdapted = "is_adapted";
 constexpr size_t kSupportedWeightNum = 1;
 
 std::mutex kernel_graph_mutex;
@@ -40,23 +38,45 @@ std::mutex g_build_graph_mutex;
 
 GraphSinkSession::~GraphSinkSession() = default;
 
+Status GraphSinkSession::Finalize() {
+  MS_LOG(INFO) << "Finalize is only implemented in single_op_session now.";
+  return AscendAllocatorPlugin::GetInstance().Finalize();
+}
+
 Status GraphSinkSession::Init(const std::shared_ptr<Context> &context, const ConfigInfos &config_info) {
-  if (graph_executor_ == nullptr) {
-    MS_LOG(ERROR) << "GraphSinkSession::Init failed, graph executor is nullptr.";
-    return kLiteUninitializedObj;
-  }
+  MS_CHECK_TRUE_MSG(graph_executor_ != nullptr, kLiteUninitializedObj,
+                    "GraphSinkSession::Init failed, graph executor is nullptr.");
   context_ = context;
   config_infos_ = config_info;
   return kSuccess;
 }
 
+bool GraphSinkSession::CheckCompileGraphParallel() {
+  auto option = GetConfigOption(lite::kCommonContextSection, lite::kCompileGraphParallel);
+  if (option.empty() || option == lite::kDisableValue) {
+    return false;
+  }
+
+  if (option == lite::kEnableValue) {
+    return true;
+  }
+  MS_LOG(WARNING) << "compile_graph_parallel=off is default, please set "
+                     "compile_graph_parallel=on to enable compile graph in parallel between different threads. got: "
+                  << option << ", fallback to default.";
+  return false;
+}
+
 Status GraphSinkSession::CompileGraph(const void *model_data, size_t data_size, uint32_t *graph_id) {
   // This lock can be removed when LiteRT supports concurrent multithreading compilation.
-  std::lock_guard<std::mutex> lock(g_build_graph_mutex);
+  std::unique_lock<std::mutex> lock(g_build_graph_mutex);
+  MS_LOG(INFO) << "GraphSinkSession::CompileGraph";
+  if (CheckCompileGraphParallel()) {
+    lock.unlock();
+  }
   auto ret = graph_executor_->CompileGraph(model_data, data_size, options_, graph_id);
-  if (!ret) {
+  if (ret != kSuccess) {
     MS_LOG(ERROR) << "GraphSinkSession::CompileGraph compile graph failed";
-    return kCoreFailed;
+    return ret;
   }
   auto prepare_share_mem = GetConfigOption(lite::kInnerCommon, lite::kInnerCalcWorkspaceSize);
   if (prepare_share_mem == "true") {
@@ -75,30 +95,23 @@ Status GraphSinkSession::CompileGraph(const void *model_data, size_t data_size, 
 
 Status GraphSinkSession::CompileGraph(FuncGraphPtr graph, const void *data, size_t size, uint32_t *graph_id) {
   MS_LOG(INFO) << "GraphSinkSession::CompileGraph";
+  MS_CHECK_TRUE_MSG(graph != nullptr, kLiteNullptr, "graph is nullptr");
   // This lock can be removed when LiteRT supports concurrent multithreading compilation.
-  std::lock_guard<std::mutex> lock(g_build_graph_mutex);
-  // kernel graph will be removed from GraphSinkSession, and this code will be moved to TensorRT plugin
-  if (context_ && !context_->MutableDeviceInfo().empty()) {
-    auto device_info = context_->MutableDeviceInfo()[0];
-    bool is_ge_backend = device_info && device_info->GetDeviceType() == DeviceType::kAscend &&
-                         device_info->GetProvider() == lite::kAscendProviderGe;
-    bool is_adapted = graph->has_attr(kIsAdapted);  // The funcgraph will only adapted once while running parallel.
-    if (is_ge_backend && !is_adapted) {
-      lite::AscendGeExecutorPlugin::GetInstance().AdaptGraph(graph);
-      graph->set_attr(kIsAdapted, MakeValue(true));
-    }
+  std::unique_lock<std::mutex> lock(g_build_graph_mutex);
+  if (CheckCompileGraphParallel()) {
+    lock.unlock();
   }
   DelegateGraphInfo graph_info;
   // the funcgraph constructed by flowgraph has no inputs and outputs.
   auto status = InitGraphInputsOutputs(graph, &graph_info);
-  if (!status.IsOk()) {
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Failed to get inputs and outputs info from graph";
     return status;
   }
   auto ret = graph_executor_->CompileGraph(graph, options_, graph_id);
-  if (!ret) {
+  if (ret != kSuccess) {
     MS_LOG(ERROR) << "GraphSinkSession::CompileGraph compile graph failed";
-    return kCoreFailed;
+    return ret;
   }
   auto prepare_share_mem = GetConfigOption(lite::kInnerCommon, lite::kInnerCalcWorkspaceSize);
   if (prepare_share_mem == "true") {
@@ -106,7 +119,7 @@ Status GraphSinkSession::CompileGraph(FuncGraphPtr graph, const void *data, size
   }
   sharable_handle_ = graph_executor_->GetShareableHandle();
   status = UpdateGraphInputsOutputs(*graph_id, &graph_info);
-  if (!status.IsOk()) {
+  if (status != kSuccess) {
     MS_LOG(ERROR) << "Failed to update inputs and outputs info from graph executor";
     return status;
   }
@@ -115,6 +128,7 @@ Status GraphSinkSession::CompileGraph(FuncGraphPtr graph, const void *data, size
 }
 
 Status GraphSinkSession::InitGraphInfo(DelegateGraphInfo *graph_info_ptr, uint32_t graph_id) {
+  MS_CHECK_TRUE_MSG(graph_info_ptr != nullptr, kLiteNullptr, "graph_info_ptr is nullptr.");
   auto &info = *graph_info_ptr;
 
   auto new_inputs = graph_executor_->GetInputInfos(graph_id);
@@ -129,6 +143,7 @@ Status GraphSinkSession::InitGraphInfo(DelegateGraphInfo *graph_info_ptr, uint32
     info.input_names.push_back(input.Name());
     auto data_type = static_cast<enum DataType>(input.DataType());
     auto impl = std::make_shared<TensorDefaultImpl>(info.input_names[i], data_type, input.Shape());
+    MS_CHECK_TRUE_MSG(impl != nullptr, kLiteNullptr, "impl is nullptr.");
     info.inputs.push_back(impl);
   }
 
@@ -151,6 +166,7 @@ Status GraphSinkSession::InitGraphInfo(DelegateGraphInfo *graph_info_ptr, uint32
 }
 
 Status GraphSinkSession::InitGraphInputsOutputs(const FuncGraphPtr &graph, DelegateGraphInfo *graph_info_ptr) {
+  MS_CHECK_TRUE_MSG(graph_info_ptr != nullptr, kLiteNullptr, "graph_info_ptr is nullptr.");
   auto &info = *graph_info_ptr;
   std::vector<MSTensorPtr> graph_inputs, graph_outputs;
   {
@@ -248,31 +264,31 @@ Status GraphSinkSession::UpdateGraphInputsOutputs(uint32_t graph_id, DelegateGra
 Status GraphSinkSession::RunGraph(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
                                   std::vector<mindspore::MSTensor> *outputs, const MSKernelCallBack &before,
                                   const MSKernelCallBack &after) {
-  MS_EXCEPTION_IF_NULL(outputs);
+  MS_CHECK_TRUE_MSG(outputs != nullptr, kLiteNullptr, "outputs is nullptr.");
   graph_executor_->SetBefore(before);
   graph_executor_->SetAfter(after);
   auto input_infos = GetInputs(graph_id);
   if (inputs.size() != input_infos.size()) {
     MS_LOG(ERROR) << "Input size not match, graph input size " << input_infos.size() << ", given input size "
                   << inputs.size();
-    return kLiteError;
+    return Status(kLiteInputParamInvalid, "The given input size != graph input size.");
   }
   for (size_t i = 0; i < inputs.size(); i++) {
     if (input_infos[i] == nullptr) {
       MS_LOG(ERROR) << "Input " << i << " info is nullptr";
-      return kLiteError;
+      return Status(kLiteNullptr, "input_info is nullptr.");
     }
   }
-  bool ret = graph_executor_->RunGraph(graph_id, inputs, outputs, options_);
-  if (!ret) {
+  auto ret = graph_executor_->RunGraph(graph_id, inputs, outputs, options_);
+  if (ret != kSuccess) {
     MS_LOG(ERROR) << "GraphSinkSession::RunGraph run graph failed";
-    return kCoreFailed;
+    return ret;
   }
   // reset model output tensor name
   if (graph_infos_[graph_id].output_names.size() != outputs->size()) {
     MS_LOG(ERROR) << "model output size is wrong, graph infos outputs size: "
                   << graph_infos_[graph_id].output_names.size() << ", outputs size: " << outputs->size();
-    return kLiteError;
+    return Status(kLiteOutputParamInvalid, "model output size is wrong.");
   }
   for (size_t i = 0; i < outputs->size(); i++) {
     outputs->at(i).SetTensorName(graph_infos_[graph_id].output_names[i]);
@@ -296,14 +312,25 @@ Status GraphSinkSession::Resize(uint32_t graph_id, const std::vector<mindspore::
   }
   auto &info = info_it->second;
   auto ret = graph_executor_->Resize(graph_id, inputs, new_shapes);
-  if (!ret) {
+  if (ret != kSuccess) {
     MS_LOG(ERROR) << "model resize failed.";
-    return kCoreFailed;
+    return ret;
   }
   for (size_t i = 0; i < new_shapes.size(); i++) {
     auto &input_shape = new_shapes[i];
     info.inputs[i]->SetShape(input_shape);
     info.inputs[i]->SetData(nullptr, false);  // reset data
+  }
+  auto new_outputs = graph_executor_->GetOutputInfos(graph_id);
+  if (new_outputs.empty()) {
+    return kSuccess;
+  }
+  for (size_t i = 0; i < new_outputs.size(); i++) {
+    auto &output = new_outputs[i];
+    auto data_type = static_cast<enum DataType>(output.DataType());
+    auto impl = std::make_shared<TensorDefaultImpl>(info.outputs[i]->Name(), data_type, output.Shape());
+    MS_CHECK_TRUE_MSG(impl != nullptr, kLiteNullptr, "impl is nullptr!");
+    info.outputs[i] = impl;
   }
   return kSuccess;
 }

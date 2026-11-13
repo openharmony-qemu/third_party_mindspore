@@ -24,11 +24,11 @@
 #include <mutex>
 #include <utility>
 #include "ir/tensor_new.h"
-#include "kernel/ascend/dvm/dvm.h"
+#include "dvm.h"
 #include "mindspore/core/include/ir/tensor.h"
-#include "mindspore/ccsrc/pyboost/op_runner.h"
+#include "include/pynative/utils/pyboost/op_runner.h"
 #include "kernel/ascend/aclnn/pyboost_impl/aclnn_utils.h"
-#include "runtime/pynative/lazy_fusion.h"
+#include "include/pynative/utils/runtime/lazy_fusion.h"
 #include "kernel/ascend/dvm/pyboost_impl/lazy_fusion_dump.h"
 
 namespace mindspore {
@@ -75,7 +75,7 @@ class LazyFusionManager {
 
 extern LazyFusionManager g_lazy_fusion_manager;
 
-class LazyFusionKernelAscend : public dvm::Kernel {
+class LazyFusionKernelAscend final : public dvm::Kernel, public dvm::WsAllocator {
  public:
   LazyFusionKernelAscend();
   ~LazyFusionKernelAscend();
@@ -90,8 +90,9 @@ class LazyFusionKernelAscend : public dvm::Kernel {
   void set_id(size_t id) { id_ = id; }
   size_t id() const { return id_; }
 
-  dvm::NDObject *Input(const TensorPtr &x, bool enable_cast = true,
-                       const std::optional<ShapeVector> &shape = std::nullopt);
+  dvm::NDObject *Input(const TensorPtr &x, bool enable_cast = true, bool allow_view_load = true);
+  dvm::NDObject *Input(const TensorPtr &x, bool enable_cast, const std::optional<ShapeVector> &shape,
+                       bool allow_view_load = true);
   void Output(const TensorPtr &tensor, dvm::NDObject *obj, bool inplace = false);
 
   TensorPtr Output(dvm::NDObject *obj, TypeId dtype, const ShapeVector &shape) {
@@ -115,6 +116,8 @@ class LazyFusionKernelAscend : public dvm::Kernel {
         return dvm::DType::kBool;
       case kNumberTypeInt32:
         return dvm::DType::kInt32;
+      case kNumberTypeInt64:
+        return dvm::DType::kInt64;
       case kNumberTypeFloat16:
         return dvm::DType::kFloat16;
       case kNumberTypeFloat32:
@@ -122,81 +125,81 @@ class LazyFusionKernelAscend : public dvm::Kernel {
       case kNumberTypeBFloat16:
         return dvm::DType::kBFloat16;
       default:
-        return dvm::DType::kTypeEnd;
+        return dvm::DType::kDataTypeEnd;
     }
   }
 
-  void *AllocWorkspace(uint64_t size);
-
-  bool HasTensor(const TensorPtr &x) const;
+  void *Alloc(size_t size) override;  // alloc for workspace
 
   struct Op {
     std::string name;
-    std::vector<std::pair<int64_t, std::string>> inputs;
-    std::vector<uint32_t> outputs;
+    std::vector<std::string> inputs;
+    std::vector<std::string> outputs;
   };
 
   template <typename T>
-  std::pair<bool, uint32_t> GetInputIdx(const T &) {
-    return std::make_pair(false, 0u);
+  int64_t GetInputIdx(const T &) {
+    return -1;
   }
 
   template <typename T>
-  std::pair<bool, uint32_t> GetOutputIdx(const T &) {
-    return std::make_pair(false, 0u);
+  int64_t GetOutputIdx(const T &) {
+    return -1;
   }
 
-  std::pair<bool, uint32_t> GetInputIdx(const TensorPtr &tensor);
-  std::pair<bool, uint32_t> GetOutputIdx(const TensorPtr &tensor);
+  int64_t GetInputIdx(const ValuePtr &t);
+  int64_t GetInputIdx(const TensorPtr &tensor);
+  int64_t GetOutputIdx(const TensorPtr &tensor);
+
+  template <typename T>
+  std::string ToString(const T &t) {
+    auto idx = GetInputIdx(t);
+    if (idx >= 0) {
+      return "p" + std::to_string(idx);
+    }
+    idx = GetOutputIdx(t);
+    if (idx >= 0) {
+      return "%" + std::to_string(idx);
+    }
+    return LazyFusionDump::Instance().ToString(t);
+  }
 
   template <typename T>
   void DumpOpInput(Op *op, const T &t) {
-    MS_EXCEPTION_IF_NULL(op);
-    auto [found, idx] = GetInputIdx(t);
-    if (!found) {
-      auto res = GetOutputIdx(t);
-      found = res.first;
-      idx = res.second;
-    }
-    if (found) {
-      op->inputs.emplace_back(static_cast<int64_t>(idx), "");
-    } else {
-      op->inputs.emplace_back(-1, LazyFusionDump::Instance().ToString(t));
-    }
+    op->inputs.push_back(LazyFusionKernelAscend::ToString(t));
   }
 
   template <typename T>
   void DumpOpInput(Op *op, const std::optional<T> &t) {
     MS_EXCEPTION_IF_NULL(op);
     if (!t.has_value()) {
-      op->inputs.emplace_back(-1, "None");
+      op->inputs.push_back("None");
     } else {
       DumpOpInput(op, t.value());
     }
   }
 
+  void DumpOpInput(Op *op, const ValueTuplePtr &t);
+
   template <typename... Args>
-  void DumpOp(const std::string &op_name, const std::vector<TensorPtr> &outputs, const Args &... inputs) {
+  void DumpOp(const std::string &op_name, const Args &...inputs) {
     auto &op = dump_ops_.emplace_back();
     op.name = op_name;
-    // record outputs
-    op.outputs.reserve(outputs.size());
-    for (size_t i = 0; i < outputs.size(); ++i) {
-      auto [found, idx] = GetOutputIdx(outputs[i]);
-      if (!found) {
-        MS_LOG(ERROR) << "For op [" << op.name << "], output[" << i << "] not found! kernel id is " << id();
-        continue;
-      }
-      op.outputs.push_back(idx);
-    }
-    // record inputs
     (DumpOpInput(&op, inputs), ...);
+    for (size_t i = dump_idx_; i < outputs_.size(); ++i) {
+      op.outputs.push_back(LazyFusionDump::Instance().ToString(outputs_[i].tensor));
+    }
+    dump_idx_ = outputs_.size();
   }
 
+  void DumpDeviceAddress();
   void DumpGraph();
 
  private:
   void Launch();
+  bool MallocIO();
+  dvm::NDObject *BuildInputLoad(const TensorPtr &x, dvm::DType input_type, bool cast_to_fp32,
+                                const ShapeVector &load_shape, bool allow_view_load = true);
 
   void ClearGraph() {
     for (size_t i = 0; i < input_used_; i++) {
@@ -207,13 +210,14 @@ class LazyFusionKernelAscend : public dvm::Kernel {
     outputs_.clear();
     reloc_entry_.clear();
     workspace_.clear();
+    dump_idx_ = 0;
     dump_ops_.clear();
   }
 
   void ClearKernel() {
     cached_shape_.clear();
     cross_stream_addrs_.clear();
-    EagerClear();
+    dvm::Kernel::Clear();
     g_lazy_fusion_manager.FreeKernel(this);
   }
 
@@ -225,6 +229,7 @@ class LazyFusionKernelAscend : public dvm::Kernel {
   struct Load {
     Load() = default;
     dvm::ShapeRef shape;
+    dvm::ShapeRef stride;
     dvm::NDObject *op;
     TensorPtr tensor;
   };
@@ -232,17 +237,15 @@ class LazyFusionKernelAscend : public dvm::Kernel {
   struct Store {
     Store() = default;
     Store(dvm::NDObject *p, const TensorPtr &t, bool is_skip, bool is_inplace)
-        : op(p), skip(is_skip), inplace(is_inplace) {
-      dev_addr = std::static_pointer_cast<device::DeviceAddress>(t->device_address());
-      MS_EXCEPTION_IF_NULL(dev_addr);
-    }
+        : op(p), tensor(t), skip(is_skip), inplace(is_inplace) {}
     dvm::NDObject *op;
-    device::DeviceAddressPtr dev_addr;
+    TensorPtr tensor;
     bool skip{false};
     bool inplace{false};
+    void *ptr_{nullptr};
   };
 
-  std::unordered_map<void *, dvm::NDObject *> ops_map_;
+  std::unordered_map<Tensor *, dvm::NDObject *> ops_map_;
   std::vector<Load *> inputs_;
   std::vector<Store> outputs_;
   std::vector<dvm::RelocEntry> reloc_entry_;
@@ -254,6 +257,7 @@ class LazyFusionKernelAscend : public dvm::Kernel {
   const device::DeviceContext *device_context_;
   size_t stream_id_;
   size_t id_{0};
+  size_t dump_idx_{0};
   std::vector<Op> dump_ops_;
 };
 

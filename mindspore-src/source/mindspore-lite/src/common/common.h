@@ -93,6 +93,11 @@ static const char *const kInnerWorkerNumKey = "inner_worker_num";
 
 // common context
 static const char *const kCommonContextSection = "common_context";
+static const char *const kCompileGraphParallel = "compile_graph_parallel";
+static const char *const kEnableValue = "on";
+static const char *const kDisableValue = "off";
+static const char *const kEnableTracing = "enable_tracing";
+static const char *const kKernelTracingSection = "kernel_tracing";
 // gpu context
 static const char *const kGPUContextSection = "gpu_context";
 static const char *const kInputShapeKey = "input_shape";
@@ -123,6 +128,9 @@ static const char *const kVariableWeightsFile = "variable_weights_file";
 static const char *const kMaxWeightBatch = "max_weight_batch";
 static const char *const kStreamLabelFile = "stream_label_file";
 static const char *const kSplitNodeName = "split_node_name";
+static const char *const kTimeout = "timeout";
+static constexpr int32_t kModelExecStreamSyncTimeoutIgnoreValue = 0;
+static constexpr int32_t kModelExecStreamSyncTimeoutUnlimitedValue = -1;
 // ge options
 static const char *const kGeSessionOptionsSection = "ge_session_options";
 static const char *const kGeGraphOptionsSection = "ge_graph_options";
@@ -184,6 +192,8 @@ static const char *const kInnerSharableHandle = "inner_sharable_handle";
 
 // for lora
 static const char *const kBundleModel = "bundle_model";
+static constexpr size_t kMaxConfigLen = 1e6;
+
 // for graph split
 static const char *const kSubgraphInferPath = "subgraph_infer_path";
 static const char *const kSubgraphInputNames = "subgraph_input_names";
@@ -193,6 +203,9 @@ static const char *const kExtendedSubgraphInputOutput = "extended_subgraph_input
 static const char *const kInnerGraphSplit = "inner_graph_split";
 static const char *const kInnerInputNames = "inner_input_names";
 static const char *const kInnerOutputNames = "inner_output_names";
+
+// for Ascend GE
+constexpr auto kUnkonwnSessionId = -1;
 
 }  // namespace lite
 }  // namespace mindspore

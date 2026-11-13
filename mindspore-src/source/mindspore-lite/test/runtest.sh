@@ -41,9 +41,6 @@ ls -l *.so*
 if [[ "X${CUDA_HOME}" != "X" ]]; then
   export LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}
 fi
-if [[ "X${TENSORRT_PATH}" != "X" ]]; then
-  export LD_LIBRARY_PATH=${TENSORRT_PATH}/lib:${LD_LIBRARY_PATH}
-fi
 export LD_LIBRARY_PATH=./:${LD_LIBRARY_PATH}
 
 cp -r ${CUR_DIR}/ut/test_data/* ./
@@ -79,10 +76,8 @@ if [[ "${MSLITE_ENABLE_CLOUD_FUSION_INFERENCE}" == "on" || "${MSLITE_ENABLE_CLOU
   exit 0
 fi
 
-
-# test cases of MindData
-./lite-test --gtest_filter="*MindDataTestTensorDE*"
-./lite-test --gtest_filter="*MindDataTestEager*"
+echo 'run flatbuffers verifier ut test'
+./lite-test --gtest_filter="FlatBuffersVerifierTest.RejectModelExceedingTableLimit"
 
 # test cases of Converter
 ## ./lite-test --gtest_filter="TestTfliteParser*"
@@ -112,11 +107,35 @@ fi
 ./lite-test --gtest_filter=TestRaggedRangeFp32*
 ./lite-test --gtest_filter=TestScaleFp32*
 ./lite-test --gtest_filter=TestTileFp32*
+./lite-test --gtest_filter=TileFp32Test.*
+./lite-test --gtest_filter=ResizeFp32Test.*
+./lite-test --gtest_filter=LstmFp32Test.*
+./lite-test --gtest_filter=EluFp32Test.*
+./lite-test --gtest_filter=ErfFp32Test.*
+./lite-test --gtest_filter=DepthToSpaceFp32Test.*
+./lite-test --gtest_filter=SpaceToDepthFp32Test.*
+./lite-test --gtest_filter=BroadcastFp32Test.*
 
 # test cases of INT8 OP
 ./lite-test --gtest_filter=TestBatchnormInt8.*
 ./lite-test --gtest_filter=TestDeconvInt8.*
 ./lite-test --gtest_filter=TestPadInt8.*
+./lite-test --gtest_filter=MulInt8Test.*
+./lite-test --gtest_filter=MatmulInt8Test.*
+./lite-test --gtest_filter=ResizeInt8Test.*
+./lite-test --gtest_filter=AvgPoolInt8Test.*
+./lite-test --gtest_filter=MaxPoolInt8Test.*
+./lite-test --gtest_filter=ArithmeticSelfInt8Test.*
+./lite-test --gtest_filter=GatherInt8Test.*
+./lite-test --gtest_filter=SoftmaxInt8Test.*
+./lite-test --gtest_filter=DivInt8Test.*
+./lite-test --gtest_filter=SubInt8Test.*
+./lite-test --gtest_filter=EluInt8Test.*
+./lite-test --gtest_filter=ErfInt8Test.*
+./lite-test --gtest_filter=DepthToSpaceInt8Test.*
+./lite-test --gtest_filter=SpaceToDepthInt8Test*
+./lite-test --gtest_filter=AddInt8Test.*
+./lite-test --gtest_filter=SpaceToBatchInt8Test.*
 
 # test cases of generic api
 ./lite-test --gtest_filter="GenericApiTest*"

@@ -16,7 +16,7 @@
 
 ## Android编译部署
 
-本教程以MobileNetv2在安卓手机编译部署为例，使用用户快速了解codegen在安卓平台生成代码、工程构建以及部署的一系列流程。关于converter、codegen的获取以及详细参数介绍可参考mindspore的[编译构建介绍](https://www.mindspore.cn/lite/docs/zh-CN/master/build/build.html)。
+本教程以MobileNetv2在安卓手机编译部署为例，帮助用户快速了解codegen在安卓平台生成代码、工程构建以及部署的一系列流程。关于converter、codegen的获取以及详细参数介绍可参考mindspore的[编译构建介绍](https://www.mindspore.cn/lite/docs/zh-CN/master/use/build.html)。
 
 ### 编译依赖
 
@@ -62,10 +62,6 @@ mindspore-lite-{version}-inference-android-{arch}
 │   ├── lib         # 推理框架库
 │   │   ├── libmindspore-lite.a  # MindSpore Lite推理框架的静态库
 │   │   └── libmindspore-lite.so # MindSpore Lite推理框架的动态库
-│   ├── minddata    # 图像处理库
-│   │   ├── include
-│   │   └── lib
-│   │       └── libminddata-lite.so # 图像处理动态库文件
 │   └── third_party # NPU库
 │       └── hiai_ddk
 └── tools
@@ -146,6 +142,6 @@ name: Softmax-65, ,DataType: 43, Size: 4004, Shape:1 1001, Data:
 
 ## 更多详情
 
-### [Linux_x86_64编译部署](https://gitee.com/mindspore/mindspore-lite/blob/master/mindspore-lite/examples/quick_start_micro/mnist_x86/README.md)
+### [Linux_x86_64编译部署](https://atomgit.com/mindspore/mindspore-lite/blob/master/mindspore-lite/examples/quick_start_micro/mnist_x86/README.md)
 
 ### [Arm&nbsp;Cortex-M平台编译部署](https://www.mindspore.cn/lite/docs/zh-CN/master/advanced/micro.html)

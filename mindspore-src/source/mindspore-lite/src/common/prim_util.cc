@@ -28,16 +28,14 @@ static std::set<schema::PrimitiveType> kTensorListOps = {
   schema::PrimitiveType_TensorListFromTensor, schema::PrimitiveType_TensorListGetItem,
   schema::PrimitiveType_TensorListReserve, schema::PrimitiveType_TensorListSetItem,
   schema::PrimitiveType_TensorListStack};
-static const char *const kInnerOpNames[C20NUM] = {"Inner_ToFormat",           "Inner_GltextureToOpencl",
-                                                  "Inner_Identity",           "Inner_ShapeFusion",
-                                                  "Inner_GraphKernel",        "Inner_SplitReduceConcatFusion",
-                                                  "Inner_EncoderLayer",       "Inner_FseDecode",
-                                                  "Inner_DecoderLayer",       "Inner_UsePastEmbedding",
-                                                  "Inner_CustomGru",          "Inner_CastGatherReduceFusion",
-                                                  "Inner_ReduceConcatFusion", "Inner_AclCustomOp",
-                                                  "Inner_CustomMaskedFill",   "Inner_CustomTensorScatterMax",
-                                                  "Inner_CustomIsInf",        "Inner_CustomGatherDGradV2",
-                                                  "Inner_ThirdPartyModel"};
+static const char *const kInnerOpNames[PrimType_InnerOpMax - PrimType_InnerOpMin] = {
+  "Inner_ToFormat",          "Inner_GltextureToOpencl",     "Inner_Identity",
+  "Inner_ShapeFusion",       "Inner_GraphKernel",           "Inner_SplitReduceConcatFusion",
+  "Inner_EncoderLayer",      "Inner_FseDecode",             "Inner_DecoderLayer",
+  "Inner_UsePastEmbedding",  "Inner_CustomGru",             "Inner_CastGatherReduceFusion",
+  "Inner_ReduceConcatFusion", "Inner_AclCustomOp",          "Inner_CustomMaskedFill",
+  "Inner_CustomTensorScatterMax", "Inner_CustomIsInf",     "Inner_Conv3D",
+  "Inner_GridSampler",       "Inner_ThirdPartyModel",       "Inner_CustomGatherDGradV2"};
 int GetPrimitiveType(const void *primitive, int schema_version) {
   if (primitive == nullptr) {
     return -1;
@@ -57,6 +55,8 @@ const char *PrimitiveCurVersionTypeName(int type) {
     return schema::EnumNamePrimitiveType(static_cast<schema::PrimitiveType>(type));
   } else if (type >= static_cast<int>(schema::PrimitiveType_MAX)) {
     if (type >= PrimType_InnerOpMin && type < PrimType_InnerOpMax) {
+      MS_LOG(INFO) << "Current real type index:" << type << ", expected type index:" << (type - PrimType_InnerOpMin)
+                   << ".";
       return kInnerOpNames[type - PrimType_InnerOpMin];
     }
   }

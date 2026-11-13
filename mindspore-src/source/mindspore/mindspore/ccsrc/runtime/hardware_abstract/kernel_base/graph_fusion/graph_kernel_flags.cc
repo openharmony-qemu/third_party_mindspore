@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
-
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel_flags.h"
+#include <memory>
+#include <iostream>
 #include <map>
 #include <string>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include <utility>
 #include "nlohmann/json.hpp"
 #include "utils/ms_context.h"
+#include "utils/ascend_soc_traits.h"
 #include "utils/ms_utils.h"
 #include "utils/file_utils.h"
 #include "ops_utils/op_constants.h"
@@ -262,43 +264,31 @@ std::pair<std::string, bool> GraphKernelFlags::GetGraphKernelConfig() {
 }
 
 void GraphKernelFlags::CheckSupport() const {
-  if (IsEnableGraphKernel()) {
-    auto context = MsContext::GetInstance();
-    MS_EXCEPTION_IF_NULL(context);
-#ifndef USE_LLVM
-    auto is_cpu = (context->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kCPUDevice);
-    if (is_cpu && const_cast<GraphKernelFlags *>(this)->kernel_generator == "AKG") {
-      MS_LOG(WARNING)
-        << "Graph Kernel Fusion is not supported without LLVM on cpu platform, and it will be turned off now. Please "
-           "refer to https://www.mindspore.cn/install and install the required version of LLVM.";
-      const_cast<GraphKernelFlags *>(this)->opt_level = OptLevel_0;
-      return;
-    }
-#endif
-    auto is_ascend = (context->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kAscendDevice);
-    if (is_ascend) {
-#ifndef ENABLE_DVM
-      MS_LOG(WARNING) << "Graph Kernel Fusion is not supported without the prebuild binary file tracked by git lfs, "
-                         "and it will be turned off now. Please perform the following steps:\n\n"
-                         "1. Install git lfs, refer https://github.com/git-lfs/git-lfs/wiki/installation\n"
-                         "2. After installing git lfs, do not forget executing the following command:\n"
-                         "   git lfs install\n"
-                         "3. Re-clone the source codes, the files tracked by git lfs will be downloaded automatically\n"
-                         "4. Re-compile the source codes\n";
-      const_cast<GraphKernelFlags *>(this)->opt_level = OptLevel_0;
-      return;
-#else
-      if (const_cast<GraphKernelFlags *>(this)->kernel_generator == "DVM") {
-        auto const &soc_version = context->ascend_soc_version();
-        if (!soc_version.empty() && soc_version != "ascend910b" && soc_version != "ascend910_93") {
-          MS_LOG(WARNING) << "DVM does not support " << soc_version << ".";
-          const_cast<GraphKernelFlags *>(this)->opt_level = OptLevel_0;
-          return;
-        }
-      }
-#endif
-    }
+  if (!IsEnableGraphKernel()) {
+    return;
   }
+  auto context = MsContext::GetInstance();
+  MS_EXCEPTION_IF_NULL(context);
+  auto *flags = const_cast<GraphKernelFlags *>(this);
+  const auto device_target = context->get_param<std::string>(MS_CTX_DEVICE_TARGET);
+#ifndef USE_LLVM
+  if (device_target == kCPUDevice && flags->kernel_generator == "AKG") {
+    MS_LOG(WARNING)
+      << "Graph Kernel Fusion is not supported without LLVM on cpu platform, and it will be turned off now. Please "
+         "refer to https://www.mindspore.cn/install and install the required version of LLVM.";
+    flags->opt_level = OptLevel_0;
+    return;
+  }
+#endif
+  if (device_target != kAscendDevice || flags->kernel_generator != "DVM") {
+    return;
+  }
+  const auto &soc_version = context->ascend_soc_version();
+  if (soc_version.empty() || context->AscendSocSupportsFeature(ascend_soc::kAscendFeatureGraphKernelDvm)) {
+    return;
+  }
+  MS_LOG(WARNING) << "DVM does not support " << soc_version << ".";
+  flags->opt_level = OptLevel_0;
 }
 
 void GraphKernelFlags::Refresh() {
@@ -329,11 +319,11 @@ void GraphKernelFlags::RegisterFlags(std::map<std::string, std::string> *flag_ma
   bool has_enable_dynamic_shape_fusion = (flag_map->find("enable_dynamic_shape_fusion") != flag_map->end());
   FlagRegister reg(flag_map);
   bool is_ascend{false};
-  bool is_910b{false};
+  bool is_910a{true};
   auto context_ptr = MsContext::GetInstance();
   if (context_ptr != nullptr) {
-    auto const &soc_version = context_ptr->ascend_soc_version();
-    is_910b = (soc_version == "ascend910b") || (soc_version == "ascend910_93");
+    is_910a =
+      context_ptr->AscendSocSupportsFeature(ascend_soc::kAscendFeatureGraphKernelStitchFusionDefaultTrainClassic);
     is_ascend = (context_ptr->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kAscendDevice);
   }
 
@@ -350,19 +340,17 @@ void GraphKernelFlags::RegisterFlags(std::map<std::string, std::string> *flag_ma
 
   // Boolean flags
   reg.AddFlag("dump_as_text", &dump_as_text);
-  reg.AddFlag("enable_stitch_fusion", &enable_stitch_fusion, (opt_level == OptLevel_3 && !is_910b));
+  reg.AddFlag("enable_stitch_fusion", &enable_stitch_fusion, (opt_level == OptLevel_3 && is_910a));
   reg.AddFlag("enable_recompute_fusion", &enable_recompute_fusion, opt_level >= OptLevel_2);
   reg.AddFlag("enable_parallel_fusion", &enable_parallel_fusion, opt_level == OptLevel_3);
   reg.AddFlag("enable_horizontal_fusion", &enable_horizontal_fusion);
   reg.AddFlag("enable_auto_tensor_inplace", &enable_auto_tensor_inplace);
   reg.AddFlag("enable_dynamic_batch", &enable_dynamic_batch);
-  reg.AddFlag("enable_low_precision", &enable_low_precision);
   reg.AddFlag("enable_csr_fusion", &enable_csr_fusion);
   reg.AddFlag("enable_debug_mode", &enable_debug_mode);
   reg.AddFlag("enable_lite_conv_tuning", &enable_lite_conv_tuning);
   reg.AddFlag("enable_vectorization", &enable_vectorization);
   reg.AddFlag("enable_dynamic_shape_fusion", &enable_dynamic_shape_fusion);
-  reg.AddFlag("enable_parallel_op_combine", &enable_parallel_op_combine);
   reg.AddFlag("disable_matmul_post_fusion", &disable_matmul_post_fusion);
   reg.AddFlag("enable_allreduce_prologue_fusion", &enable_allreduce_prologue_fusion);
   reg.AddFlag("enable_allreduce_epilogue_fusion", &enable_allreduce_epilogue_fusion);
@@ -442,7 +430,6 @@ std::string GraphKernelFlags::DumpAllFlags() const {
   json["enable_auto_tensor_inplace"] = enable_auto_tensor_inplace;
   json["enable_dynamic_batch"] = enable_dynamic_batch;
   json["enable_csr_fusion"] = enable_csr_fusion;
-  json["enable_low_precision"] = enable_low_precision;
   json["enable_debug_mode"] = enable_debug_mode;
   json["enable_lite_conv_tuning"] = enable_lite_conv_tuning;
   json["enable_vectorization"] = enable_vectorization;
@@ -504,22 +491,12 @@ void GraphKernelPassChecker::Init() {
 
 void GraphKernelPassChecker::SetEnablePassActive(size_t index, bool value) {
   if (index < GraphKernelFlags::GetInstance().enable_pass.size()) {
-    if (enable_pass_active_[index]) {
-      MS_LOG(WARNING) << "More than one graph kernel pass enable by "
-                      << GraphKernelFlags::GetInstance().enable_pass[index] << "!";
-    } else {
-      enable_pass_active_[index] = value;
-    }
+    enable_pass_active_[index] = value;
   }
 }
 void GraphKernelPassChecker::SetDisablePassActive(size_t index, bool value) {
   if (index < GraphKernelFlags::GetInstance().disable_pass.size()) {
-    if (disable_pass_active_[index]) {
-      MS_LOG(WARNING) << "More than one graph kernel pass disable by "
-                      << GraphKernelFlags::GetInstance().disable_pass[index] << "!";
-    } else {
-      disable_pass_active_[index] = value;
-    }
+    disable_pass_active_[index] = value;
   }
 }
 

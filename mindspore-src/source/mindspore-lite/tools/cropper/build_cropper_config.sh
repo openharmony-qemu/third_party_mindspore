@@ -98,7 +98,7 @@ HEADER_LOCATION="-I${MINDSPORE_HOME}
 -I${PROJECT_ROOT_HOME}/build/schema/inner
 -I${PROJECT_ROOT_HOME}/build/src
 -I${MINDSPORE_HOME}/mindspore/ops/kernel/cpu
--I${MINDSPORE_HOME}/mindspore/ccsrc/minddata/dataset"
+-I${PROJECT_ROOT_HOME}"
 
 REMOVE_LISTS_STR=""
 getDeep() {
@@ -284,7 +284,7 @@ getCommonFile() {
     "${MINDSPORE_LITE_HOME}"/src/litert/kernel/cpu/nnacl_c/tensorlist_c.h
     "${MINDSPORE_LITE_HOME}"/src/litert/kernel/cpu/nnacl_c/tensorlist_c_utils.h
     "${MINDSPORE_HOME}"/mindspore/core/include/utils/log_adapter.h
-    "${MINDSPORE_HOME}"/mindspore/core/include/ir/api_tensor_impl.h
+    "${MINDSPORE_LITE_HOME}"/src/common/api_tensor_impl.h
     "${MINDSPORE_LITE_HOME}"/src/litert/cxx_api/tensor/tensor_impl.h
   )
   all_files_h=("${include_h[@]}" "${regist_include_h[@]}" "${src_files_h[@]}" "${common_files_h[@]}"
@@ -369,8 +369,6 @@ getTrainCommonFile() {
   # save train files
   train_files=()
   while IFS='' read -r line; do train_files+=("$line"); done < <(ls ${MINDSPORE_LITE_HOME}/src/train/*.cc)
-  while IFS='' read -r line; do train_files+=("$line"); done < <(ls ${MINDSPORE_LITE_HOME}/src/litert/cxx_api/callback/*.cc)
-  while IFS='' read -r line; do train_files+=("$line"); done < <(ls ${MINDSPORE_LITE_HOME}/src/litert/cxx_api/metrics/*.cc)
   while IFS='' read -r line; do train_files+=("$line"); done < <(ls ${MINDSPORE_LITE_HOME}/src/litert/cxx_api/train/*.cc)
   others_train_files=(
     "${MINDSPORE_LITE_HOME}"/tools/common/storage.cc

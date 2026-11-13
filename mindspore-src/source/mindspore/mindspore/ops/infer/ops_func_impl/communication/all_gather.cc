@@ -18,15 +18,15 @@
 #include <set>
 #include "mindapi/ir/value.h"
 #include "mindapi/helper.h"
-#include "mindspore/ops/op_def/op_name.h"
+#include "primitive/op_name.h"
 #include "ops/primitive_c.h"
 #include "utils/log_adapter.h"
-#include "mindspore/ops/op_def/other_ops.h"
+#include "primitive/other_ops.h"
 #include "abstract/ops/op_infer.h"
 #include "utils/check_convert_utils.h"
 #include "mindspore/ops/ops_utils/op_utils.h"
 #include "utils/ms_context.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
 
 namespace mindspore {
 namespace ops {
@@ -76,7 +76,7 @@ class AllGatherInfer : public abstract::OpInferBase {
     } else if (x_shape[0] == -1) {
       ret_shape_0 = -1;
     } else {
-      MS_EXCEPTION(TypeError) << "For '" << prim_name << "', input x_shape[0] is valid: " << x_shape[0] << ".";
+      MS_EXCEPTION(TypeError) << "For '" << prim_name << "', input x_shape[0] is invalid: " << x_shape[0] << ".";
     }
     ShapeVector output;
     output.push_back(ret_shape_0);
@@ -101,21 +101,7 @@ class AllGatherInfer : public abstract::OpInferBase {
       MS_EXCEPTION(TypeError) << "For '" << prim_name << "', input must be a Tensor, but got: " << x_type->ToString()
                               << ".";
     }
-
-    // The data type check is only migrated from the previous corresponding python code,
-    // and need further confirmation is required
-    const std::set<TypePtr> default_target_dtypes = {kInt8,    kUInt8,   kInt32,    kInt64,
-                                                     kFloat16, kFloat32, kBFloat16, kComplex64};
-    const std::set<TypePtr> target_dtypes = common_valid_types_with_bool;
-    auto context_ptr = MsContext::GetInstance();
-    MS_EXCEPTION_IF_NULL(context_ptr);
-    auto is_ascend = (context_ptr->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kAscendDevice);
-    if (!is_ascend) {
-      (void)CheckAndConvertUtils::CheckTensorTypeValid("x", x_type, target_dtypes, prim_name);
-    } else {
-      (void)CheckAndConvertUtils::CheckTensorTypeValid("x", x_type, default_target_dtypes, prim_name);
-    }
-
+    (void)CheckAndConvertUtils::CheckTensorTypeValid("x", x_type, comm_ops_valid_types_with_bool, prim_name);
     return x_type;
   }
   AbstractBasePtr InferShapeAndType(const abstract::AnalysisEnginePtr &engine, const PrimitivePtr &primitive,

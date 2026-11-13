@@ -261,7 +261,7 @@ class BandBiquad(AudioTensorOperation):
         central_freq (float): Central frequency (in Hz).
         Q (float, optional): `Quality factor <https://en.wikipedia.org/wiki/Q_factor>`_ ,
             in range of (0, 1]. Default: ``0.707``.
-        noise (bool, optional) : If ``True``, uses the alternate mode for un-pitched audio (e.g. percussion).
+        noise (bool, optional): If ``True``, uses the alternate mode for un-pitched audio (e.g. percussion).
             If ``False``, uses mode oriented to pitched audio, i.e. voice, singing, or instrumental music.
             Default: ``False``.
 
@@ -340,7 +340,7 @@ class BandpassBiquad(AudioTensorOperation):
         central_freq (float): Central frequency (in Hz).
         Q (float, optional): `Quality factor <https://en.wikipedia.org/wiki/Q_factor>`_ ,
             in range of (0, 1]. Default: ``0.707``.
-        const_skirt_gain (bool, optional) : If ``True``, uses a constant skirt gain (peak gain = Q);
+        const_skirt_gain (bool, optional): If ``True``, uses a constant skirt gain (peak gain = Q);
             If ``False``, uses a constant 0dB peak gain. Default: ``False``.
 
     Raises:
@@ -469,8 +469,8 @@ class BassBiquad(AudioTensorOperation):
     r"""
     Design a bass tone-control effect, also known as two-pole low-shelf filter for audio waveform.
 
-    A low-shelf filter passes all frequencies, but increase or reduces frequencies below the shelf
-    frequency by specified amount. The system function is:
+    A low-shelf filter passes all frequencies, but increases or reduces frequencies below the shelf
+    frequency by a specified amount. The system function is:
 
     .. math::
         H(s) = A\frac{s^2 + \frac{\sqrt{A}}{Q}s + A}{As^2 + \frac{\sqrt{A}}{Q}s + 1}
@@ -540,12 +540,12 @@ class BassBiquad(AudioTensorOperation):
 class Biquad(TensorOperation):
     """
     Perform a biquad filter of input audio.
-    Mathematical fomulas refer to: `Digital_biquad_filter <https://en.wikipedia.org/wiki/Digital_biquad_filter>`_ .
+    Mathematical formulas refer to: `Digital_biquad_filter <https://en.wikipedia.org/wiki/Digital_biquad_filter>`_ .
 
     Args:
         b0 (float): Numerator coefficient of current input, x[n].
-        b1 (float): Numerator coefficient of input one time step ago x[n-1].
-        b2 (float): Numerator coefficient of input two time steps ago x[n-2].
+        b1 (float): Numerator coefficient of input one time step ago, x[n-1].
+        b2 (float): Numerator coefficient of input two time steps ago, x[n-2].
         a0 (float): Denominator coefficient of current output y[n], the value can't be 0, typically 1.
         a1 (float): Denominator coefficient of current output y[n-1].
         a2 (float): Denominator coefficient of current output y[n-2].
@@ -637,7 +637,7 @@ class ComplexNorm(AudioTensorOperation):
         (16,) float64
         >>>
         >>> # Use the transform in eager mode
-        >>> waveform = np.random.random([16, 2])  # 1 samples
+        >>> waveform = np.random.random([16, 2])  # 1 sample
         >>> output = audio.ComplexNorm()(waveform)
         >>> print(output.shape, output.dtype)
         (16,) float64
@@ -674,7 +674,7 @@ class ComputeDeltas(AudioTensorOperation):
     .. math::
         d_{t}=\frac{{\textstyle\sum_{n=1}^{N}}n(c_{t+n}-c_{t-n})}{2{\textstyle\sum_{n=1}^{N}}n^{2}}
 
-    where :math:`d_{t}` is the deltas at time :math:`t` , :math:`c_{t}` is the spectrogram coefficients
+    where :math:`d_{t}` is the delta at time :math:`t` , :math:`c_{t}` is the spectrogram coefficient
     at time :math:`t` , :math:`N` is :math:`(\text{win_length} - 1) // 2` .
 
     Args:
@@ -799,7 +799,7 @@ class DBToAmplitude(AudioTensorOperation):
 
     Args:
         ref (float): Reference which the output will be scaled by.
-        power (float): If power equals 1, will compute DB to power. If 0.5, will compute DB to amplitude.
+        power (float): If `power` equals 1, will compute DB to power. If 0.5, will compute DB to amplitude.
 
     Raises:
         TypeError: If `ref` is not of type float.
@@ -905,11 +905,11 @@ class DeemphBiquad(AudioTensorOperation):
     Similar to `SoX <https://sourceforge.net/projects/sox/>`_ implementation.
 
     Args:
-        sample_rate (int): Sampling rate of the waveform, must be 44100 or 48000 (Hz).
+        sample_rate (int): Sampling rate of the waveform, must be ``44100`` or ``48000`` (Hz).
 
     Raises:
         TypeError: If `sample_rate` is not of type int.
-        ValueError: If `sample_rate` is not 44100 or 48000.
+        ValueError: If `sample_rate` is not ``44100`` or ``48000`` .
         RuntimeError: If input tensor is not in shape of <..., time>.
 
     Supported Platforms:
@@ -954,7 +954,7 @@ class DetectPitchFrequency(AudioTensorOperation):
     """
     Detect pitch frequency.
 
-    It is implemented using normalized cross-correlation function and median smoothing.
+    It is implemented using a normalized cross-correlation function and median smoothing.
 
     Args:
         sample_rate (int): Sampling rate of the waveform, e.g. ``44100`` (Hz), the value can't be zero.
@@ -1154,7 +1154,7 @@ DE_C_FADE_SHAPE = {FadeShape.QUARTER_SINE: cde.FadeShape.DE_FADE_SHAPE_QUARTER_S
 
 class Fade(AudioTensorOperation):
     """
-    Add a fade in and/or fade out to an waveform.
+    Add a fade in and/or fade out to a waveform.
 
     Args:
         fade_in_len (int, optional): Length of fade-in (time frames), which must be non-negative. Default: ``0``.
@@ -1162,15 +1162,15 @@ class Fade(AudioTensorOperation):
         fade_shape (FadeShape, optional): Shape of fade, five different types can be chosen as defined in FadeShape.
             Default: ``FadeShape.LINEAR``.
 
-            - ``FadeShape.QUARTER_SINE``, means it tend to 0 in an quarter sin function.
+            - ``FadeShape.QUARTER_SINE``, means it tends to 0 in a quarter sin function.
 
-            - ``FadeShape.HALF_SINE``, means it tend to 0 in an half sin function.
+            - ``FadeShape.HALF_SINE``, means it tends to 0 in a half sin function.
 
-            - ``FadeShape.LINEAR``, means it linear to 0.
+            - ``FadeShape.LINEAR``, means it goes linear to 0.
 
-            - ``FadeShape.LOGARITHMIC``, means it tend to 0 in an logrithmic function.
+            - ``FadeShape.LOGARITHMIC``, means it tends to 0 in a logarithmic function.
 
-            - ``FadeShape.EXPONENTIAL``, means it tend to 0 in an exponential function.
+            - ``FadeShape.EXPONENTIAL``, means it tends to 0 in an exponential function.
 
     Raises:
         RuntimeError: If fade_in_len exceeds waveform length.
@@ -1222,10 +1222,10 @@ class Filtfilt(AudioTensorOperation):
 
     Args:
         a_coeffs (Sequence[float]): Denominator coefficients of difference equation of dimension.
-            Lower delays coefficients are first, e.g. [a0, a1, a2, ...].
+            Lower delay coefficients are first, e.g. [a0, a1, a2, ...].
             Must be same size as b_coeffs (pad with 0's as necessary).
         b_coeffs (Sequence[float]): Numerator coefficients of difference equation of dimension.
-            Lower delays coefficients are first, e.g. [b0, b1, b2, ...].
+            Lower delay coefficients are first, e.g. [b0, b1, b2, ...].
             Must be same size as a_coeffs (pad with 0's as necessary).
         clamp (bool, optional): If ``True``, clamp the output signal to be in the range [-1, 1].
             Default: ``True``.
@@ -1377,11 +1377,11 @@ class FrequencyMasking(AudioTensorOperation):
 
     Args:
         iid_masks (bool, optional): Whether to apply different masks to each example/channel. Default: ``False``.
-        freq_mask_param (int, optional): When `iid_masks` is ``True``, length of the mask will be uniformly sampled
-            from [0, freq_mask_param]; When `iid_masks` is ``False``, directly use it as length of the mask.
+        freq_mask_param (int, optional): When `iid_masks` is ``True``, the length of the mask will be uniformly sampled
+            from [0, freq_mask_param]; When `iid_masks` is ``False``, directly use it as the length of the mask.
             The value should be in range of [0, freq_length], where `freq_length` is the length of audio waveform
             in frequency domain. Default: ``0``.
-        mask_start (int, optional): Starting point to apply mask, only works when `iid_masks` is ``True``.
+        mask_start (int, optional): Starting point to apply the mask, only works when `iid_masks` is ``True``.
             The value should be in range of [0, freq_length - freq_mask_param], where `freq_length` is
             the length of audio waveform in frequency domain. Default: ``0``.
         mask_value (float, optional): Value to assign to the masked columns. Default: ``0.0``.
@@ -1443,7 +1443,7 @@ class Gain(AudioTensorOperation):
     Apply amplification or attenuation to the whole waveform.
 
     Args:
-        gain_db (float): Gain adjustment in decibels (dB). Default: ``1.0``.
+        gain_db (float, optional): Gain adjustment in decibels (dB). Default: ``1.0``.
 
     Raises:
         TypeError: If `gain_db` is not of type float.
@@ -1490,22 +1490,22 @@ class GriffinLim(AudioTensorOperation):
     r"""
     Compute waveform from a linear scale magnitude spectrogram using the Griffin-Lim transformation.
 
-    About Griffin-Lim please refer to `A fast Griffin-Lim algorithm <https://doi.org/10.1109/WASPAA.2013.6701851>`_
+    About Griffin-Lim, please refer to `A fast Griffin-Lim algorithm <https://doi.org/10.1109/WASPAA.2013.6701851>`_
     and `Signal estimation from modified short-time Fourier transform <https://doi.org/10.1109/ICASSP.1983.1172092>`_ .
 
     Args:
         n_fft (int, optional): Size of FFT. Default: ``400``.
-        n_iter (int, optional): Number of iteration for phase recovery. Default: ``32``.
+        n_iter (int, optional): Number of iterations for phase recovery. Default: ``32``.
         win_length (int, optional): Window size for Griffin-Lim. Default: ``None``, will be set to `n_fft` .
         hop_length (int, optional): Length of hop between STFT windows.
             Default: ``None``, will be set to `win_length // 2` .
         window_type (WindowType, optional): Window type for Griffin-Lim, which can be ``WindowType.BARTLETT``,
             ``WindowType.BLACKMAN``, ``WindowType.HAMMING``, ``WindowType.HANN`` or ``WindowType.KAISER``.
-            Default: ``WindowType.HANN``. Currently kaiser window is not supported on macOS.
+            Default: ``WindowType.HANN``. Currently Kaiser window is not supported on macOS.
         power (float, optional): Exponent for the magnitude spectrogram. Default: ``2.0``.
         momentum (float, optional): The momentum for fast Griffin-Lim. Default: ``0.99``.
         length (int, optional): Length of the expected output waveform. Default: ``None``,
-            will be set to the value of last dimension of the stft matrix.
+            will be set to the value of last dimension of the STFT matrix.
         rand_init (bool, optional): Flag for random phase initialization or all-zero phase initialization.
             Default: ``True``.
 
@@ -1653,7 +1653,7 @@ class InverseMelScale(AudioTensorOperation):
         sgdargs (dict, optional): Arguments for the SGD optimizer. Default: ``None``, will be set to
             {'sgd_lr': 0.1, 'sgd_momentum': 0.9}.
         norm (NormType, optional): Normalization method, can be ``NormType.SLANEY`` or ``NormType.NONE``.
-            Default: ``NormType.NONE``, no narmalization.
+            Default: ``NormType.NONE``, no normalization.
         mel_type (MelType, optional): Mel scale to use, can be ``MelType.SLANEY`` or ``MelType.HTK``.
             Default: ``MelType.HTK``.
 
@@ -1675,8 +1675,8 @@ class InverseMelScale(AudioTensorOperation):
         TypeError: If `tolerance_change` is not of type float.
         ValueError: If `tolerance_change` is a negative number.
         TypeError: If `sgdargs` is not of type dict.
-        TypeError: If `norm` is not of type  :class:`mindspore.dataset.audio.NormType` .
-        TypeError: If `mel_type` is not of type  :class:`mindspore.dataset.audio.MelType` .
+        TypeError: If `norm` is not of type :class:`mindspore.dataset.audio.NormType` .
+        TypeError: If `mel_type` is not of type :class:`mindspore.dataset.audio.MelType` .
 
     Supported Platforms:
         ``CPU``
@@ -1837,14 +1837,14 @@ class LFCC(AudioTensorOperation):
 
     Args:
         sample_rate (int, optional): Sample rate of audio signal. Default: ``16000``.
-        n_filter (int, optional) : Number of linear filters to apply. Default: ``128``.
-        n_lfcc (int, optional) : Number of lfc coefficients to retain. Default: ``40``.
+        n_filter (int, optional): Number of linear filters to apply. Default: ``128``.
+        n_lfcc (int, optional): Number of lfc coefficients to retain. Default: ``40``.
         f_min (float, optional): Minimum frequency. Default: ``0.0``.
         f_max (float, optional): Maximum frequency. Default: ``None``, will be set to `sample_rate // 2` .
-        dct_type (int, optional) : Type of DCT to use. The value can only be ``2``. Default: ``2``.
-        norm (NormMode, optional) : Norm to use. Default: ``NormMode.ORTHO``.
-        log_lf (bool, optional) : Whether to use log-lf spectrograms instead of db-scaled. Default: ``False``.
-        speckwargs (dict, optional) : Arguments for :class:`mindspore.dataset.audio.Spectrogram`.
+        dct_type (int, optional): Type of DCT to use. The value can only be ``2``. Default: ``2``.
+        norm (NormMode, optional): Norm to use. Default: ``NormMode.ORTHO``.
+        log_lf (bool, optional): Whether to use log-lf spectrograms instead of db-scaled. Default: ``False``.
+        speckwargs (dict, optional): Arguments for :class:`mindspore.dataset.audio.Spectrogram`.
             Default: ``None``, the default setting is a dict including
 
             - 'n_fft': 400
@@ -1936,7 +1936,7 @@ class LFCC(AudioTensorOperation):
 
 class LFilter(AudioTensorOperation):
     """
-    Perform an IIR filter by evaluating different equation.
+    Perform an IIR filter by evaluating a different equation.
 
     Args:
         a_coeffs (Sequence[float]): Denominator coefficients of difference equation of dimension.
@@ -2068,7 +2068,7 @@ class Magphase(AudioTensorOperation):
     Separate a complex-valued spectrogram with shape :math:`(..., 2)` into its magnitude and phase.
 
     Args:
-        power (float): Power of the norm, which must be non-negative. Default: ``1.0``.
+        power (float, optional): Power of the norm, which must be non-negative. Default: ``1.0``.
 
     Raises:
         RuntimeError: If the shape of input audio waveform does not match :math:`(..., 2)`.
@@ -2117,7 +2117,7 @@ class MaskAlongAxis(AudioTensorOperation):
     Apply a mask along `axis` . Mask will be applied from indices `[mask_start, mask_start + mask_width)` .
 
     Args:
-        mask_start (int): Starting position of the mask, which must be non negative.
+        mask_start (int): Starting position of the mask, which must be non-negative.
         mask_width (int): The width of the mask, which must be larger than 0.
         mask_value (float): Value to assign to the masked columns.
         axis (int): Axis to apply mask on (1 for frequency and 2 for time).
@@ -2125,7 +2125,7 @@ class MaskAlongAxis(AudioTensorOperation):
     Raises:
         ValueError: If `mask_start` is invalid (< 0).
         ValueError: If `mask_width` is invalid (< 1).
-        ValueError: If `axis` is not type of int or not within [1, 2].
+        ValueError: If `axis` is not within [1, 2].
 
     Supported Platforms:
         ``CPU``
@@ -2177,7 +2177,7 @@ class MaskAlongAxisIID(AudioTensorOperation):
 
     Args:
         mask_param (int): Number of columns to be masked, will be uniformly sampled from
-            [0, mask_param], must be non negative.
+            [0, mask_param], must be non-negative.
         mask_value (float): Value to assign to the masked columns.
         axis (int): Axis to apply mask on (1 for frequency and 2 for time).
 
@@ -2248,7 +2248,7 @@ class MelScale(AudioTensorOperation):
         n_stft (int, optional): Number of bins in STFT. Default: ``201``.
         norm (NormType, optional): Type of norm, value should be ``NormType.SLANEY`` or ``NormType.NONE``.
             If `norm` is ``NormType.SLANEY``, divide the triangular mel weight by the width of the mel band.
-            Default: ``NormType.NONE``, no narmalization.
+            Default: ``NormType.NONE``, no normalization.
         mel_type (MelType, optional): Type to use, value should be ``MelType.SLANEY`` or ``MelType.HTK``.
             Default: ``MelType.HTK``.
 
@@ -2322,7 +2322,7 @@ class MelSpectrogram(AudioTensorOperation):
         n_fft (int, optional): Size of FFT, creates `n_fft // 2 + 1` bins, which should be greater than 0 and less than
             twice of the last dimension size of the input. Default: ``400``.
         win_length (int, optional): Window size, which should be greater than 0 and no more than `n_fft` . Default:
-            None, will be set to `n_fft` .
+            ``None`` , will be set to `n_fft` .
         hop_length (int, optional): Length of hop between STFT windows, which should be greater than 0.
             Default: ``None``, will be set to `win_length // 2` .
         f_min (float, optional): Minimum frequency, which can't be greater than `f_max` . Default: ``0.0``.
@@ -2340,8 +2340,8 @@ class MelSpectrogram(AudioTensorOperation):
             can be ``BorderType.REFLECT``, ``BorderType.CONSTANT``, ``BorderType.EDGE`` or ``BorderType.SYMMETRIC``.
             Default: ``BorderType.REFLECT``.
         onesided (bool, optional): Controls whether to return half of results to avoid redundancy. Default: ``True``.
-        norm (NormType, optional): If 'slaney', divide the triangular mel weights by the width of the mel band
-            (area normalization). Default: ``NormType.NONE``, no narmalization.
+        norm (NormType, optional): If ``NormType.SLANEY``, divide the triangular mel weights by the width of the mel
+            band (area normalization). Default: ``NormType.NONE``, no normalization.
         mel_scale (MelType, optional): Mel scale to use, can be ``MelType.SLANEY`` or ``MelType.HTK``.
             Default: ``MelType.HTK``.
 
@@ -2367,7 +2367,7 @@ class MelSpectrogram(AudioTensorOperation):
         ValueError: If `n_mels` is a negative number.
         ValueError: If `f_min` is greater than `f_max` .
         ValueError: If `f_max` is a negative number.
-        ValueError: If `f_min` is not less than `sample_rate // 2` when `f_max` is set to None.
+        ValueError: If `f_min` is not less than `sample_rate // 2` when `f_max` is set to ``None``.
         ValueError: If `power` is not positive.
         ValueError: If `pad` is a negative number.
         ValueError: If `win_length` is not positive.
@@ -2470,9 +2470,10 @@ class MFCC(AudioTensorOperation):
 
     Raises:
         TypeError: If `sample_rate` is not of type int.
-        TypeError: If `log_mels` is not of type bool.
-        TypeError: If `norm` is not of type :class:`mindspore.dataset.audio.NormMode` .
         TypeError: If `n_mfcc` is not of type int.
+        TypeError: If `dct_type` is not of type int.
+        TypeError: If `norm` is not of type :class:`mindspore.dataset.audio.NormMode` .
+        TypeError: If `log_mels` is not of type bool.
         TypeError: If `melkwargs` is not of type dict.
         ValueError: If `sample_rate` is a negative number.
         ValueError: If `n_mfcc` is a negative number.
@@ -3199,7 +3200,7 @@ class Spectrogram(TensorOperation):
         window (WindowType, optional): Window function that is applied/multiplied to each frame/window,
             can be ``WindowType.BARTLETT``, ``WindowType.BLACKMAN``, ``WindowType.HAMMING``, ``WindowType.HANN``
             or ``WindowType.KAISER``. Currently, Kaiser window is not supported on macOS. Default: ``WindowType.HANN``.
-        power (float, optional): Exponent for the magnitude spectrogram, must be non negative,
+        power (float, optional): Exponent for the magnitude spectrogram, must be non-negative,
             e.g., ``1`` for energy, ``2`` for power, etc. Default: ``2.0``.
         normalized (bool, optional): Whether to normalize by magnitude after stft. Default: ``False``.
         center (bool, optional): Whether to pad waveform on both sides. Default: ``True``.
@@ -3300,7 +3301,7 @@ class TimeMasking(AudioTensorOperation):
         TypeError: If `time_mask_param` is not of type int.
         ValueError: If `time_mask_param` is greater than the length of audio waveform in time domain.
         TypeError: If `mask_start` is not of type int.
-        ValueError: If `mask_start` a negative number.
+        ValueError: If `mask_start` is a negative number.
         TypeError: If `mask_value` is not of type float.
         ValueError: If `mask_value` is a negative number.
         RuntimeError: If input tensor is not in shape of <..., freq, time>.
@@ -3501,7 +3502,7 @@ class Vad(AudioTensorOperation):
         noise_down_time (float, optional): Time constant used by the adaptive noise estimator for when the noise level
             is decreasing. Default: ``0.01``.
         noise_reduction_amount (float, optional): Amount of noise reduction to use in the detection algorithm.
-            Default: 1.35.
+            Default: ``1.35``.
         measure_freq (float, optional): Frequency of the algorithm's processing/measurements. Default: ``20.0``.
         measure_duration (float, optional): The duration of measurement. Default: ``None``,
             will use twice the measurement period.
@@ -3624,7 +3625,7 @@ class Vol(AudioTensorOperation):
 
     Args:
         gain (float): Gain at the boost (or attenuation).
-            If `gain_type` is ``GainType.AMPLITUDE``, it is a non negative amplitude ratio.
+            If `gain_type` is ``GainType.AMPLITUDE``, it is a non-negative amplitude ratio.
             If `gain_type` is ``GainType.POWER``, it is a power (voltage squared).
             If `gain_type` is ``GainType.DB``, it is in decibels.
         gain_type (GainType, optional): Type of gain, can be ``GainType.AMPLITUDE``, ``GainType.POWER``
