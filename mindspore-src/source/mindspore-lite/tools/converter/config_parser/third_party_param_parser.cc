@@ -18,6 +18,7 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <unordered_map>
 #include "include/errorcode.h"
 #include "src/common/log_adapter.h"
 #include "nnacl_c/op_base.h"

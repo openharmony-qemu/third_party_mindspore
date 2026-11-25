@@ -9,7 +9,9 @@ MindSpore Lite面向不同硬件设备提供轻量化AI推理加速能力，使�
 
 MindSpore Lite针对AIGC、语音类算法以及CV类模型推理，实现推理性能倍增，在华为多款旗舰手机落地商用落地。如下图所示，MindSpore Lite支持CV算法的图像风格迁移与图像分割。
 
-<img src="docs/screenshot_001.png" alt="original image for image segmentation" width="180"/> <img src="docs/screenshot_002.png" alt="image segmentation rendering" width="180"/> <img src="docs/screenshot_003.png" alt="image style transfer original image" width="180"/> <img src="docs/screenshot_004.png" alt="Image style transfer rendering" width="180"/>
+<img src="docs/img/mindir_infer_case_3.gif" alt="mindir infer case 3" style="height: 135px;" width="240"/>
+
+<img src="docs/img/screenshot_001.png" alt="original image for image segmentation" width="180"/> <img src="docs/img/screenshot_002.png" alt="image segmentation rendering" width="180"/> <img src="docs/img/screenshot_003.png" alt="image style transfer original image" width="180"/> <img src="docs/img/screenshot_004.png" alt="Image style transfer rendering" width="180"/>
 
 ## 快速入门
 
@@ -17,17 +19,17 @@ MindSpore Lite针对AIGC、语音类算法以及CV类模型推理，实现推理
 
     MindSpore Lite支持多种不同的硬件后端，其中：
 
-    - 针对服务侧设备，用户可以通过设置`MSLITE_ENABLE_CLOUD_INFERENCE`等编译选项，编译出动态库以及Python wheel包，用于昇腾、CPU硬件的推理，详细编译教程，可以参考[MindSpore Lite官网](https://www.mindspore.cn/lite/docs/zh-CN/master/mindir/build.html)。
+    - 针对服务侧设备，用户可以通过设置`MSLITE_ENABLE_CLOUD_INFERENCE`等编译选项，编译出动态库以及Python wheel包，用于昇腾、CPU硬件的推理，详细编译教程，可以参考[MindSpore Lite官网](https://www.mindspore.cn/lite/cloud_docs/zh-CN/master/use/build.html)。
 
-    - 针对端、边设备，可以通过不同的交叉编译工具链编译出不同的动态库，详细编译教程，可以参考[MindSpore Lite官网](https://www.mindspore.cn/lite/docs/zh-CN/master/build/build.html)。
+    - 针对端、边设备，可以通过不同的交叉编译工具链编译出不同的动态库，详细编译教程，可以参考[MindSpore Lite官网](https://www.mindspore.cn/lite/docs/zh-CN/master/use/build.html)。
 
 2. 模型转换
 
     MindSpore Lite支持将MindSpore、ONNX、TF等多种AI框架序列化出的模型转换成MindSpore Lite格式的IR，为了更高效地实现模型推理，MindSpore Lite支持将模型转换成`.mindir`格式或`.ms`格式，其中：
 
-    - `.mindir`模型：用于服务侧设备的推理，可以更好地兼容MindSpore训练框架导出的模型结构，主要适用于昇腾卡，以及X86/Arm架构的CPU硬件，详细的转换方法可以参考[转换工具教程](https://www.mindspore.cn/lite/docs/zh-CN/master/mindir/converter.html)。
+    - `.mindir`模型：用于服务侧设备的推理，可以更好地兼容MindSpore训练框架导出的模型结构，主要适用于昇腾卡，以及X86/Arm架构的CPU硬件，详细的转换方法可以参考[转换工具教程](https://www.mindspore.cn/lite/cloud_docs/zh-CN/master/mindir/converter_tool.html)。
 
-    - `.ms`模型：主要用于端、边设备的推理，主要适用于麒麟NPU、Arm架构CPU等终端硬件。为了更好地降低模型文件大小，`.ms`的模型通过protobuffer进行序列化与反序列化，详细的转换工具使用方式可以参考[转换教程](https://www.mindspore.cn/lite/docs/zh-CN/master/converter/converter_tool.html)。
+    - `.ms`模型：主要用于端、边设备的推理，主要适用于麒麟NPU、Arm架构CPU等终端硬件。为了更好地降低模型文件大小，`.ms`的模型通过flatbuffers进行序列化与反序列化，详细的转换工具使用方式可以参考[转换教程](https://www.mindspore.cn/lite/docs/zh-CN/master/converter/converter_tool.html)。
 
 3. 模型推理
 
@@ -35,21 +37,23 @@ MindSpore Lite针对AIGC、语音类算法以及CV类模型推理，实现推理
 
     - Python API接口用例
 
-        [`.mindir`基于Python接口推理用例](https://www.mindspore.cn/lite/docs/zh-CN/master/mindir/runtime_python.html)
+        [`.mindir`基于Python接口推理用例](https://www.mindspore.cn/lite/cloud_docs/zh-CN/master/mindir/runtime_python.html)
 
     - C/C++完整用例
 
-        [`.mindir`模型基于C/C++接口推理用例](https://www.mindspore.cn/lite/docs/zh-CN/master/mindir/runtime_cpp.html)
+        [`.mindir`模型基于C/C++接口推理用例](https://www.mindspore.cn/lite/cloud_docs/zh-CN/master/mindir/runtime_cpp.html)
 
         [`.ms`模型基于C/C++接口推理用例](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/mindspore-guidelines-based-native)
 
     - Java完整用例
 
-        [`.mindir`模型基于Java接口推理用例](https://www.mindspore.cn/lite/docs/zh-CN/master/mindir/runtime_java.html)
+        [`.mindir`模型基于Java接口推理用例](https://www.mindspore.cn/lite/cloud_docs/zh-CN/master/mindir/runtime_java.html)
 
 ## 技术方案
 
-<img src="docs/MindSpore-Lite-architecture.png" alt="MindSpore Lite Architecture" width="800"/>
+<img src="docs/img/MindSpore-Lite-architecture-zh-cn.png" alt="MindSpore Lite Architecture" width="800"/>
+
+- MindSpore Lite云侧推理导出`.mindir`模型，支持Atlas 300I Duo、Atlas 800IA3等昇腾系列加速卡及X86/ARM架构CPU；端侧推理导出`.ms`模型，支持通用CPU与Kirin NPU。
 
 ### MindSpore Lite技术特点
 
@@ -81,6 +85,30 @@ MindSpore Lite针对AIGC、语音类算法以及CV类模型推理，实现推理
 
 如果您想要进一步学习和使用 MindSpore Lite，可以参考以下内容：
 
+### 云侧推理模型支持列表
+
+| 图像/视频生成模型 | 视觉语言模型(VLM) | 大语言模型(LLM) | 音频模型(ASR/TTS) | 自动驾驶/具身智能 | 信息检索/向量嵌入/CNN/其他模型 |
+| :--------------: | :--------------: | :-------------: | :--------------: | :--------------: | :---------------------------: |
+| Kandinsky-5.0-I2V-Lite-5s | Qwen3-VL-8B-Thinking | Qwen3.6-27B | WeNet | Mask2Former | [Qwen3-Reranker-4B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_reranker_4b) &#9989; |
+| Kand0-T2V0-T2V-Lite-sft-10s | [Qwen3-VL-8B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_vl_8b_instruct) &#9989; | Qwen3.5-27B | [FireRedASR-AED-L](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/fireredasr_aed_l) &#9989; | DinoV3 | [Qwen3-VL-Reranker-8B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_reranker_8b) &#9989; |
+| Kandinsky-5.0-T2I-Lite | [Qwen3-VL-4B-Thinking](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_vl_4b_thinking) &#9989; | Qwen3.5-9B | [CosyVoice2-0.5B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/cosyvoice2_0.5b) &#9989; | CenterPoint(2D) | [Qwen3-VL-Reranker-2B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_vl_reranker_2b) &#9989; |
+| Kandinsky-5.0-I2I-Lite | [Qwen3-VL-4B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_vl_4b_instruct) &#9989; | [Qwen3.5-4B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3.5_4b) &#9989; | CosyVoice3-0.5B | CenterPoint(3D) | Qwen3-VL-Embedding-8B |
+| Wan2.1-T2V-1.3B | [Qwen3-VL-2B-Thinking](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_vl_2b_thinking) &#9989; | [Qwen3.5-2B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3.5_2b) &#9989; | Qwen3-ASR-0.6B | [bevdet-r50](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/bevdet) &#9989; | [Qwen3-VL-Embedding-2B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_vl_embedding_2b) &#9989; |
+| Wan2.1-T2V-14B | [Qwen3-VL-2B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_vl_2b_instruct) &#9989; | [Qwen3.5-0.8B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_5_0.8b) &#9989; | [Qwen3-ASR-1.7B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_asr_1.7b) &#9989; | flashOCC | [Qwen3-Reranker-0.6B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_reranker_0.6b) &#9989; |
+| Wan2.1-I2V-14B-480P | [Qwen2.5-VL-3B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2.5_vl_3b_instruct) &#9989; | Qwen3-30B-A3B | Qwen3-TTS-12Hz-1.7B-Base | TinyVLA | [jina-reranker-v3](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/jina_reranker_v3) &#9989; |
+| Wan2.2-TI2V-5B | Qwen2-VL-2B-Instruct | [Qwen3-8B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_8b) &#9989; | [Qwen3-TTS-12Hz-1.7B-CustomVoice](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_tts_12hz_1.7b_customvoice) &#9989; | GR00TN1.7 | [Qwen3-Embedding-0.6B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_embedding_0_6b) &#9989; |
+| Wan2.2-T2V-A14B | Qwen2-VL-2B | [Qwen3-4B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_4b) &#9989; | Qwen3-TTS-12Hz-1.7B-VoiceDesign | SpatialVLA | [Qwen3-Embedding-4B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_embedding_4b) &#9989; |
+| Wan2.2-I2V-A14B | InternVL3_5-4B-Flash | [Qwen3-1.7B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_1.7b) &#9989; | Qwen3-TTS-12Hz-0.6B-Base | SmolVLA | [yolov10x](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/yolov10/yolov10-X) &#9989; |
+| Wan2.2-Animate-14B | InternVL3_5-2B-Flash | [Qwen3-0.6B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3_0.6b) &#9989; | Qwen3-TTS-12Hz-0.6B-CustomVoice | MiniVLA | [vit-base-patch16-224](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/vit_base_patch16_224) &#9989; |
+| Qwen-Image-Edit | InternVL3_5-1B-Flash | [Qwen2.5-7B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2.5_7b) &#9989; | | openVLA | [bert-base-chinese](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/bert_base_chinese) &#9989; |
+| Qwen-Image | InternVL3-2B | [Qwen2.5-3B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2.5_3b) &#9989; | | [openpi pi 0.5](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/open_pi_0.5) &#9989; | [Qwen2.5-Math-1.5B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2.5_math_1.5b) &#9989; |
+| FLUX.1-dev | InternVL3-1B | [Qwen2.5-0.5B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2.5_0.5b) &#9989; | | | [Qwen2.5-Math-1.5B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2.5_math_1.5b_instruct) &#9989; |
+| stable-diffusion-v1-5 | llava-v1.6 | [Qwen2-7B-Instruct](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2_7b) &#9989; | | | [Qwen3Guard-Gen-0.6B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen3guard_gen_0_6b) &#9989; |
+| stable-diffusion-2-1 | LLaVa | [Qwen2-1.5B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2_1.5b) &#9989; | | | [GLiNER-Large-v2.5](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/gliner_large-v2.5) &#9989; |
+| stable-diffusion-xl-base-1.0 | BLIP | [Qwen2-0.5B](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/qwen2_0.5b) &#9989; | | | [GLM-OCR](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/glm_ocr) &#9989; |
+| | BLIP-2 | Qwen1.5-moe-a2.7B | | | [Grounding-DINO-Base](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/grounding_dino_base) &#9989; |
+| | [CLIP](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/clip_vit_base_patch32) &#9989; | | | | [yolov8](https://atomgit.com/mindspore/mindspore-lite/tree/master/mindspore-lite/examples/base_models/yolov8) &#9989; |
+
 ### API与文档
 
 1. API文档：
@@ -97,7 +125,7 @@ MindSpore Lite针对AIGC、语音类算法以及CV类模型推理，实现推理
 
 ### 关键特性能力
 
-- [支持昇腾硬件推理](https://www.mindspore.cn/lite/docs/zh-CN/master/mindir/runtime_python.html)
+- [支持昇腾硬件推理](https://www.mindspore.cn/lite/cloud_docs/zh-CN/master/mindir/runtime_python.html)
 
 - [支持鸿蒙](https://developer.huawei.com/consumer/cn/sdk/mindspore-lite-kit)
 
@@ -107,9 +135,11 @@ MindSpore Lite针对AIGC、语音类算法以及CV类模型推理，实现推理
 
 - [基准调试工具](https://www.mindspore.cn/lite/docs/zh-CN/master/tools/benchmark.html)
 
+> 此外，MindSpore Lite云侧推理提供了完全独立的加速组件Lite Boost，用于提升基于PyTorch接口的云侧推理的推理性能，有关Lite Boost的详细说明，请参考[Lite Boost](mindspore-lite/lite_boost/README.md)章节。
+
 ## 交流与反馈
 
-- 欢迎您通过[Gitee Issues](https://gitee.com/mindspore/mindspore-lite/issues)来提交问题、报告与建议。
+- 欢迎您通过[AtomGit Issues](https://atomgit.com/mindspore/mindspore-lite/issues)来提交问题、报告与建议。
 
 - 欢迎您通过[社区论坛](https://discuss.mindspore.cn/c/mindspore-lite/38)进行技术、问题交流。
 
@@ -117,10 +147,10 @@ MindSpore Lite针对AIGC、语音类算法以及CV类模型推理，实现推理
 
 ## 周边社区
 
-- [MindSpore](https://gitee.com/mindspore/mindspore)
+- [MindSpore](https://atomgit.com/mindspore/mindspore)
 
-- [MindOne](https://github.com/mindspore-lab/mindone)
+- [MindOne](https://atomgit.com/mindspore/mindone)
 
-- [Mindyolo](https://github.com/mindspore-lab/mindyolo)
+- [Mindyolo](https://atomgit.com/mindspore/mindyolo)
 
-- [OpenHarmony](https://gitcode.com/openharmony/third_party_mindspore)
+- [OpenHarmony](https://atomgit.com/openharmony/third_party_mindspore)

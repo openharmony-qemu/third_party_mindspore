@@ -33,7 +33,7 @@ namespace nnie {
 class CustomAllocator : public Allocator {
  public:
   CustomAllocator() {}
-  ~CustomAllocator() override{};
+  ~CustomAllocator() override {};
   void *Malloc(size_t size) override { return nullptr; }
   void Free(void *ptr) override {}
   int RefCount(void *ptr) override { return 1; }

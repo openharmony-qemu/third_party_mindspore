@@ -19,10 +19,14 @@
 #include <algorithm>
 #include <string>
 #include "plugin/ascend/res_manager/stream_manager/ascend_stream_manager.h"
-#include "mindspore/ccsrc/pyboost/auto_generate/convolution.h"
-#include "mindspore/ccsrc/pyboost/auto_generate/reshape.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
-#include "kernel/ascend/aclnn/pyboost_impl/aclnn_utils.h"
+#include "include/pynative/utils/pyboost/auto_generate/convolution.h"
+#include "include/pynative/utils/pyboost/infer_output.h"
+#include "mindspore/ccsrc/include/pynative/utils/pyboost/functions/auto_generate/functions.h"
+#include "include/pynative/utils/pyboost/functions/auto_grad_guard.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
+#include "kernel/ascend/aclnn/pyboost_impl/pyboost_aclnn_utils.h"
+#include "include/pynative/utils/pyboost/tensor_memory.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
 
 namespace mindspore {
 namespace kernel {
@@ -41,13 +45,15 @@ bool Conv1DBatchify(const ShapeVector &input_shape, const int64_t num_spatial_di
 }
 }  // namespace
 
-tensor::TensorPtr Conv1DExtAscendCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &input_tensor,
-                                           const TensorPtr &weight_tensor, const std::optional<TensorPtr> &bias_tensor,
+tensor::TensorPtr Conv1DExtAscendCustomize(const tensor::TensorPtr &input_tensor,
+                                           const tensor::TensorPtr &weight_tensor,
+                                           const std::optional<tensor::TensorPtr> &bias_tensor,
                                            const ValueTuplePtr &stride, const ValueTuplePtr &pad,
                                            const ValueTuplePtr &dilation, const Int64ImmPtr &group) {
-  OpRunner::InferOpOutput(op, input_tensor, weight_tensor, bias_tensor, stride, pad, dilation, group);
-  PyBoostUtils::PrepareOpInputs(op->device_context(), op->stream_id(), input_tensor, weight_tensor, bias_tensor);
-  PyBoostUtils::PrepareOpOutputs(op->device_context(), op->stream_id(), op->outputs());
+  // Trigger Conv1DExtFuncImpl::InferShape/InferType to recover the arg-validation
+  // that decoupling from OpRunner removed; the inferred output is unused — the
+  // real result is computed below via convolution / reshape.
+  (void)InferOutput<1>(prim::kPrimConv1DExt, input_tensor, weight_tensor, bias_tensor, stride, pad, dilation, group);
   auto input_shape = input_tensor->shape();
   auto is_batchify = Conv1DBatchify(input_shape, 1, "conv1d");
 
@@ -59,7 +65,6 @@ tensor::TensorPtr Conv1DExtAscendCustomize(const std::shared_ptr<OpRunner> &op, 
   if (is_batchify) {
     auto output_imm = convolution_op->Call(input_tensor, weight_tensor, bias_tensor, stride, pad, dilation,
                                            transposed_imm, output_padding_vector_1d_imm, group);
-    op->set_outputs(convolution_op->outputs());
     return output_imm;
   } else {
     std::vector<int64_t> expand_input_shape;
@@ -67,8 +72,8 @@ tensor::TensorPtr Conv1DExtAscendCustomize(const std::shared_ptr<OpRunner> &op, 
     std::transform(input_shape.begin(), input_shape.end(), std::back_inserter(expand_input_shape),
                    [](int64_t e) { return e; });
 
-    auto reshape_op = CREATE_PYBOOST_OP(Reshape, device::DeviceType::kAscend);
-    auto expand_input_x_imm = reshape_op->Call(input_tensor, expand_input_shape);
+    kernel::pyboost::RequireGradGuard require_grad_guard(false);
+    auto expand_input_x_imm = reshape(input_tensor, expand_input_shape);
 
     auto output_imm = convolution_op->Call(expand_input_x_imm, weight_tensor, bias_tensor, stride, pad, dilation,
                                            transposed_imm, output_padding_vector_1d_imm, group);
@@ -78,8 +83,7 @@ tensor::TensorPtr Conv1DExtAscendCustomize(const std::shared_ptr<OpRunner> &op, 
     for (int64_t i = 1; i < SizeToLong(output_imm_shape.size()); i++) {
       squeeze_output_shape.emplace_back(output_imm_shape[i]);
     }
-    auto squeeze_output_tensor = reshape_op->Call(output_imm, squeeze_output_shape);
-    op->set_outputs(reshape_op->outputs());
+    auto squeeze_output_tensor = reshape(output_imm, squeeze_output_shape);
     return squeeze_output_tensor;
   }
 }

@@ -20,6 +20,7 @@ from mindspore.communication import GlobalComm, get_group_rank_from_world_rank, 
 from mindspore.communication.management import _get_group
 from mindspore.communication._comm_helper import _get_group_rank_from_world_rank_from_cache_helper, _get_rank_helper
 from mindspore.common.tensor import Tensor
+from mindspore.common._decorator import deprecated
 from mindspore._c_expression import TensorPy as Tensor_
 from mindspore.ops import ReduceOp, cat
 from mindspore.ops._primitive_cache import _get_cache_prim
@@ -67,7 +68,7 @@ class CommHandle(CommHandle_):
     """
 
     def __init__(self, handle=None, exec_sync=False):
-        super(CommHandle, self).__init__()
+        super(CommHandle, self).__init__() # pylint: disable=super-with-arguments
         self.handle = handle
         self.exec_sync = exec_sync
 
@@ -95,19 +96,32 @@ class CommHandle(CommHandle_):
             ms.runtime.synchronize()
 
 
+    def __repr__(self):
+        """Return string representation for debugging."""
+        if self.handle:
+            try:
+                # Get the underlying CommHandle pointer address (this in C++)
+                comm_handle_ptr_str = self.handle.get_comm_handle_ptr_str()
+                return f"CommHandle(handle={self.handle}, CommHandle_ptr={comm_handle_ptr_str})"
+            except Exception:  # pylint: disable=broad-exception-caught
+                # __repr__ must never throw exceptions, so catch everything
+                return f"CommHandle(handle={self.handle})"
+        return "CommHandle(handle=None)"
+
+
 default_handle = CommHandle()
 
 
 def _check_split_sizes_sequence(tensor, sequence):
     if not sequence:
-        raise TypeError(f"sequence can not be empty list.")
+        raise TypeError("sequence can not be empty list.")
     element0 = sequence[0]
     for idx in range(1, len(sequence)):
         if sequence[idx] != element0:
-            raise TypeError(f"sequence containing different elements is not supported yet. "
-                            f"Elements must be the same.")
+            raise TypeError("sequence containing different elements is not supported yet. "
+                            "Elements must be the same.")
     if sum(sequence) != tensor.shape[0]:
-        raise TypeError(f" The sum of sequence should equal to tensor.shape[0].")
+        raise TypeError(" The sum of sequence should equal to tensor.shape[0].")
 
 
 def _check_compute_split_count(tensor, output_split_sizes, input_split_sizes, group):
@@ -133,7 +147,7 @@ def _check_compute_split_count(tensor, output_split_sizes, input_split_sizes, gr
         split_count = tensor.shape[0] // output_split_value
     elif input_split_value and output_split_value:
         if input_split_value != output_split_value:
-            raise TypeError(f"input_split_value should equal to output_split_value.")
+            raise TypeError("input_split_value should equal to output_split_value.")
         split_count = tensor.shape[0] // input_split_value
     else:
         split_count = group_size
@@ -197,9 +211,13 @@ def _contiguous(tensor):
     return tensor
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.all_reduce", False)
 def all_reduce(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP, async_op=False):
     """
-    Reduce tensors across all devices in such a way that all deviceswill get the same final result,
+    `mindspore.communication.comm_func.all_reduce` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.all_reduce` instead.
+
+    Reduce tensors across all devices in such a way that all devices will get the same final result,
     returns the tensor which is all reduced.
 
     Note:
@@ -224,7 +242,7 @@ def all_reduce(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP, async
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -232,7 +250,7 @@ def all_reduce(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP, async
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -262,12 +280,17 @@ def all_reduce(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP, async
     return _deal_comm_outputs(output, async_op)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.all_gather_into_tensor", False)
 def all_gather_into_tensor(tensor, group=GlobalComm.WORLD_COMM_GROUP, async_op=False):
     """
+    `mindspore.communication.comm_func.comm_func.comm_func.all_gather_into_tensor` is deprecated from version 2.9.0
+    and will be removed in a future version. Please use :func:`mindspore.ops.communication.all_gather_into_tensor`
+    instead.
+
     Gathers tensors from the specified communication group and returns the tensor which is all gathered.
 
     Note:
-        - The tensors must have the same shape and format in all processes of the collection.
+        The tensors must have the same shape and format in all processes of the collection.
 
     Args:
         tensor (Tensor): The input tensor to be all gathered into tensor.
@@ -289,7 +312,7 @@ def all_gather_into_tensor(tensor, group=GlobalComm.WORLD_COMM_GROUP, async_op=F
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -297,7 +320,7 @@ def all_gather_into_tensor(tensor, group=GlobalComm.WORLD_COMM_GROUP, async_op=F
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -321,7 +344,7 @@ def all_gather_into_tensor(tensor, group=GlobalComm.WORLD_COMM_GROUP, async_op=F
     if not isinstance(tensor, (Tensor, Tensor_)):
         raise TypeError("For all_gather_into_tensor, the input tensor must be tensor")
     group = _get_group(group)
-    global _GROPU_SIZE_CACHE
+    global _GROPU_SIZE_CACHE # pylint: disable=global-variable-not-assigned
     if group not in _GROPU_SIZE_CACHE:
         _GROPU_SIZE_CACHE[group] = get_group_size(group)
     group_size = _GROPU_SIZE_CACHE[group]
@@ -330,8 +353,12 @@ def all_gather_into_tensor(tensor, group=GlobalComm.WORLD_COMM_GROUP, async_op=F
     return _deal_comm_outputs(output, async_op)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.reduce_scatter_tensor", False)
 def reduce_scatter_tensor(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP, async_op=False):
     r"""
+    `mindspore.communication.comm_func.reduce_scatter_tensor` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.reduce_scatter_tensor` instead.
+
     Reduces and scatters tensors from the specified communication group and
     returns the tensor which is reduced and scattered.
 
@@ -339,7 +366,7 @@ def reduce_scatter_tensor(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_G
         The tensors must have the same shape and format in all processes of the collection.
 
     Args:
-        tensor(Tensor): The input tensor to be reduced and scattered, suppose it has a shape :math:`(N, *)`, where `*`
+        tensor (Tensor): The input tensor to be reduced and scattered, suppose it has a shape :math:`(N, *)`, where `*`
             means any number of additional dimensions. N must be divisible by rank_size.
             rank_size refers to the number of cards in the communication group.
         op (str, optional): Specifies an operation used for element-wise reductions,
@@ -349,7 +376,7 @@ def reduce_scatter_tensor(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_G
         async_op (bool, optional): Whether this operator should be an async operator. Default: ``False`` .
 
     Returns:
-        Tuple(Tensor, CommHandle), the output tensor has the same dtype as `input_x` with a shape of
+        Tuple(Tensor, CommHandle), the output tensor has the same dtype as `tensor` with a shape of
         :math:`(N/rank\_size, *)`. CommHandle is an async work handle, if `async_op` is set to True.
         CommHandle will be None, when `async_op` is False.
 
@@ -359,7 +386,7 @@ def reduce_scatter_tensor(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_G
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -367,7 +394,7 @@ def reduce_scatter_tensor(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_G
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -391,7 +418,7 @@ def reduce_scatter_tensor(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_G
     if not isinstance(tensor, (Tensor, Tensor_)):
         raise TypeError("For reduce_scatter_tensor, the input tensor must be tensor")
     group = _get_group(group)
-    global _GROPU_SIZE_CACHE
+    global _GROPU_SIZE_CACHE # pylint: disable=global-variable-not-assigned
     if group not in _GROPU_SIZE_CACHE:
         _GROPU_SIZE_CACHE[group] = get_group_size(group)
     rank_size = _GROPU_SIZE_CACHE[group]
@@ -400,8 +427,12 @@ def reduce_scatter_tensor(tensor, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_G
     return _deal_comm_outputs(output, async_op)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.reduce", False)
 def reduce(tensor, dst, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP):
     """
+    `mindspore.communication.comm_func.reduce` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.reduce` instead.
+
     Reduces tensors across the processes in the specified communication group, sends the result
     to the target dst(global rank), and returns the tensor which is sent to the target process.
 
@@ -427,7 +458,7 @@ def reduce(tensor, dst, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP):
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -436,7 +467,7 @@ def reduce(tensor, dst, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP):
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
 
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -454,7 +485,7 @@ def reduce(tensor, dst, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP):
         >>> print(output)
         Process with rank 1: [[4. 4. 4. 4. 4. 4. 4. 4.]
                              [4. 4. 4. 4. 4. 4. 4. 4.]],
-        Other proesses: [0.].
+        Other processes: [0.].
     """
 
     if not isinstance(tensor, (Tensor, Tensor_)):
@@ -466,6 +497,9 @@ def reduce(tensor, dst, op=ReduceOp.SUM, group=GlobalComm.WORLD_COMM_GROUP):
 
 class P2POp:
     """
+    `mindspore.communication.comm_func.P2POp` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.P2POp` instead.
+
     Object for `batch_isend_irecv` input, to store information of ``"isend"`` and ``"irecv"``.
 
     Note:
@@ -473,18 +507,18 @@ class P2POp:
         - `tensor` will not be modified in-place by final result.
 
     Args:
-        op(Union[str, function]): Only string of ``"isend"`` and ``"irecv"`` are allow.
+        op (Union[str, function]): Only string of ``"isend"`` and ``"irecv"`` are allow.
                                   Or function of ``comm_func.isend`` and ``comm_func.irecv`` are allow.
-        tensor(Union[Tensor, Tuple(int)]): tensor for sending/receiving or receive tensor shape
+        tensor (Union[Tensor, Tuple(int)]): tensor for sending/receiving or receive tensor shape
                                            when `op` is ``"irecv"``.
-        peer(int): remote global rank for send/receive.
-        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP`` , which
+        peer (int): remote global rank for send/receive.
+        group (str, optional): The communication group to work on. Default: ``None`` , which
             means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
-        tag(int, optional): currently not supported yet. default: ``0``.
+        tag (int, optional): currently not supported yet. Default: ``0``.
 
     Keyword Args:
         recv_dtype (mindspore.dtype, optional): when `tensor` is a tuple shape, this arg will be used and has
-                                               to be configured. default: ``None``
+            to be configured. Default: ``None``.
 
     Returns:
         P2POp Object.
@@ -495,9 +529,20 @@ class P2POp:
         NotImplementedError: when `tag` is not 0.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
+        .. note::
+            Before running the following examples, you need to configure the communication environment variables.
+
+            For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
+            without any third-party or configuration file dependencies.
+            Please see the `msrun startup
+            <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
+            for more details.
+
+            This example should be run with 2 devices.
+
         >>> import numpy as np
         >>> import mindspore as ms
         >>> import mindspore.communication as comm
@@ -511,6 +556,7 @@ class P2POp:
         >>> recv_op = comm.comm_func.P2POp('irecv', (), 0, recv_dtype=ms.float32)
     """
 
+    @deprecated("2.9.0", "mindspore.ops.communication.P2POp", False)
     def __init__(self, op, tensor, peer, group=None, tag=0, *, recv_dtype=None):
         self.op = op
         self.tensor = tensor
@@ -542,19 +588,24 @@ class P2POp:
         return object.__new__(cls)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.batch_isend_irecv", False)
 def batch_isend_irecv(p2p_op_list):
     """
+    `mindspore.communication.comm_func.batch_isend_irecv` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.batch_isend_irecv` instead.
+
     Batch send and recv tensors asynchronously.
 
     Note:
         - The 'isend' and 'irecv' of `P2POp` in `p2p_op_list` between ranks need to match each other.
         - `P2POp` in `p2p_op_list` can only use the same communication group.
-        - `tag` of `P2POp` in `p2p_op_list` is not support yet.
+        - `tag` of `P2POp` in `p2p_op_list` is not supported yet.
         - `tensor` of `P2POp` in `p2p_op_list` will not be modified by result inplace.
         - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
-        p2p_op_list(P2POp): list contains `P2POp`. `P2POp` is type of :class:`mindspore.communication.comm_func.P2POp`
+        p2p_op_list (list[P2POp]): list contains `P2POp`. `P2POp` is type of
+            :class:`mindspore.communication.comm_func.P2POp`.
 
     Returns:
         tuple(Tensor). Output tensors is corresponding to `p2p_op_list`.
@@ -565,7 +616,7 @@ def batch_isend_irecv(p2p_op_list):
         TypeError: If `p2p_op_list` are not all type of `P2POp`.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -573,7 +624,7 @@ def batch_isend_irecv(p2p_op_list):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -614,7 +665,7 @@ def batch_isend_irecv(p2p_op_list):
         raise TypeError(f"p2p_op_list must be type of list, but got type of {p2p_op_list}.")
 
     if not p2p_op_list:
-        raise TypeError(f"p2p_op_list can not be empty list.")
+        raise TypeError("p2p_op_list can not be empty list.")
     group = p2p_op_list[0].group
     if group is None:
         group = GlobalComm.WORLD_COMM_GROUP
@@ -657,33 +708,37 @@ def batch_isend_irecv(p2p_op_list):
     return output
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.scatter_tensor", False)
 def scatter_tensor(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP):
     r"""
-    Scatter tensor evently across the processes in the specified communication group.
+    `mindspore.communication.comm_func.scatter_tensor` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.scatter_tensor` instead.
+
+    Scatter tensor evenly across the processes in the specified communication group.
 
     Note:
-        The interface behavior only support Tensor input and scatter evenly, which
-        is different from that of `pytoch.distributed.scatter`.
-        Only the tensor in process `src` (global rank) will do scatter.
-        Only support PyNative mode, Graph mode is not currently supported.
+        - The interface behavior only support Tensor input and scatter evenly, which
+          is different from that of `pytorch.distributed.scatter`.
+        - Only the tensor in process `src` (global rank) will do scatter.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
-        tensor (Tensor):  The input tensor to be scattered. The shape of tensor is :math:`(x_1, x_2, ..., x_R)`.
+        tensor (Tensor): The input tensor to be scattered. The shape of tensor is :math:`(x_1, x_2, ..., x_R)`.
         src (int, optional): Specifies the rank(global rank) of the process that send the tensor.
             And only process `src` will send the tensor.
-        group (str, optional): The communication group to work on.
-            Default: "GlobalComm.WORLD_COMM_GROUP".
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
 
     Returns:
         Tensor, the shape of output is :math:`(x_1/src\_rank, x_2, ..., x_R)`. The dimension 0 of data is equal to
         the dimension of input tensor divided by `src`, and the other dimension keep the same.
 
-    Raise:
+    Raises:
         TypeError: If the type of the first input parameter is not Tensor, or any of `op` and `group` is not a str.
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend`` ``GPU``
+        Deprecated
 
     Examples:
         .. note::
@@ -691,7 +746,7 @@ def scatter_tensor(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -723,8 +778,12 @@ def scatter_tensor(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP):
     return _op(tensor)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.gather_into_tensor", False)
 def gather_into_tensor(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP):
     r"""
+    `mindspore.communication.comm_func.gather_into_tensor` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.gather_into_tensor` instead.
+
     Gathers tensors from the specified communication group. The operation will gather the tensor
     from processes according to dimension 0.
 
@@ -735,20 +794,22 @@ def gather_into_tensor(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP):
 
     Args:
         tensor (Tensor): The tensor to be gathered. The shape of tensor is :math:`(x_1, x_2, ..., x_R)`.
-        dst(int, optional): Specifies the rank(global rank) of the process that receive the tensor.
+        dst (int, optional): Specifies the rank(global rank) of the process that receive the tensor.
             And only process `dst` will receive the gathered tensor. Default: ``0``.
-        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``.
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
 
     Returns:
         Tensor, the shape of output is :math:`(\sum x_1, x_2, ..., x_R)`. The dimension 0 of data is equal to
         sum of the dimension of input tensor, and the other dimension keep the same.
 
-    Raise:
-        TypeError: If the type of the first input parameter is not Tensor, or any of `op` and `group` is not a str.
+    Raises:
+        TypeError: If the type of the first input parameter is not Tensor, `dst` is not an int,
+            or `group` is not a str.
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -756,7 +817,7 @@ def gather_into_tensor(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -787,29 +848,34 @@ def gather_into_tensor(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP):
     return _op(tensor)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.broadcast", False)
 def broadcast(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP):
     """
+    `mindspore.communication.comm_func.broadcast` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.broadcast` instead.
+
     Broadcasts the tensor to the whole group.
 
     Note:
-        The tensors must have the same shape and format in all processes of the collection.
-        Only support PyNative mode, Graph mode is not currently supported.
+        - The tensors must have the same shape and format in all processes of the collection.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
         tensor (Tensor): The tensor to be broadcasted. The shape of tensor is :math:`(x_1, x_2, ..., x_R)`.
         src (int, optional): Specifies the rank(global rank) of the process that broadcast the tensor.
             And only process `src` will broadcast the tensor.
-        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``.
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
 
     Returns:
         Tensor, tensor has the same shape as input tensor :math:`(x_1, x_2, ..., x_R)`.
 
     Raises:
-        TypeError: If src is not an integer or group is not a string.
+        TypeError: If `src` is not an integer or `group` is not a string.
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend`` ``GPU``
+        Deprecated
 
     Examples:
         .. note::
@@ -817,7 +883,7 @@ def broadcast(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -850,20 +916,25 @@ def broadcast(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP):
     return _op((tensor,))[0]
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.barrier", False)
 def barrier(group=GlobalComm.WORLD_COMM_GROUP):
     """
+    `mindspore.communication.comm_func.barrier` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.barrier` instead.
+
     Synchronizes all processes in the specified group. Once the process call this operation, it will be blocked until
     all processes call this operation. After all processes finish calling the operations, the blocked processes
     will be woken and continue their task.
 
     Args:
-        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``.
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
 
     Raises:
         RuntimeError: If backend is invalid, or distributed initialization fails.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -871,7 +942,7 @@ def barrier(group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -914,27 +985,48 @@ def _deal_comm_outputs(output, async_op, exec_sync=False):
     return (output, default_handle)
 
 
+def _deal_dist_comm_outputs(output, async_op, exec_sync=False):
+    """
+    Deal with dist_comm outputs whose sync wait is handled inside the backend op.
+    """
+    if isinstance(output, tuple):
+        if not async_op:
+            if exec_sync:
+                ms.runtime.synchronize()
+            return (output[0], None)
+        return (output[0], CommHandle(output[1], exec_sync))
+
+    if not async_op:
+        return (output, None)
+    return (output, default_handle)
+
+
+@deprecated("2.9.0", "mindspore.ops.communication.send", False)
 def send(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     """
+    `mindspore.communication.comm_func.send` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.send` instead.
+
     Send tensors to the specified dest_rank.
 
     Note:
-        Send and Receive must be used in combination and have same tag.
+        - Send and Receive must be used in combination and have same tag.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
         tensor (Tensor): The shape of tensor is :math:`(x_1, x_2, ..., x_R)`.
-        dst (int, optional): A required integer identifying the destination rank(global rank). Default: 0.
-        group (str, optional): The communication group to work on.
-            Default: "hccl_world_group" on Ascend, "nccl_world_group" on GPU.
+        dst (int, optional): A required integer identifying the destination rank(global rank). Default: ``0``.
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
         tag (int, optional): A required integer identifying the send/recv message tag. The message will
-            be received by the Receive op with the same "tag". Default: 0.
+            be received by the Receive op with the same "tag". Default: ``0``.
 
     Raises:
-        TypeError: `dst` is not an int or `group` is not a str。
+        TypeError: If `dst` is not an int or `group` is not a str.
         ValueError: If the rank ID of the process is greater than the rank size of the communication group.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -942,7 +1034,7 @@ def send(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -982,24 +1074,28 @@ def send(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     _deal_comm_outputs(output, False)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.recv", False)
 def recv(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     """
+    `mindspore.communication.comm_func.recv` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.recv` instead.
+
     Receive tensors from src.
 
     Note:
-        Send and Receive must be used in combination and have same tag.
-        The shape and dtype of input `tensor` is used to receive tensor, but the value
-        of input `tensor` would not take effect.
-        Only support PyNative mode, Graph mode is not currently supported.
+        - Send and Receive must be used in combination and have same tag.
+        - The shape and dtype of input `tensor` is used to receive tensor, but the value
+          of input `tensor` would not take effect.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
         tensor (Tensor): The shape of tensor is :math:`(x_1, x_2, ..., x_R)`. The shape and dtype of this
             tensor is used to receive tensor, but the value of input `tensor` would not take effect.
-        src (int, optional): A required integer identifying the source rank(global rank). Default: 0.
-        group (str, optional): The communication group to work on.
-            Default: "hccl_world_group" on Ascend, "nccl_world_group" on GPU.
+        src (int, optional): A required integer identifying the source rank(global rank). Default: ``0``.
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
         tag (int, optional): A required integer identifying the send/recv message tag. The message will
-            be received by the Send op with the same "tag". Default: 0.
+            be received by the send op with the same "tag". Default: ``0``.
 
     Returns:
         Tensor, the shape of output is :math:`(x_1, x_2, ..., x_R)`.
@@ -1009,7 +1105,7 @@ def recv(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
         ValueError: If the rank ID of the process is greater than the rank size of the communication group.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -1017,7 +1113,7 @@ def recv(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1061,31 +1157,35 @@ def recv(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     return output
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.isend", False)
 def isend(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     """
+    `mindspore.communication.comm_func.isend` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.isend` instead.
+
     Send tensors to the specified dest_rank asynchronously.
 
     Note:
-        Send and Receive must be used in combination and have same tag.
-        Only support PyNative mode, Graph mode is not currently supported.
+        - Send and Receive must be used in combination and have same tag.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
         tensor (Tensor): The shape of tensor is :math:`(x_1, x_2, ..., x_R)`.
-        dst (int, optional): A required integer identifying the destination rank(global rank). Default: 0.
-        group (str, optional): The communication group to work on.
-            Default: "hccl_world_group" on Ascend, "nccl_world_group" on GPU.
+        dst (int, optional): A required integer identifying the destination rank(global rank). Default: ``0``.
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
         tag (int, optional): A required integer identifying the send/recv message tag. The message will
-            be received by the Receive op with the same "tag". Default: 0.
+            be received by the Receive op with the same "tag". Default: ``0``.
 
     Returns:
         CommHandle, it is an async work handle.
 
     Raises:
-        TypeError: `dst` is not an int or `group` is not a str。
+        TypeError: If `dst` is not an int or `group` is not a str.
         ValueError: If the rank ID of the process is greater than the rank size of the communication group.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -1093,7 +1193,7 @@ def isend(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1135,36 +1235,39 @@ def isend(tensor, dst=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     return handle
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.irecv", False)
 def irecv(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     """
+    `mindspore.communication.comm_func.irecv` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.irecv` instead.
+
     Receive tensors from src asynchronously.
 
     Note:
-        Send and Receive must be used in combination and have same tag.
-        The shape and dtype of input `tensor` is used to receive tensor, but the value
-        of input `tensor` would not take effect.
-        Only support PyNative mode, Graph mode is not currently supported.
+        - Send and Receive must be used in combination and have same tag.
+        - The shape and dtype of input `tensor` is used to receive tensor, but the value
+          of input `tensor` would not take effect.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
         tensor (Tensor): The shape of tensor is :math:`(x_1, x_2, ..., x_R)`. The shape and dtype of this
             tensor is used to receive tensor, but the value of input `tensor` would not take effect.
-        src (int, optional): A required integer identifying the source rank(global rank). Default: 0.
-        group (str, optional): The communication group to work on.
-            Default: "hccl_world_group" on Ascend, "nccl_world_group" on GPU.
+        src (int, optional): A required integer identifying the source rank(global rank). Default: ``0``.
+        group (str, optional): The communication group to work on. Default: ``GlobalComm.WORLD_COMM_GROUP``, which
+            means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
         tag (int, optional): A required integer identifying the send/recv message tag. The message will
-            be received by the Send op with the same "tag". Default: 0.
+            be received by the Send op with the same "tag". Default: ``0``.
 
     Returns:
         Tuple(Tensor, CommHandle), the shape of output is :math:`(x_1, x_2, ..., x_R)`.
-        CommHandle is an async work handle, if `async_op` is set to True.
-        CommHandle will be None, when `async_op` is False.
+        CommHandle is an async work handle.
 
     Raises:
         TypeError: If `src` is not an int or `group` is not a str.
         ValueError: If the rank ID of the process is greater than the rank size of the communication group.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -1172,7 +1275,7 @@ def irecv(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1213,27 +1316,31 @@ def irecv(tensor, src=0, group=GlobalComm.WORLD_COMM_GROUP, tag=0):
     return _deal_comm_outputs(output, True)
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.all_to_all", False)
 def all_to_all_with_output_shape(output_shape_list, input_tensor_list, group=None, async_op=False):
     """
+    `mindspore.communication.comm_func.all_to_all_with_output_shape` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.all_to_all` instead.
+
     scatter and gather list of tensor to/from all rank according to input/output tensor list.
 
     Note:
-        tensor shape in `output_shape_list` and `input_tensor_list` should be match across ranks.
-        Only support PyNative mode, Graph mode is not currently supported.
+        - tensor shape in `output_shape_list` and `input_tensor_list` should be match across ranks.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
         output_shape_list (Union[Tuple(Tensor), List(Tensor), Tuple(Tuple(int))]): List of shape
             that indicate the gathered tensors shape from remote ranks.
         input_tensor_list (Union[Tuple(Tensor), List(Tensor)]):
             List of tensors to scatter to the remote rank.
-        group (str, optional): The communication group to work on.
-            Default: None, which means "hccl_world_group" on Ascend, "nccl_world_group" on GPU.
+        group (str, optional): The communication group to work on. Default: ``None``,
+            which means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
         async_op (bool, optional): Whether this operator should be an async operator. Default: ``False`` .
 
     Returns:
         Tuple(Tuple(Tensor), CommHandle), the tensors is gathered from remote ranks.
-        CommHandle is an async work handle, if `async_op` is set to True.
-        CommHandle will be None, when `async_op` is False.
+        CommHandle is an async work handle, if `async_op` is set to ``True``.
+        CommHandle will be ``None``, when `async_op` is ``False``.
 
     Raises:
         TypeError: If `input_tensor_list` is not list of tensors.
@@ -1241,7 +1348,7 @@ def all_to_all_with_output_shape(output_shape_list, input_tensor_list, group=Non
         TypeError: If tensors in `input_tensor_list` are not the same type.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -1249,7 +1356,7 @@ def all_to_all_with_output_shape(output_shape_list, input_tensor_list, group=Non
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1302,7 +1409,7 @@ def all_to_all_with_output_shape(output_shape_list, input_tensor_list, group=Non
 
     send_flatten_tensor = cat(send_flatten_tensor)
     group = GlobalComm.WORLD_COMM_GROUP if group is None else _get_group(group)
-    global _GROPU_SIZE_CACHE
+    global _GROPU_SIZE_CACHE # pylint: disable=global-variable-not-assigned
     if group not in _GROPU_SIZE_CACHE:
         _GROPU_SIZE_CACHE[group] = get_group_size(group)
     rank_size = _GROPU_SIZE_CACHE[group]
@@ -1319,7 +1426,7 @@ def all_to_all_with_output_shape(output_shape_list, input_tensor_list, group=Non
 
 def _get_all_to_all_single_numel_list(tensor_shape, output_shape, output_split_sizes, input_split_sizes, group):
     """get numel list for all_to_all_single."""
-    global _GROPU_SIZE_CACHE
+    global _GROPU_SIZE_CACHE # pylint: disable=global-variable-not-assigned
     if _is_split_sizes_empty(input_split_sizes):
         if group not in _GROPU_SIZE_CACHE:
             _GROPU_SIZE_CACHE[group] = get_group_size(group)
@@ -1362,40 +1469,44 @@ def _get_all_to_all_single_numel_list(tensor_shape, output_shape, output_split_s
 _ALL_TO_ALL_CACHE = {}
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.all_to_all_single", False)
 def all_to_all_single_with_output_shape(output_shape, tensor, output_split_sizes=None,
                                         input_split_sizes=None, group=None, async_op=False):
     """
+    `mindspore.communication.comm_func.all_to_all_single_with_output_shape` is deprecated from version 2.9.0 and
+    will be removed in a future version. Please use :func:`mindspore.ops.communication.all_to_all_single` instead.
+
     Based on the slice size of the user input, the input `tensor` is sliced and sent to other devices
     and receives the sliced chunks from the other devices, which are then merged into an output Tensor.
 
     Note:
-        'output_shape' and 'tensor' shape should be match across ranks.
-        Only support PyNative mode, Graph mode is not currently supported.
+        - 'output_shape' and 'tensor' shape should be match across ranks.
+        - Only support PyNative mode, Graph mode is not currently supported.
 
     Args:
-        output_shape (Union(Tensor, Tuple(int))): shape to indicate the shape
-          of tensor gathered concatenated from remote rank.
+        output_shape (Union(Tensor, tuple(int))): shape to indicate the shape
+            of tensor gathered concatenated from remote rank.
         tensor (Tensor): tensor to be scattered to remote rank.
-        output_split_sizes (Union(Tuple(int), List(int))): output split size at dim 0. If set to None,
-            it means equally split by ``world_size``. Default: None.
-        input_split_sizes (Union(Tuple(int), List(int))): input split size at dim 0. If set to None,
-            it means equally split by ``world_size``. Default: None.
+        output_split_sizes (Union(tuple(int), List(int)), optional): output split size at dim 0.
+            Default: ``None``, which means equally split by ``world_size``.
+        input_split_sizes (Union(tuple(int), List(int)), optional): input split size at dim 0.
+            Default: ``None``, which means equally split by ``world_size``.
         group (str, optional): The communication group to work on.
-            Default: None, which means "hccl_world_group" on Ascend, "nccl_world_group" on GPU.
+            Default: ``None``, which means "hccl_world_group" on Ascend, "nccl_world_group" on GPU.
         async_op (bool, optional): Whether this operator should be an async operator. Default: ``False`` .
 
     Returns:
-        Tuple(Tensor, CommHandle), the output tensor is gathered concatenated from remote ranks.
+        tuple(Tensor, CommHandle), the output tensor is gathered concatenated from remote ranks.
         If the numel of tensor gathered from remote is zero, it will return a Tensor with shape `()`,
-        and value has no actual meanning. CommHandle is an async work handle, if `async_op` is set to True.
-        CommHandle will be None, when `async_op` is False.
+        and value has no actual meaning. CommHandle is an async work handle, if `async_op` is set to ``True``.
+        CommHandle will be ``None``, when `async_op` is ``False``.
 
     Raises:
         TypeError: If `tensor` is not tensor.
         TypeError: If `output_shape` is not tuple or tensors.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -1403,7 +1514,7 @@ def all_to_all_single_with_output_shape(output_shape, tensor, output_split_sizes
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1436,7 +1547,7 @@ def all_to_all_single_with_output_shape(output_shape, tensor, output_split_sizes
         output_split_sizes = tuple(output_split_sizes)
     if isinstance(input_split_sizes, list):
         input_split_sizes = tuple(input_split_sizes)
-    global _ALL_TO_ALL_CACHE
+    global _ALL_TO_ALL_CACHE # pylint: disable=global-variable-not-assigned
     tensor_shape = output_shape
     cache_key = (tensor_shape, output_shape, output_split_sizes, input_split_sizes, group)
     if cache_key not in _ALL_TO_ALL_CACHE:
@@ -1446,7 +1557,7 @@ def all_to_all_single_with_output_shape(output_shape, tensor, output_split_sizes
     tensor = _contiguous(tensor)
     _input = tensor.reshape(-1)
     group = GlobalComm.WORLD_COMM_GROUP if group is None else _get_group(group)
-    global _GROPU_SIZE_CACHE
+    global _GROPU_SIZE_CACHE # pylint: disable=global-variable-not-assigned
     if group not in _GROPU_SIZE_CACHE:
         _GROPU_SIZE_CACHE[group] = get_group_size(group)
     rank_size = _GROPU_SIZE_CACHE[group]
@@ -1471,7 +1582,7 @@ def _get_all_to_all_v_c_numel_list(output, input, send_count_matrix_size):
 
 def get_cache_group_size(group=GlobalComm.WORLD_COMM_GROUP):
     """get cache group size."""
-    global _GROPU_SIZE_CACHE
+    global _GROPU_SIZE_CACHE # pylint: disable=global-variable-not-assigned
     if group not in _GROPU_SIZE_CACHE:
         _GROPU_SIZE_CACHE[group] = get_group_size(group)
     group_size = _GROPU_SIZE_CACHE[group]
@@ -1480,15 +1591,19 @@ def get_cache_group_size(group=GlobalComm.WORLD_COMM_GROUP):
 
 def get_cache_group_rank(group=GlobalComm.WORLD_COMM_GROUP):
     """get cache rank id."""
-    global _GROPU_RANK_CACHE
+    global _GROPU_RANK_CACHE # pylint: disable=global-variable-not-assigned
     if group not in _GROPU_RANK_CACHE:
         _GROPU_RANK_CACHE[group] = _get_rank_helper(group)
     group_rank = _GROPU_RANK_CACHE[group]
     return group_rank
 
 
+@deprecated("2.9.0", "mindspore.ops.communication.all_to_all_v_c", False)
 def all_to_all_v_c(output, input, send_count_matrix, group=None, async_op=False):
     r"""
+    `mindspore.communication.comm_func.all_to_all_v_c` is deprecated from version 2.9.0 and will be
+    removed in a future version. Please use :func:`mindspore.ops.communication.all_to_all_v_c` instead.
+
     Based on the user-specified split size, the input tensor is divided and sent to other devices, where split chunks
     are received and then merged into a single output tensor.
 
@@ -1502,19 +1617,19 @@ def all_to_all_v_c(output, input, send_count_matrix, group=None, async_op=False)
             :math:`\text{send_count_matrix}[i*\text{rank_size}+j]` represents the amount of data sent by
             rank i to rank j, and the basic unit is first dimension sizes. Among them, `rank_size`
             indicates the size of the communication group.
-        group (str, optional): The communication group to work on. If ``None``, which means ``"hccl_world_group"`` in
-            Ascend. Default: ``None``.
+        group (str, optional): The communication group to work on. Default: ``None``, which
+            means ``"hccl_world_group"`` in Ascend, and ``"nccl_world_group"`` in GPU.
         async_op (bool, optional): Whether this operator should be an async operator. Default: ``False`` .
 
     Returns:
-        CommHandle. CommHandle is an async work handle, if `async_op` is set to True.
-        CommHandle will be None, when `async_op` is False.
+        CommHandle. CommHandle is an async work handle, if `async_op` is set to ``True``.
+        CommHandle will be ``None``, when `async_op` is ``False``.
 
     Raises:
-        TypeError: If `input` or `output` is not tensor. `group` is not a str, or async_op is not bool.
+        TypeError: If `input` or `output` is not Tensor, `group` is not str, or `async_op` is not bool.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         .. note::
@@ -1522,7 +1637,7 @@ def all_to_all_v_c(output, input, send_count_matrix, group=None, async_op=False)
 
             For Ascend devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1534,7 +1649,6 @@ def all_to_all_v_c(output, input, send_count_matrix, group=None, async_op=False)
         >>> from mindspore.communication.comm_func import all_to_all_v_c
         >>> from mindspore import Tensor
         >>> from mindspore.ops import zeros
-        >>>
         >>> init_process_group()
         >>> this_rank = get_rank()
         >>> if this_rank == 0:
@@ -1583,6 +1697,7 @@ def all_to_all_v_c(output, input, send_count_matrix, group=None, async_op=False)
         _send_count_matrix,
         rank_size,
         rank_id,
+        async_op,
     )
-    _, handle = _deal_comm_outputs(result, async_op)
+    _, handle = _deal_dist_comm_outputs(result, async_op)
     return handle

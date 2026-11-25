@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2021 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,10 +29,10 @@
 #include "tools/lite_exporter/fetch_content.h"
 #include "infer/make_tuple.h"
 #include "infer/depend.h"
-#include "infer/cxx_api/pad_fusion.h"
+#include "src/common/ops/primitive/pad_fusion.h"
 #include "ops_utils/op_utils.h"
 #include "nnacl_c/op_base.h"
-#include "include/common/utils/utils.h"
+#include "tools/converter/ms_depend/utils.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_i.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
@@ -345,8 +345,8 @@ int RemoveRedundantOpPass::RemoveDropoutOp(const AnfNodePtr &anf_node, const Fun
         MS_LOG(ERROR) << "dropout out node is invalid.";
         return lite::RET_ERROR;
       }
-      MS_CHECK_TRUE_RET(node->cast<CNodePtr>() != nullptr, RET_ERROR);
-      MS_CHECK_TRUE_RET(node->cast<CNodePtr>()->size() > kInputSizeThree, RET_ERROR);
+      MS_CHECK_TRUE_MSG(node->cast<CNodePtr>() != nullptr, RET_ERROR, "node is not cnode!");
+      MS_CHECK_TRUE_MSG(node->cast<CNodePtr>()->size() >= kInputSizeThree, RET_ERROR, "size of cnode should >= 3!");
       auto get_index_node = node->cast<CNodePtr>()->input(kInputIndexTwo)->cast<ValueNodePtr>();
       if (get_index_node == nullptr) {
         MS_LOG(ERROR) << "tuple get item node is invalid.";
@@ -519,8 +519,8 @@ int RemoveRedundantOpPass::RemoveUmonad(const FuncGraphPtr &func_graph, const Fu
     if (!opt::CheckPrimitiveType(cnode, prim::kPrimDepend)) {
       continue;
     }
-    if (cnode->size() < kDependInputSize) {
-      MS_LOG(ERROR) << "Depend input size " << cnode->size() << " cannot less than " << kDependInputSize;
+    if (cnode->size() < lite::kDependInputSize) {
+      MS_LOG(ERROR) << "Depend input size " << cnode->size() << " cannot less than " << lite::kDependInputSize;
       continue;
     }
     auto depend_src = cnode->input(kIndex1);

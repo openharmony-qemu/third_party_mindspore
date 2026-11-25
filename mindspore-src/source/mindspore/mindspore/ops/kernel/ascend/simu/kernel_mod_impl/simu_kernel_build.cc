@@ -19,9 +19,9 @@
 #include <memory>
 #include <vector>
 #include "kernel/ascend/simu/kernel_mod_impl/simu_kernel.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
 
 namespace mindspore {
 namespace kernel {
@@ -43,13 +43,6 @@ KernelModPtr SimuOpBuild(const AnfNodePtr &anf_node) {
     MS_LOG_WITH_NODE(EXCEPTION, anf_node)
       << "#dmsg#Kernel build failed:#dmsg#Initialize simu kernel op[" << anf_node->fullname_with_scope() << "] failed.";
   }
-
-  auto cnode = anf_node->cast<CNodePtr>();
-  MS_EXCEPTION_IF_NULL(cnode);
-  if (kernel::CheckResizeCondition(cnode)) {
-    kernel_mod_ptr->Resize(input_kernel_tensors, output_kernel_tensors);
-  }
-
   return kernel_mod_ptr;
 }
 }  // namespace kernel

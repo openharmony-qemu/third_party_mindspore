@@ -18,10 +18,11 @@ import math
 
 import mindspore
 import mindspore.common.dtype as mstype
-import mindspore.ops as ops
+from mindspore import ops
 from mindspore import log
 from mindspore.common.tensor import Tensor
 from mindspore.common.parameter import Parameter
+from mindspore.common._decorator import deprecated
 from mindspore.ops.operations import _inner_ops as inner
 from mindspore import nn
 from mindspore.ops.primitive import constexpr, _primexpr
@@ -88,7 +89,7 @@ class LossBase(Cell):
 
     def __init__(self, reduction='mean'):
         """Initialize Loss."""
-        super(LossBase, self).__init__()
+        super().__init__()
 
         if reduction not in ('mean', 'sum', 'none'):
             raise ValueError(f"For '{self.cls_name}', the 'reduction' must be in ['mean', 'sum', 'none'], "
@@ -156,8 +157,8 @@ class _Loss(LossBase):
     def __init__(self, reduction='mean'):
         """Initialize _Loss."""
         log.warning("'_Loss' is deprecated from version 1.3 and "
-                    "will be removed in a future version, use 'LossBase' instead.")
-        super(_Loss, self).__init__(reduction)
+                    "will be removed after version 2.9.0, use 'LossBase' instead.")
+        super().__init__(reduction)
 
     def construct(self, logits, labels):
         raise NotImplementedError
@@ -175,8 +176,12 @@ class L1Loss(LossBase):
     r"""
     L1Loss is used to calculate the mean absolute error between the predicted value and the target value.
 
-    Assuming that the :math:`x` and :math:`y` are 1-D Tensor, length :math:`N`, then calculate the loss of :math:`x` and
-    :math:`y` without dimensionality reduction (the reduction parameter is set to "none"). The formula is as follows:
+    .. warning::
+        After version 2.9.0, the forward inputs `logits` and `labels` will be renamed to `input` and `target`.
+
+    Assuming that the :math:`x` and :math:`y` are 1-D Tensors, length :math:`N`, then calculate the loss of :math:`x`
+    and :math:`y` without dimensionality reduction (the reduction parameter is set to "none").
+    The formula is as follows:
 
     .. math::
         \ell(x, y) = L = \{l_1,\dots,l_N\}^\top, \quad \text{with } l_n = \left| x_n - y_n \right|,
@@ -191,7 +196,7 @@ class L1Loss(LossBase):
         \end{cases}
 
     Args:
-        reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
+        reduction (str, optional): Apply a specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'mean'`` .
 
             - ``'none'``: no reduction will be applied.
@@ -201,7 +206,7 @@ class L1Loss(LossBase):
     Inputs:
         - **logits** (Tensor) - Predicted value, Tensor of any dimension.
         - **labels** (Tensor) - Target value, same shape as the `logits` in common cases.
-          However, it supports the shape of `logits` is different from the shape of `labels`
+          However, the shape of `logits` can be different from that of `labels`,
           and they should be broadcasted to each other.
 
     Outputs:
@@ -237,7 +242,7 @@ class L1Loss(LossBase):
 
     def __init__(self, reduction='mean'):
         """Initialize L1Loss."""
-        super(L1Loss, self).__init__(reduction)
+        super().__init__(reduction)
         self.reduction = reduction
 
     def construct(self, logits, labels):
@@ -265,7 +270,7 @@ class L1LossExt(LossBase):
         \end{cases}
 
     Args:
-        reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
+        reduction (str, optional): Apply a specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'mean'`` .
 
             - ``'none'``: no reduction will be applied.
@@ -275,7 +280,7 @@ class L1LossExt(LossBase):
     Inputs:
         - **logits** (Tensor) - Predicted value, Tensor of any dimension.
         - **labels** (Tensor) - Target value, same shape as the `logits` in common cases.
-          However, it supports the shape of `logits` is different from the shape of `labels`
+          However, the shape of `logits` can be different from the shape of `labels`,
           and they should be broadcasted to each other.
 
     Outputs:
@@ -311,7 +316,7 @@ class L1LossExt(LossBase):
 
     def __init__(self, reduction='mean'):
         """Initialize L1LossExt."""
-        super(L1LossExt, self).__init__(reduction)
+        super().__init__(reduction)
         self.reduction = reduction
 
     def construct(self, logits, labels):
@@ -321,6 +326,9 @@ class L1LossExt(LossBase):
 class MSELoss(LossBase):
     r"""
     Calculates the mean squared error between the predicted value and the label value.
+
+    .. warning::
+        After version 2.9.0, the forward inputs `logits` and `labels` will be renamed to `input` and `target`.
 
     For simplicity, let :math:`x` and :math:`y` be 1-dimensional Tensor with length :math:`N`,
     the unreduced loss (i.e. with argument reduction set to 'none') of :math:`x` and :math:`y` is given as:
@@ -358,7 +366,7 @@ class MSELoss(LossBase):
     Raises:
         ValueError: If `reduction` is not one of ``'none'``, ``'mean'`` or ``'sum'``.
         ValueError: If `logits` and `labels` have different shapes and cannot be broadcasted.
-        TypeError: if `logits` and `labels` have different data types.
+        TypeError: If `logits` and `labels` have different data types.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -402,13 +410,16 @@ def _check_rmseloss_dtype(param_dtype, not_supported_dtype, cls_name):
 class RMSELoss(LossBase):
     r"""
     RMSELoss creates a criterion to measure the root mean square error between :math:`x` and :math:`y`
-    element-wise, where :math:`x` is the input and :math:`y` is the labels.
+    element-wise, where :math:`x` is the input and :math:`y` is the label.
 
     For simplicity, let :math:`x` and :math:`y` be 1-dimensional Tensor with length :math:`N`,
     the loss of :math:`x` and :math:`y` is given as:
 
     .. math::
         loss = \sqrt{\frac{1}{N}\sum_{i=1}^{N}{(x_i-y_i)^2}}
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Inputs:
         - **logits** (Tensor) - Tensor of shape :math:`(N, *)` where :math:`*` means, any number of
@@ -445,7 +456,7 @@ class RMSELoss(LossBase):
 
     def __init__(self):
         """Initialize RMSELoss."""
-        super(RMSELoss, self).__init__()
+        super().__init__()
         self.dtype = ops.DType()
         self.MSELoss = MSELoss()
 
@@ -481,6 +492,9 @@ class MAELoss(LossBase):
             \operatorname{sum}(L),  & \text{if reduction} = \text{'sum'.}
         \end{cases}
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'mean'`` .
@@ -497,7 +511,7 @@ class MAELoss(LossBase):
           and they should be broadcasted to each other.
 
     Outputs:
-        Tensor, weighted loss float tensor, the shape is zero if `reduction` is ``'mean'`` or ``'sum'`` .,
+        Tensor, weighted loss float tensor, the shape is zero if `reduction` is ``'mean'`` or ``'sum'`` ,
         while the shape of output is the broadcasted shape if `reduction` is 'none'.
 
     Raises:
@@ -529,7 +543,7 @@ class MAELoss(LossBase):
 
     def __init__(self, reduction='mean'):
         """Initialize MAELoss."""
-        super(MAELoss, self).__init__(reduction)
+        super().__init__(reduction)
         self.abs = ops.Abs()
 
     def construct(self, logits, label):
@@ -566,7 +580,7 @@ class MarginRankingLoss(LossBase):
           :math:`(x_1, x_2, x_3, ..., x_R)`, then the shape of `target` must be :math:`(x_1, x_2, x_3, ..., x_R)`.
 
     Outputs:
-        Tensor or Scalar. if `reduction` is ``'none'``, its shape is the same as `input1`.
+        Tensor or Scalar. If `reduction` is ``'none'``, its shape is the same as `input1`.
         Otherwise, a scalar value will be returned.
 
     Raises:
@@ -574,8 +588,8 @@ class MarginRankingLoss(LossBase):
         TypeError: If `input1`, `input2` or `target` is not a Tensor.
         TypeError: If the types of `input1` and `input2` are inconsistent.
         TypeError: If the types of `input1` and `target` are inconsistent.
-        ValueError: If the shape of `input1` and `input2` are inconsistent.
-        ValueError: If the shape of `input1` and `target` are inconsistent.
+        ValueError: If the shapes of `input1` and `input2` are inconsistent.
+        ValueError: If the shapes of `input1` and `target` are inconsistent.
         ValueError: If `reduction` is not one of ``'none'``, ``'mean'`` , ``'sum'``.
 
     Supported Platforms:
@@ -605,7 +619,7 @@ class MarginRankingLoss(LossBase):
 
     def __init__(self, margin=0.0, reduction='mean'):
         """Initialize MarginRankingLoss."""
-        super(MarginRankingLoss, self).__init__(reduction)
+        super().__init__(reduction)
         self.reduction = reduction
         self.margin = margin
 
@@ -620,7 +634,7 @@ class SmoothL1Loss(LossBase):
     if the absolute error between the predicted value and the target value
     is less than the set threshold `beta`, the square term is used, otherwise the absolute error term is used.
 
-    Given two input :math:`x,\  y`, the SmoothL1Loss can be described as follows:
+    Given two inputs :math:`x,\  y`, the SmoothL1Loss can be described as follows:
 
     .. math::
         L_{i} =
@@ -631,7 +645,7 @@ class SmoothL1Loss(LossBase):
 
     Where :math:`{\text{beta}}` represents the threshold `beta`.
 
-    If `reduction` is not `none`, then:
+    If `reduction` is not ``none``, then:
 
     .. math::
         L =
@@ -643,11 +657,15 @@ class SmoothL1Loss(LossBase):
     .. note::
         - SmoothL1Loss can be regarded as modified version of :class:`mindspore.nn.L1Loss`
           or a combination of :class:`mindspore.nn.L1Loss` and :class:`mindspore.ops.L2Loss`.
-        - :class:`mindspore.nn.L1Loss` computes the element-wise absolute difference between two input tensor
+        - :class:`mindspore.nn.L1Loss` computes the element-wise absolute difference between two input tensors
           while :class:`mindspore.ops.L2Loss` computes the
         - squared difference between two input tensors. :class:`mindspore.ops.L2Loss`
           often leads to faster convergence but it is less
           robust to outliers, and the loss function has better robustness.
+
+    .. warning::
+        Starting after version 2.9.0, the constructor arguments will be reordered to
+        ``(reduction, beta)``, and the default `reduction` will change from ``none`` to ``mean``.
 
     Args:
         beta (number, optional): The loss function calculates the threshold of the transformation
@@ -703,7 +721,7 @@ class SmoothL1Loss(LossBase):
 
     def __init__(self, beta=1.0, reduction='none'):
         """Initialize SmoothL1Loss."""
-        super(SmoothL1Loss, self).__init__(reduction)
+        super().__init__(reduction)
         self.beta = beta
         self.reduction = reduction
         self.smooth_l1_loss = ops.SmoothL1Loss(self.beta, self.reduction)
@@ -725,6 +743,10 @@ class SoftMarginLoss(LossBase):
 
     :math:`x.nelement()` represents the number of element of `x` .
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward parameter
+        names `logits` and `labels` will be renamed to `input` and `target`.
+
     Args:
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'mean'`` .
@@ -734,10 +756,8 @@ class SoftMarginLoss(LossBase):
             - ``'sum'``: the output elements will be summed.
 
     Inputs:
-        - **logits** (Tensor) - Predict data. Data type must be float16, float32,
-          bfloat16 (Among them, the Atlas training series products do not support bfloat16).
+        - **logits** (Tensor) - Predicted data. Data type must be float16, float32, bfloat16.
         - **labels** (Tensor) - Ground truth data, with the same shape as `logits`.
-          In GE mode, the data type should be the same as `logits`.
 
     Outputs:
         Tensor or Scalar, if `reduction` is ``'none'``, its shape is the same as `logits`.
@@ -745,8 +765,7 @@ class SoftMarginLoss(LossBase):
 
     Raises:
         TypeError: If `logits` or `labels` is not a Tensor.
-        TypeError: If dtype of `logits` or `labels` is not float16, float32,
-                   bfloat16 (Among them, the Atlas training series products do not support bfloat16).
+        TypeError: If dtype of `logits` or `labels` is not float16, float32, bfloat16.
         ValueError: If shape of `logits` is not the same as `labels`.
         ValueError: If `reduction` is not one of ``'none'``, ``'mean'``, ``'sum'``.
 
@@ -766,7 +785,7 @@ class SoftMarginLoss(LossBase):
     """
 
     def __init__(self, reduction='mean'):
-        super(SoftMarginLoss, self).__init__()
+        super().__init__()
         self.reduction = reduction
 
     def construct(self, logits, labels):
@@ -794,6 +813,9 @@ class SoftmaxCrossEntropyWithLogits(LossBase):
 
     where :math:`x_i` is a 1D score Tensor, :math:`c` is the index of 1 in one-hot.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         While the labels classes are mutually exclusive, i.e., only one class is positive in the labels, the predicted
         probabilities does not need to be exclusive. It is only required that the predicted probability distribution
@@ -819,7 +841,7 @@ class SoftmaxCrossEntropyWithLogits(LossBase):
     Raises:
         TypeError: If `sparse` is not a bool.
         TypeError: If `sparse` is ``True`` and dtype of `labels` is neither int32 nor int64.
-        TypeError: If `sparse` is ``False`` and dtype of `labels` is neither float16 not float32.
+        TypeError: If `sparse` is ``False`` and dtype of `labels` is neither float16 nor float32.
         ValueError: If `reduction` is not one of ``'none'``, ``'mean'``, ``'sum'``.
 
     Supported Platforms:
@@ -851,7 +873,7 @@ class SoftmaxCrossEntropyWithLogits(LossBase):
                  sparse=False,
                  reduction='none'):
         """Initialize SoftmaxCrossEntropyWithLogits."""
-        super(SoftmaxCrossEntropyWithLogits, self).__init__(reduction)
+        super().__init__(reduction)
         self.sparse = validator.check_bool(sparse, "sparse", self.cls_name)
         self.reduction = reduction
         self.softmax_cross_entropy = ops.SoftmaxCrossEntropyWithLogits()
@@ -887,8 +909,13 @@ def _check_label_dtype(labels_dtype, cls_name):
 
 class DiceLoss(LossBase):
     r"""
-    The Dice coefficient is a set similarity loss, which is used to calculate the similarity between two samples. The
-    value of the Dice coefficient is 1 when the segmentation result is the best and is 0 when the segmentation result
+    The Dice coefficient is a set similarity loss, which is used to calculate the similarity between two samples.
+
+    .. warning::
+        This interface has been deprecated since version 2.8 and will be removed in versions 2.9.0 and later.
+
+    The value of the Dice coefficient is 1 when the segmentation result is the best and is 0
+    when the segmentation result
     is the worst. The Dice coefficient indicates the ratio of the area between two objects to the total area.
     The function is shown as follows:
 
@@ -914,7 +941,7 @@ class DiceLoss(LossBase):
         TypeError: If the type of `logits` or `labels` is not a tensor.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -928,9 +955,10 @@ class DiceLoss(LossBase):
         0.38596618
     """
 
+    @deprecated("2.8.0", None, False)
     def __init__(self, smooth=1e-5):
         """Initialize DiceLoss."""
-        super(DiceLoss, self).__init__()
+        super().__init__()
         self.smooth = validator.check_positive_float(smooth, "smooth")
         self.reshape = ops.Reshape()
 
@@ -985,6 +1013,9 @@ class MultiClassDiceLoss(LossBase):
     obtained through the binary :class:`mindspore.nn.DiceLoss` losses of each category,
     and then the average value of the binary losses.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         weights (Union[Tensor, None]): Tensor of shape :math:`(num\_classes, dim)`. The weight shape[0] should be
             equal to labels shape[1].
@@ -1012,7 +1043,7 @@ class MultiClassDiceLoss(LossBase):
         ValueError: If `weights` is a tensor, but its dimension is not 2.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1026,9 +1057,10 @@ class MultiClassDiceLoss(LossBase):
         0.54958105
     """
 
+    @deprecated("2.8.0", None, False)
     def __init__(self, weights=None, ignore_indiex=None, activation="softmax"):
         """Initialize MultiClassDiceLoss."""
-        super(MultiClassDiceLoss, self).__init__()
+        super().__init__()
         activation_list = ['softmax', 'logsoftmax', 'relu', 'relu6', 'tanh', 'sigmoid']
 
         self.binarydiceloss = DiceLoss(smooth=1e-5)
@@ -1075,15 +1107,18 @@ class SampledSoftmaxLoss(LossBase):
     Computes the sampled softmax training loss. This operator can accelerate the training of the softmax classifier
     over a large number of classes. It is generally an underestimate of the full softmax loss.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         num_sampled (int): The number of classes to randomly sample per batch.
         num_classes (int): The number of possible classes.
         num_true (int): The number of labels classes per training example. Default: ``1`` .
-        sampled_values (Union[list, tuple]):  List or tuple of (`sampled_candidates`, `true_expected_count`,
+        sampled_values (Union[list, tuple]): List or tuple of (`sampled_candidates`, `true_expected_count`,
             `sampled_expected_count`) returned by a `*CandidateSampler` function.
             Default to None, `UniformCandidateSampler` is applied. Default: ``None`` .
         remove_accidental_hits (bool): Whether to remove "accidental hits"
-            where a sampled class equals to one of the labels classes. Default: ``True`` .
+            where a sampled class equals one of the labels classes. Default: ``True`` .
         seed (int): Random seed for candidate sampling. Default: ``0``.
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'none'`` .
@@ -1110,7 +1145,7 @@ class SampledSoftmaxLoss(LossBase):
         ValueError: If length of `sampled_values` is not equal to 3.
 
     Supported Platforms:
-        ``GPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1127,11 +1162,12 @@ class SampledSoftmaxLoss(LossBase):
         [4.6051701e+01 1.4000047e+01 6.1989022e-06]
     """
 
+    @deprecated("2.8.0", None, False)
     def __init__(self, num_sampled, num_classes, num_true=1,
                  sampled_values=None, remove_accidental_hits=True, seed=0,
                  reduction='none'):
         """Initialize SampledSoftmaxLoss."""
-        super(SampledSoftmaxLoss, self).__init__(reduction)
+        super().__init__(reduction)
 
         if num_true < 1:
             raise ValueError(f"For '{self.cls_name}', the 'num_true' must be greater than or equal to 1, "
@@ -1309,7 +1345,7 @@ class TripletMarginWithDistanceLoss(LossBase):
     Creates a criterion that measures the triplet loss given an input
     tensors :math:`x1`, :math:`x2`, :math:`x3` and a margin with a value greater than :math:`0`.
     This is used for measuring a relative similarity between samples. A triplet
-    is composed by `a`, `p` and `n` (i.e., `anchor`, `positive examples` and `negative
+    is composed of `a`, `p` and `n` (i.e., `anchor`, `positive examples` and `negative
     examples` respectively). The shapes of all input tensors should be
     :math:`(N, D)`.
 
@@ -1379,7 +1415,7 @@ class TripletMarginWithDistanceLoss(LossBase):
 
     def __init__(self, distance_function=None, swap=False, reduction="mean", margin=1.0):
         """Initialize TripletMarginWithDistanceLoss."""
-        super(TripletMarginWithDistanceLoss, self).__init__(reduction=reduction)
+        super().__init__(reduction=reduction)
         validator.check_is_float(margin, "margin", self.cls_name)
         validator.check_bool(swap, "swap", self.cls_name)
         if distance_function is None:
@@ -1426,7 +1462,7 @@ class PoissonNLLLoss(LossBase):
     where :math:`\mathcal{L}_{D}` is the loss, :math:`y_{i}` is the `target`,
     :math:`x_{i}` is the `input`.
 
-    If `log_input` is True, use :math:`e^{x_{i}} - y_{i} x_{i}` instead of :math:`x_{i} - y_{i}\ln x_{i}`.
+    If `log_input` is ``True``, use :math:`e^{x_{i}} - y_{i} x_{i}` instead of :math:`x_{i} - y_{i}\ln x_{i}`.
     When calculating logarithms, the lower bound of `input` is set to `eps` to avoid numerical errors.
 
     If `full` is False, the last term :math:`\ln{y_{i}!}` will be omitted,
@@ -1436,12 +1472,12 @@ class PoissonNLLLoss(LossBase):
         n! \approx \sqrt{2\pi n}\left( \frac{n}{e} \right)^{n}
 
     Note:
-        Calculating the logarithm of a negative number or the exponent of a large positive number under Ascend
-        will have a different range of return values and results different from those under GPU and CPU.
+        Calculating the logarithm of a negative number or the exponent of a large positive number on Ascend
+        will have a different range of return values and results different from those on GPU and CPU.
 
     Args:
-        log_input (bool, optional): Whether use log input. Default: ``True`` .
-        full (bool, optional): Whether include the Stirling approximation term in the loss calculation.
+        log_input (bool, optional): Whether to use log input. Default: ``True`` .
+        full (bool, optional): Whether to include the Stirling approximation term in the loss calculation.
             Default: ``False`` .
         eps (float, optional): Lower bound of `input` when calculating logarithms. Default: ``1e-08`` .
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
@@ -1480,7 +1516,7 @@ class PoissonNLLLoss(LossBase):
 
     def __init__(self, log_input=True, full=False, eps=1e-08, reduction="mean"):
         """Initialize PoissonNLLLoss."""
-        super(PoissonNLLLoss, self).__init__(reduction=reduction)
+        super().__init__(reduction=reduction)
         self.log_input = log_input
         self.full = full
         self.eps = eps
@@ -1527,6 +1563,9 @@ class MultiLabelSoftMarginLoss(LossBase):
     For a multi-label classification task, each sample may have multiple labels with a value of 1 in the binary
     label :math:`y`. `weight` will multiply to the loss of each class if given.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward input name `x` will be renamed to `input`.
+
     Args:
         weight (Union[Tensor, int, float]): The manual rescaling weight given to each class. Default: ``None`` .
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
@@ -1563,7 +1602,7 @@ class MultiLabelSoftMarginLoss(LossBase):
 
     def __init__(self, weight=None, reduction="mean"):
         """Initialize MultiLabelSoftMarginLoss."""
-        super(MultiLabelSoftMarginLoss, self).__init__(reduction)
+        super().__init__(reduction)
         self.weight = weight
         self.reduction = reduction
 
@@ -1586,6 +1625,9 @@ class MultiMarginLoss(LossBase):
 
     where :math:`x \in \left\{0, \; \cdots , \; \text{x.size}(0) - 1\right\}`
     and :math:`i \neq y`.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward input name `x` will be renamed to `input`.
 
     Args:
         p (int, optional): The norm degree for pairwise distance. Should be 1 or 2. Default: ``1`` .
@@ -1640,7 +1682,7 @@ class MultiMarginLoss(LossBase):
 
     def __init__(self, p=1, margin=1.0, reduction='mean', weight=None):
         """Initialize MultiMarginLoss."""
-        super(MultiMarginLoss, self).__init__()
+        super().__init__()
         self.multi_margin_loss = ops.MultiMarginLoss(p=p, margin=margin, reduction=reduction)
         self.weight = weight
 
@@ -1661,6 +1703,9 @@ class MultiMarginLoss(LossBase):
 class BCELoss(LossBase):
     r"""
     BCELoss creates a criterion to measure the binary cross entropy between the true labels and predicted labels.
+
+    .. warning::
+        After version 2.9.0, the forward inputs `logits` and `labels` will be renamed to `input` and `target`.
 
     Set the predicted labels as :math:`x`, true labels as :math:`y`, the output loss as :math:`\ell(x, y)`.
     The formula is as follow:
@@ -1701,11 +1746,11 @@ class BCELoss(LossBase):
           of additional dimensions. The same shape and data type as `logits`.
 
     Outputs:
-        Tensor, has the same dtype as `logits`. if `reduction` is ``'none'``, then it has the same shape as `logits`.
+        Tensor, has the same dtype as `logits`. If `reduction` is ``'none'``, then it has the same shape as `logits`.
         Otherwise, it is a scalar Tensor.
 
     Raises:
-        TypeError: If dtype of `logits`, `labels` or `weight` (if given) is neither float16 not float32.
+        TypeError: If dtype of `logits`, `labels` or `weight` (if given) is neither float16 nor float32.
         ValueError: If `reduction` is not one of ``'none'``, ``'mean'``, ``'sum'``.
         ValueError: If shape of `logits` is not the same as `labels` or `weight` (if given).
 
@@ -1727,7 +1772,7 @@ class BCELoss(LossBase):
 
     def __init__(self, weight=None, reduction='mean'):
         """Initialize BCELoss."""
-        super(BCELoss, self).__init__(reduction)
+        super().__init__(reduction)
         self.reduction = reduction
         self.weight = weight
 
@@ -1739,7 +1784,11 @@ class CosineEmbeddingLoss(LossBase):
     r"""
     CosineEmbeddingLoss creates a criterion to measure the similarity between two tensors using cosine distance.
 
-    Given two tensors :math:`x1`, :math:`x2`, and a Tensor label :math:`y` with values 1 or -1:
+    .. warning::
+        After version 2.9.0, the forward inputs `logits_x1`, `logits_x2`, and `labels` will be renamed to `input1`,
+        `input2`, and `target`.
+
+    Given two tensors :math:`x_1`, :math:`x_2`, and a Tensor label :math:`y` with values 1 or -1:
 
     .. math::
         loss(x_1, x_2, y) = \begin{cases}
@@ -1790,7 +1839,7 @@ class CosineEmbeddingLoss(LossBase):
 
     def __init__(self, margin=0.0, reduction="mean"):
         """Initialize CosineEmbeddingLoss."""
-        super(CosineEmbeddingLoss, self).__init__(reduction)
+        super().__init__(reduction)
         self.reduce_sum = ops.ReduceSum()
         self.maximum = ops.Maximum()
         validator.check_value_type("margin", margin, [float], self.cls_name)
@@ -1837,6 +1886,9 @@ class MultilabelMarginLoss(LossBase):
     and for all :math:`i` and :math:`j`, :math:`i` does not equal to :math:`y[j]`.
 
     Furthermore, both :math:`y` and :math:`x` should have identical sizes.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward input name `x` will be renamed to `input`.
 
     Note:
         For this operator, only a contiguous sequence of non-negative targets that starts at
@@ -1885,7 +1937,7 @@ class MultilabelMarginLoss(LossBase):
     """
 
     def __init__(self, reduction='mean'):
-        super(MultilabelMarginLoss, self).__init__()
+        super().__init__()
         self.multilabel_margin_loss = ops.MultilabelMarginLoss(reduction=reduction)
 
     def construct(self, x, target):
@@ -1925,16 +1977,15 @@ class BCEWithLogitsLoss(LossBase):
 
         weight (Tensor, optional): A rescaling weight applied to the loss of each batch element.
             If not None, it can be broadcast to a tensor with shape of `input`,
-            data type must be float16, float32 or bfloat16(only Atlas A2 series products are supported).
+            data type must be float16, float32 or bfloat16.
             Default: ``None`` .
         pos_weight (Tensor, optional): A weight of positive examples. Must be a vector with length equal to the
             number of classes. If not None, it must be broadcast to a tensor with shape of `input`, data type
-            must be float16, float32 or bfloat16(only Atlas A2 series products are supported). Default: ``None`` .
+            must be float16, float32 or bfloat16. Default: ``None`` .
 
     Inputs:
         - **input** (Tensor) - Input `input` with shape :math:`(N, *)` where :math:`*` means, any number
-          of additional dimensions. The data type must be float16, float32 or bfloat16(only Atlas A2 series products
-          are supported).
+          of additional dimensions. The data type must be float16, float32 or bfloat16.
         - **target** (Tensor) - Ground truth label with shape :math:`(N, *)` where :math:`*` means, any number
           of additional dimensions. The same shape and data type as `input`.
 
@@ -1946,13 +1997,13 @@ class BCEWithLogitsLoss(LossBase):
         TypeError: If input `input` or `target` is not Tensor.
         TypeError: If data type of `input` or `target` is not float16, float32 or bfloat16.
         TypeError: If `weight` or `pos_weight` is a parameter.
-        TypeError: If data type of `weight` or `pos_weight` is not float16 , float32 or bfloat16.
+        TypeError: If data type of `weight` or `pos_weight` is not float16, float32 or bfloat16.
         TypeError: If data type of `reduction` is not string.
         ValueError: If `weight` or `pos_weight` can not be broadcast to a tensor with shape of `input`.
         ValueError: If `reduction` is not one of ``'none'``, ``'mean'``, ``'sum'``.
 
     Supported Platforms:
-        ``Ascend``  ``GPU``  ``CPU``
+        ``Ascend`` ``GPU`` ``CPU``
 
     Examples:
         >>> import mindspore as ms
@@ -1968,7 +2019,7 @@ class BCEWithLogitsLoss(LossBase):
 
     def __init__(self, reduction='mean', weight=None, pos_weight=None):
         """Initialize BCEWithLogitsLoss."""
-        super(BCEWithLogitsLoss, self).__init__()
+        super().__init__()
         self.reduction = reduction
         if isinstance(weight, Parameter):
             raise TypeError(f"For '{self.cls_name}', the 'weight' can not be a Parameter.")
@@ -2021,18 +2072,23 @@ class FocalLoss(LossBase):
     r"""
     It is a loss function to solve the imbalance of categories and the difference of
     classification difficulty.
+
+    .. warning::
+        This interface has been deprecated since version 2.8.0 and will be removed in versions 2.9.0 and later.
+
     The loss function proposed by Kaiming team in their paper
     `Focal Loss for Dense Object Detection <https://arxiv.org/pdf/1708.02002.pdf>`_ improves the
     effect of image object detection.
+
     The function is shown as follows:
 
     .. math::
         FL(p_t) = -(1-p_t)^\gamma \log(p_t)
 
     Args:
-        gamma (float): Gamma is used to adjust the steepness of weight curve in focal loss. Default: ``2.0`` .
         weight (Union[Tensor, None]): A rescaling weight applied to the loss of each batch element. The dimension of
                                       weight should be 1. If None, no weight is applied. Default: ``None`` .
+        gamma (float): Gamma is used to adjust the steepness of weight curve in focal loss. Default: ``2.0`` .
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'mean'`` .
 
@@ -2063,7 +2119,7 @@ class FocalLoss(LossBase):
         ValueError: If `reduction` is not one of ``'none'``, ``'mean'``, ``'sum'``.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         >>> import mindspore as ms
@@ -2076,9 +2132,10 @@ class FocalLoss(LossBase):
         0.12516622
     """
 
+    @deprecated("2.8.0", None, False)
     def __init__(self, weight=None, gamma=2.0, reduction='mean'):
         """Initialize FocalLoss."""
-        super(FocalLoss, self).__init__(reduction=reduction)
+        super().__init__(reduction=reduction)
 
         self.gamma = validator.check_value_type("gamma", gamma, [float])
         if weight is not None and not isinstance(weight, Tensor):
@@ -2137,10 +2194,10 @@ class FocalLoss(LossBase):
 
 class HuberLoss(LossBase):
     r"""
-    HuberLoss calculate the error between the predicted value and the target value.
+    HuberLoss calculates the error between the predicted value and the target value.
     It has the advantages of both L1Loss and MSELoss.
 
-    Assuming that the :math:`x` and :math:`y` are 1-D Tensor, length :math:`N`, then calculate the loss of :math:`x` and
+    Assuming that :math:`x` and :math:`y` are 1-D Tensors, length :math:`N`, then calculate the loss of :math:`x` and
     :math:`y` without dimensionality reduction (the reduction parameter is set to "none"). The formula is as follows:
 
     .. math::
@@ -2163,6 +2220,10 @@ class HuberLoss(LossBase):
             \operatorname{sum}(L),  & \text{if reduction} = \text{"sum".}
         \end{cases}
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward parameter
+        names `logits` and `labels` will be renamed to `input` and `target`.
+
     Args:
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'mean'`` .
@@ -2171,7 +2232,7 @@ class HuberLoss(LossBase):
             - ``'mean'``: compute and return the mean of elements in the output.
             - ``'sum'``: the output elements will be summed.
 
-        delta (Union[int, float]): The threshold to change between two type of loss.
+        delta (Union[int, float]): The threshold to change between two types of loss.
             The value must be positive. Default: ``1.0`` .
 
     Inputs:
@@ -2218,7 +2279,7 @@ class HuberLoss(LossBase):
 
     def __init__(self, reduction="mean", delta=1.0):
         """Initialize HuberLoss."""
-        super(HuberLoss, self).__init__(reduction=reduction)
+        super().__init__(reduction=reduction)
         self.reduction = reduction
         self.delta = delta
 
@@ -2230,9 +2291,9 @@ class TripletMarginLoss(LossBase):
     r"""
     TripletMarginLoss operation.
 
-    Triple loss is used to measure the relative similarity between samples,
+    Triplet loss is used to measure the relative similarity between samples,
     which is measured by a triplet and a :math:`margin` with a value greater than :math:`0` .
-    The triplet is composed by :math:`a`, :math:`p`, :math:`n` in the following formula.
+    The triplet is composed of :math:`a`, :math:`p`, :math:`n` in the following formula.
 
     The shapes of all input tensors should be :math:`(N, *)` , where :math:`N` is batch size
     and :math:`*` means any number of additional dimensions.
@@ -2251,6 +2312,10 @@ class TripletMarginLoss(LossBase):
 
     .. math::
         d(x_i, y_i) = \left\lVert {\bf x}_i - {\bf y}_i \right\rVert_p
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the constructor
+        parameter order will be changed to `margin, p, eps, swap, ...`.
 
     Args:
         p (int, optional): The degree of norm for pairwise distance. Default: ``2`` .
@@ -2283,8 +2348,8 @@ class TripletMarginLoss(LossBase):
         Tensor. If `reduction` is ``"none"``, its shape is :math:`(N)`. Otherwise, a scalar value will be returned.
 
     Raises:
-        TypeError: If `x` or `positive` or 'negative' is not a Tensor.
-        TypeError: If dtype of `x`, `positive` and `negative` is not the same.
+        TypeError: If `x` or `positive` or `negative` is not a Tensor.
+        TypeError: If dtypes of `x`, `positive` and `negative` are not the same.
         TypeError: If `p` is not an int.
         TypeError: If `eps` is not a float.
         TypeError: If `swap` is not a bool.
@@ -2311,7 +2376,7 @@ class TripletMarginLoss(LossBase):
     """
 
     def __init__(self, p=2, swap=False, eps=1e-06, reduction="mean", margin=1.):
-        super(TripletMarginLoss, self).__init__()
+        super().__init__()
         self.p = p
         self.swap = swap
         self.eps = eps
@@ -2328,6 +2393,9 @@ class TripletMarginLoss(LossBase):
 class NLLLoss(LossBase):
     r"""
     Gets the negative log likelihood loss between logits and labels.
+
+    .. warning::
+        After version 2.9.0, the forward inputs `logits` and `labels` will be renamed to `input` and `target`.
 
     The nll loss with :math:`reduction = none` can be described as:
 
@@ -2365,7 +2433,7 @@ class NLLLoss(LossBase):
         - **logits** (Tensor) - Tensor of shape :math:`(N, C)`
           or :math:`(N, C, d_1, d_2, ..., d_K)` for :math:`K`-dimensional data, where `C = number of classes`.
           Data type must be float16 or float32. `inputs` needs to be logarithmic probability.
-        - **labels** (Tensor) -:math:`(N)` or :math:`(N, d_1, d_2, ..., d_K)` for :math:`K`-dimensional data.
+        - **labels** (Tensor) - :math:`(N)` or :math:`(N, d_1, d_2, ..., d_K)` for :math:`K`-dimensional data.
           Data type must be int32.
 
     Returns:
@@ -2441,7 +2509,10 @@ class CrossEntropyLoss(LossBase):
     r"""
     The cross entropy loss between input and target.
 
-    The CrossEntropyLoss support two kind of targets:
+    .. warning::
+        After version 2.9.0, the forward inputs `logits` and `labels` will be renamed to `input` and `target`.
+
+    The CrossEntropyLoss support two kinds of targets:
 
     - Class indices (int) in the range :math:`[0, C)` where :math:`C` is the number of classes,
       when reduction is ``none``, the loss can be described as:
@@ -2573,6 +2644,10 @@ class KLDivLoss(LossBase):
     r"""
     Computes the Kullback-Leibler divergence between the `logits` and the `labels`.
 
+    .. warning::
+        After version 2.9.0, the forward inputs `logits` and `labels` will be renamed to `input` and `target`,
+        and `log_target` will be added.
+
     For tensors of the same shape :math:`x` and :math:`target`,
     the updating formulas of KLDivLoss algorithm are as follows,
 
@@ -2680,7 +2755,7 @@ class CTCLoss(LossBase):
         - **log_probs** (Tensor) - A tensor of shape :math:`(T, N, C)` or :math:`(T, C)`, where T is length of input,
           N is size of the batch and C is the number of classes. T, N and C are positive integers.
         - **targets** (Tensor) - A tensor of shape :math:`(N, S)` or (sum( `target_lengths` )),
-          where S is max target length, means the target sequences.
+          where :math:`S` is maximum target length, representing the target sequences.
         - **input_lengths** (Union[tuple, Tensor]) - A tuple or Tensor of shape :math:`(N)`.
           It means the lengths of the input.
         - **target_lengths** (Union[tuple, Tensor]) - A tuple or Tensor of shape :math:`(N)`.
@@ -2787,6 +2862,10 @@ class GaussianNLLLoss(LossBase):
             - ``'mean'``: compute and return the mean of elements in the output.
             - ``'sum'``: the output elements will be summed.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward parameter
+        names `logits` and `labels` will be renamed to `input` and `target`.
+
     Inputs:
         - **logits** (Tensor) - Tensor of shape :math:`(N, *)` or :math:`(*)` where :math:`*` means any number of
           additional dimensions.
@@ -2832,7 +2911,7 @@ class GaussianNLLLoss(LossBase):
     """
 
     def __init__(self, *, full=False, eps=1e-6, reduction='mean'):
-        super(GaussianNLLLoss, self).__init__()
+        super().__init__()
         validator.check_float_range(eps, 0, float('inf'), validator.INC_NEITHER, "eps", self.cls_name)
         validator.check_value_type('full', full, [bool], self.cls_name)
         validator.check_string(reduction, ['none', 'mean', 'sum'], 'reduction', 'gaussian_nll_loss')
@@ -2849,7 +2928,7 @@ class GaussianNLLLoss(LossBase):
 
 class HingeEmbeddingLoss(LossBase):
     r"""
-    Calculate the Hinge Embedding Loss value based on the input 'logits' and' labels' (only including 1 or -1).
+    Calculate the Hinge Embedding Loss value based on the input 'logits' and 'labels' (only including 1 or -1).
     Usually used to measure the similarity between two inputs.
 
     The loss function for :math:`n`-th sample in the mini-batch is
@@ -2860,7 +2939,7 @@ class HingeEmbeddingLoss(LossBase):
         \max \{0, \Delta - x_n\}, & \text{if}\; y_n = -1,
         \end{cases}
 
-    and the total loss functions is
+    and the total loss function is
 
     .. math::
         \ell(x, y) = \begin{cases}
@@ -2869,6 +2948,10 @@ class HingeEmbeddingLoss(LossBase):
         \end{cases}
 
     where :math:`L = \{l_1,\dots,l_N\}^\top`.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the forward parameter
+        names `logits` and `labels` will be renamed to `input` and `target`.
 
     Args:
         margin (float, int, optional): Threshold defined by Hinge Embedding Loss :math:`margin`.
@@ -2914,7 +2997,7 @@ class HingeEmbeddingLoss(LossBase):
     """
 
     def __init__(self, margin=1.0, reduction='mean'):
-        super(HingeEmbeddingLoss, self).__init__()
+        super().__init__()
         validator.check_value_type('margin', margin, [float, int], self.cls_name)
         validator.check_string(reduction, ['none', 'sum', 'mean'], 'reduction', self.cls_name)
         self.margin = margin

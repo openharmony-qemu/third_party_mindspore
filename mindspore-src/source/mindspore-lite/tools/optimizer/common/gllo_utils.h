@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2021 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,15 +23,17 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <set>
 #include "ops/primitive_c.h"
 #include "mindspore/ops/op_def/framework_ops.h"
 #include "ir/anf.h"
 #include "ir/func_graph.h"
 #include "src/common/utils.h"
-#include "include/backend/optimizer/pattern_engine.h"
-#include "infer/cxx_api/conv2d_backprop_input_fusion.h"
+#include "tools/converter/ms_depend/pattern_engine.h"
+#include "src/common/ops/primitive/conv2d_backprop_input_fusion.h"
 #include "schema/inner/model_generated.h"
 #include "tools/converter/converter_context.h"
+#include "include/api/status.h"
 
 using PrimitiveCPtr = std::shared_ptr<mindspore::ops::PrimitiveC>;
 using mindspore::lite::RET_ERROR;
@@ -143,6 +145,9 @@ ParameterPtr BuildFloatVecParameterNode(const FuncGraphPtr &func_graph, const st
 ParameterPtr BuildFloat16ValueParameterNode(const FuncGraphPtr &func_graph, const uint16_t &data,
                                             const std::string &node_name, bool empty_shape);
 
+ParameterPtr BuildBFloat16ValueParameterNode(const FuncGraphPtr &func_graph, const uint16_t &data,
+                                             const std::string &node_name, bool empty_shape);
+
 ParameterPtr BuildFloat16VecParameterNode(const FuncGraphPtr &func_graph, const std::vector<float16> &data,
                                           const std::string &node_name);
 
@@ -227,10 +232,13 @@ inline bool IsSpecifiedNode(const BaseRef &n) {
   return false;
 }
 
+Status BuildReturnNode(const FuncGraphPtr &anf_graph, const std::vector<AnfNodePtr> &return_inputs);
 tensor::TensorPtr GetTensorFromParameterNode(const EquivPtr &equiv, const VarPtr &input);
 const float GetFloatParameterValue(const EquivPtr &equiv, const VarPtr &input);
 const int GetIntParameterValue(const EquivPtr &equiv, const VarPtr &input);
 STATUS GetPrimFromCnode(const CNodePtr &cnode, PrimitivePtr *prim_ptr);
+STATUS ParseVariableNode(std::string file_path, std::set<std::string> *variable_nodes,
+                         std::vector<std::string> *node_name_list);
 }  // namespace opt
 }  // namespace mindspore
 #endif  // MINDSPORE_LITE_TOOLS_OPTIMIZER_COMMON_GLLO_UTILS_H_

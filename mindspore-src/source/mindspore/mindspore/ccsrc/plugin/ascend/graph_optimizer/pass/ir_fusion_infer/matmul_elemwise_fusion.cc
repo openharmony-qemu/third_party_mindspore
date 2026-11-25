@@ -17,18 +17,19 @@
 #include <vector>
 #include <string>
 #include "backend/common/pass/common/gllo_utils.h"
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/math_ops.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
-#include "include/common/utils/utils.h"
+#include "primitive/nn_ops.h"
+#include "primitive/math_ops.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
+#include "include/utils/utils.h"
 #include "utils/ms_context.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_f.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
+#include "utils/ascend_soc_traits.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_f.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
 
 namespace mindspore {
 namespace opt {
@@ -91,9 +92,8 @@ const AnfNodePtr MatmulElemFusion::Process(const FuncGraphPtr &func_graph, const
   auto ms_context = MsContext::GetInstance();
   MS_EXCEPTION_IF_NULL(ms_context);
   auto const &soc_version = ms_context->ascend_soc_version();
-  const std::vector<std::string> valid_soc_version{"ascend910b", "ascend910_93", "ascend310p"};
   if (!soc_version.empty() &&
-      (std::find(valid_soc_version.begin(), valid_soc_version.end(), soc_version) == valid_soc_version.end())) {
+      !ascend_soc::SocSupportsAscendFeature(ascend_soc::kAscendFeatureFusionMatmulElemwiseMatmulElemwisePass)) {
     return nullptr;
   }
   auto enable_op_list = ms_context->ms_internal_enable_custom_kernel_list();
@@ -114,8 +114,8 @@ const AnfNodePtr MatmulElemFusion::Process(const FuncGraphPtr &func_graph, const
   MS_CHECK_TRUE_RET(matmul_cnode->func_graph() == elemwise_node->func_graph(), {});
   std::string elemwise_type = GetElemwiseType(elemwise_node);
   const std::string fastgelu_str = "fastgelu";
-  if (elemwise_type != fastgelu_str && !soc_version.empty() && soc_version != "ascend910b" &&
-      soc_version != "ascend910_93") {
+  if (elemwise_type != fastgelu_str && !soc_version.empty() &&
+      !ascend_soc::SocSupportsAscendFeature(ascend_soc::kAscendFeatureFusionMatmulElemwiseNonFastgeluSuccessor)) {
     return nullptr;
   }
   const std::string bias_add_str = "bias_add";
@@ -150,10 +150,10 @@ const AnfNodePtr MatmulElemFusion::Process(const FuncGraphPtr &func_graph, const
 
   CNodePtr matmul_elemwise_cnode = nullptr;
   if (elewise_input_num == kUnaryInputNum) {
-    matmul_elemwise_cnode = func_graph->NewCNode({NewValueNode(matmul_elemwise_prim), input_x, input_w});
+    matmul_elemwise_cnode = NewCNode({NewValueNode(matmul_elemwise_prim), input_x, input_w}, func_graph);
   } else if (elewise_input_num == kBinaryInputNum) {
     auto input_e = elemwise_node->input(kIndex2);
-    matmul_elemwise_cnode = func_graph->NewCNode({NewValueNode(matmul_elemwise_prim), input_x, input_w, input_e});
+    matmul_elemwise_cnode = NewCNode({NewValueNode(matmul_elemwise_prim), input_x, input_w, input_e}, func_graph);
   }
   MS_EXCEPTION_IF_NULL(matmul_elemwise_cnode);
 

@@ -16,7 +16,8 @@
 """Op Proto module for defining operator prototypes and their arguments."""
 
 import os
-from typing import Dict
+from typing import Dict, List, Optional
+from dataclasses import dataclass
 
 from resources.resource_loader import ResourceLoader
 from resources.resource_list import ResourceType
@@ -32,7 +33,7 @@ class OpArg:
     Attributes:
         arg_name (str): The name of the argument.
         arg_dtype (str): The data type of the argument.
-        type_cast (list): A list of type casts applicable to the argument.
+        type_cast (set): A set of type casts applicable to the argument.
         is_type_id (bool): Indicates if the argument is a type identifier.
         as_init_arg (bool): Indicates if the argument is an initialization argument.
         default: The default value of the argument.
@@ -113,13 +114,28 @@ class OpDispatch:
     """
 
     def __init__(self, enable=False, is_comm_op=False, ascend='default',
-                 internal_op_ascend='None', cpu='default', gpu='default'):
+                 internal_op_ascend='None', cpu='default', gpu='default', meta='default'):
         self.enable = enable
         self.is_comm_op = is_comm_op
         self.ascend = ascend
         self.internal_op_ascend = internal_op_ascend
         self.cpu = cpu
         self.gpu = gpu
+        self.meta = meta
+
+
+@dataclass(frozen=True)
+class ResInfo:
+    name: str
+    size: str
+    dtype: str
+
+
+@dataclass(frozen=True)
+class StructInfo:
+    cmd_args: List[str]
+    new_params: Dict[str, str]
+    results: List[ResInfo]
 
 
 class OpProto:
@@ -141,20 +157,22 @@ class OpProto:
     """
 
     def __init__(self,
-                 op_name,
-                 op_args,
-                 op_function,
-                 op_class,
-                 op_dispatch,
-                 op_args_signature,
-                 op_returns,
-                 op_view=False,
+                 op_name: str,
+                 op_args: List[OpArg],
+                 op_function: OpFunction,
+                 op_class: OpClass,
+                 op_dispatch: OpDispatch,
+                 op_args_signature: OpArgsSignature,
+                 op_returns: List[OpArg],
+                 op_view: bool = False,
                  op_graph_view=False,
                  op_inplace=False,
                  op_labels=None,
                  op_deprecated=None,
                  bprop_expander=True,
-                 non_differentiable=False):
+                 non_differentiable=False,
+                 composite=False,
+                 struct_info=None):
         self.op_name = op_name
         self.op_args = op_args
         self.op_function = op_function
@@ -169,6 +187,8 @@ class OpProto:
         self.op_deprecated = op_deprecated
         self.bprop_expander = bprop_expander
         self.non_differentiable = non_differentiable
+        self.composite = composite
+        self.struct_info = struct_info
 
     @staticmethod
     def load_from_yaml(op_name, op_data):
@@ -212,12 +232,14 @@ class OpProto:
         # get op deprecated
         op_deprecated = op_data.get('deprecated', None)
         bprop_expander = op_data.get('bprop_expander', True)
+        composite = op_data.get('composite', False)
         non_differentiable = op_data.get('non-differentiable', False)
+        struct_info = get_op_struct_info(op_data, op_args, op_returns, op_inplace)
         op_proto = OpProto(op_name=op_name, op_args=op_args, op_returns=op_returns, op_function=op_function,
                            op_class=op_class, op_dispatch=op_dispatch, op_args_signature=op_args_signature,
                            op_view=op_view, op_graph_view=op_graph_view, op_inplace=op_inplace, op_labels=op_labels,
                            op_deprecated=op_deprecated, bprop_expander=bprop_expander,
-                           non_differentiable=non_differentiable)
+                           non_differentiable=non_differentiable, composite=composite, struct_info=struct_info)
         return op_proto
 
 
@@ -230,7 +252,8 @@ class OpProtoLoader(ResourceLoader):
         ops_yaml_path = os.path.join(K.WORK_DIR, K.MS_OP_DEF_YAML_PATH)
         infer_ops_yaml_path = os.path.join(ops_yaml_path, 'infer')
         comm_ops_yaml_path = os.path.join(ops_yaml_path, 'communication')
-        self.yaml_paths = [ops_yaml_path, infer_ops_yaml_path, comm_ops_yaml_path]
+        structure_ops_yaml_path = os.path.join(ops_yaml_path, 'structure')
+        self.yaml_paths = [ops_yaml_path, infer_ops_yaml_path, comm_ops_yaml_path, structure_ops_yaml_path]
         self.type = ResourceType.OP_PROTO
         self.is_deprecated = False
         self.func_op = False
@@ -336,7 +359,7 @@ def check_validation(op_name: str, op_data: dict):
         raise TypeError(f"Op define miss key 'returns', op name is {op_name}")
 
 
-def get_op_args(op_name, op_data):
+def get_op_args(op_name: str, op_data: dict) -> List[OpArg]:
     """
     Retrieves the arguments for the operator from the operation data.
 
@@ -358,7 +381,7 @@ def get_op_args(op_name, op_data):
         as_init_arg = False
         is_type_id = False
         prim_init = False
-        type_cast = []
+        type_cast = set()
         if 'default' in args_dict[arg_name]:
             default = args_dict[arg_name]['default']
             as_init_arg = True
@@ -366,11 +389,26 @@ def get_op_args(op_name, op_data):
         if 'prim_init' in args_dict[arg_name] and args_dict[arg_name]['prim_init'] is True:
             prim_init = True
         if 'type_cast' in args_dict[arg_name]:
-            type_cast = [cast_type.strip() for cast_type in args_dict[arg_name]['type_cast'].split(',')]
+            type_cast = set(cast_type.strip() for cast_type in args_dict[arg_name]['type_cast'].split(','))
         arg_handler_key = 'arg_handler'
         arg_handler = args_dict[arg_name].get(arg_handler_key, '')
         if arg_handler_key in args_dict[arg_name] and args_dict[arg_name][arg_handler_key] == 'dtype_to_type_id':
             is_type_id = True
+
+        disable_tensor_to_scalar = args_dict[arg_name].get('disable_tensor_to_scalar', False)
+        # add default support of tensor to scalar
+        if arg_dtype in ("tuple[int]", "list[int]") and not arg_handler:
+            arg_handler = '_normalize_int_sequence'
+        elif 'tensor' not in type_cast and not arg_handler and not disable_tensor_to_scalar:
+            # when type_cast: tensor is specified, single-element tensor cast to scalar is supported
+            # by default, only 0-dim tensor is supported to cast to scalar
+            if arg_dtype == 'int':
+                arg_handler = '_scalar_tensor_to_int'
+            elif arg_dtype == 'float':
+                arg_handler = '_scalar_tensor_to_float'
+            elif arg_dtype == 'number':
+                arg_handler = '_scalar_tensor_to_scalar'
+
         op_arg = OpArg(arg_name, arg_dtype, type_cast, is_type_id, as_init_arg, default,
                        is_prim_init=prim_init, arg_handler=arg_handler)
         op_args.append(op_arg)
@@ -398,7 +436,7 @@ def get_op_returns(op_name, op_data):
         if 'dtype' not in return_dict[return_name]:
             raise TypeError("op return args need key 'dtype'")
         dtype = return_dict[return_name]['dtype']
-        arg = OpArg(return_name, dtype, type_cast=[], inplace=inplace)
+        arg = OpArg(return_name, dtype, type_cast=set(), inplace=inplace)
         op_return_args.append(arg)
     return op_return_args
 
@@ -427,7 +465,8 @@ def get_op_dispatch(op_name, op_data):
     internal_op_ascend = op_dispatch.get('InternalOpAscend', 'None')
     cpu = op_dispatch.get('CPU', 'default')
     gpu = op_dispatch.get('GPU', 'default')
-    return OpDispatch(enable, is_comm_op, ascend, internal_op_ascend, cpu, gpu)
+    meta = op_dispatch.get('meta', 'default')
+    return OpDispatch(enable, is_comm_op, ascend, internal_op_ascend, cpu, gpu, meta)
 
 
 def get_op_class(op_name, op_data) -> OpClass:
@@ -472,6 +511,56 @@ def get_op_function(op_name, op_data) -> OpFunction:
             f'The function disable value should be bool, but get {type(is_disable)}, op name is {op_name}.')
     function_name = op_function.get('name', op_name)
     return OpFunction(disable=is_disable, name=function_name)
+
+
+def is_in_op_args(exp, op_args):
+    """Return True if exp matches any arg_name in op_args."""
+    for a in op_args:
+        if exp == a.arg_name:
+            return True
+    return False
+
+
+def get_op_struct_info(op_data, op_args, op_returns, op_inplace) -> Optional[StructInfo]:
+    """
+    Builds structure operator generation info from the operator YAML data.
+    """
+    gen_opapi_info = op_data.get("gen_opapi", None)
+    if gen_opapi_info is None:
+        return None
+
+    res_info_list = []
+    if not op_inplace:
+        for ra in op_returns:
+            res_yaml_info = gen_opapi_info.get(ra.arg_name)
+            size_str = res_yaml_info.get("size")
+            if is_in_op_args(size_str, op_args):
+                size_str = f"{size_str}->shape()"
+
+            dtype_str = res_yaml_info.get("dtype")
+            if is_in_op_args(dtype_str, op_args):
+                dtype_str = f"{dtype_str}->data_type()"
+
+            res_info_list.append(ResInfo(ra.arg_name, size_str, dtype_str))
+
+
+    aclnn_arguments = gen_opapi_info.get('exec', None)
+    if aclnn_arguments is None:
+        raise RuntimeError("structural ops has no exec.")
+
+    aclnn_arguments_list = [argument.strip()
+                            for argument in aclnn_arguments.split(',')]
+
+    # Omit the input parameters of the ACLNN operator.
+    if len(aclnn_arguments_list) == 1:
+        for a in op_args:
+            aclnn_arguments_list.append(a.arg_name)
+        if not op_inplace:
+            for ra in op_returns:
+                aclnn_arguments_list.append(ra.arg_name)
+
+    new_params_dict = gen_opapi_info.get('new_params', {})
+    return StructInfo(aclnn_arguments_list, new_params_dict, res_info_list)
 
 
 def convert_python_func_name_to_c(func_name: str) -> str:

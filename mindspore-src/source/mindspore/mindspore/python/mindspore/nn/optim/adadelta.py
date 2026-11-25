@@ -60,11 +60,17 @@ class Adadelta(Optimizer):
     :math:`accum` represents accumulation, :math:`accum\_update` represents accumulation update,
     :math:`t` represents current step.
 
+    .. warning::
+        Non-backward-compatible changes after version 2.9.0: `learning_rate` and
+        `epsilon` will be renamed to `lr` and `eps`, respectively.
+
     Note:
-        If parameters are not grouped, the `weight_decay` in optimizer will be applied on the network parameters without
-        'beta' or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight. When
-        parameters are grouped, each group can set `weight_decay`. If not, the `weight_decay` in optimizer will be
-        applied.
+        - When parameters are not grouped, the `weight_decay`
+          in optimizer will be applied on the network parameters without
+          'beta' or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight.
+        - When parameters are grouped, each group can set `weight_decay`.
+          If not, the `weight_decay` in optimizer will be
+          applied.
 
     Args:
         params (Union[list[Parameter], list[dict]]): Must be list of `Parameter` or list of `dict`. When the
@@ -87,7 +93,7 @@ class Adadelta(Optimizer):
               will be used. If not, the `grad_centralization` is ``False``  by default. This configuration only works
               on the convolution layer.
 
-            - order_params: Optional. When parameters is grouped, this usually is used to maintain the order of
+            - order_params: Optional. When parameters are grouped, this usually is used to maintain the order of
               parameters that appeared in the network to improve performance. The value should be parameters whose
               order will be followed in optimizer.
               If `order_params` in the keys, other keys will be ignored and the element of 'order_params' must be in
@@ -152,13 +158,13 @@ class Adadelta(Optimizer):
         >>>
         >>> class Net(nn.Cell):
         ...    def __init__(self):
-        ...        super(Net, self).__init__()
+        ...        super().__init__()
         ...        self.conv = nn.Conv1d(120, 240, 4)
         ...        self.fc = nn.Dense(4, 1)
         ...    def construct(self, x):
-        ...         x = self.conv(x)
-        ...         x = self.fc(x)
-        ...         return x
+        ...        x = self.conv(x)
+        ...        x = self.fc(x)
+        ...        return x
         >>> net = Net()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.Adadelta(params=net.trainable_params())
@@ -166,7 +172,7 @@ class Adadelta(Optimizer):
         >>> #2) Use parameter groups and set different values
         >>> conv_params = list(filter(lambda x: 'conv' in x.name, net.trainable_params()))
         >>> no_conv_params = list(filter(lambda x: 'conv' not in x.name, net.trainable_params()))
-        >>> group_params = [{'params': conv_params, 'weight_decay': 0.01, 'grad_centralization':True},
+        >>> group_params = [{'params': conv_params, 'weight_decay': 0.01, 'grad_centralization': True},
         ...                 {'params': no_conv_params, 'lr': 0.01},
         ...                 {'order_params': net.trainable_params()}]
         >>> optim = nn.Adadelta(group_params, learning_rate=0.1, weight_decay=0.0)
@@ -182,7 +188,7 @@ class Adadelta(Optimizer):
 
     @opt_init_args_register
     def __init__(self, params, learning_rate=1.0, rho=0.9, epsilon=1e-6, loss_scale=1.0, weight_decay=0.0):
-        super(Adadelta, self).__init__(learning_rate, params, weight_decay, loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale)
         _check_param_value(rho, epsilon, self.cls_name)
         self.accum = self.parameters.clone(prefix="accum", init=0)
         self.accum_update = self.parameters.clone(prefix="accum_update", init=0)

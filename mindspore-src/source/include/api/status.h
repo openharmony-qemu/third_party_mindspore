@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2022 Huawei Technologies Co., Ltd
+ * Copyright 2025 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -81,6 +81,7 @@ enum StatusCode : uint32_t {
   kLiteFileError = kLite | (0x0FFFFFFF & -10),       /**< Invalid file. */
   kLiteServiceDeny = kLite | (0x0FFFFFFF & -11),     /**< Denial of service. */
   kLiteModelRebuild = kLite | (0x0FFFFFFF & -12),    /**< Model has been built. */
+  kLiteAclInitFailed = kLite | (0x0FFFFFFF & -13),
 
   // Executor error code, range: [-100,-200)
   kLiteOutOfTensorRange = kLite | (0x0FFFFFFF & -100),           /**< Failed to check range. */
@@ -117,6 +118,11 @@ enum StatusCode : uint32_t {
 
   // Tensor error code, range: [-400,-500)
   kLiteFormatError = kLite | (0x0FFFFFFF & -400), /**< Failed to checking tensor format. */
+  kLiteShapeError = kLite | (0x0FFFFFFF & -401),
+  kLiteDataSizeError = kLite | (0x0FFFFFFF & -402),
+  kLiteDTypeError = kLite | (0x0FFFFFFF & -403),
+  kLiteDeviceDataError = kLite | (0x0FFFFFFF & -404),
+  kLiteHostDataError = kLite | (0x0FFFFFFF & -405),
 
   // InferShape error code, range: [-500,-600)
   kLiteInferError = kLite | (0x0FFFFFFF & -500),   /**< Failed to infer shape. */
@@ -128,6 +134,7 @@ enum StatusCode : uint32_t {
   // User aipp infer param error code, range: [-700, 800)
   kLiteInputAippNotSupport = kLite | (0x0FFFFFFF & -700), /**< Not support aipp predict. */
   kLiteInputInferError = kLite | (0x0FFFFFFF & -701), /**< Failed Aipp model infer. */
+  kLiteOutputParamInvalid = kLite | (0x0FFFFFFF & -702),
 };
 
 class MS_API Status {

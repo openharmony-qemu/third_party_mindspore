@@ -2,6 +2,9 @@ fast_gelu:
     description: |
         Fast Gaussian Error Linear Units activation function.
 
+        .. warning::
+            This API is deprecated and will be removed after version 2.9.0.
+
         FastGeLU is defined as follows:
 
         .. math::
@@ -9,7 +12,7 @@ fast_gelu:
 
         where :math:`x` is the element of the input.
 
-        FastGelu function graph:
+        FastGeLU function graph:
 
         .. image:: ../images/FastGelu.png
             :align: center

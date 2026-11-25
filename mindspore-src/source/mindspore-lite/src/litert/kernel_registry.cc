@@ -178,6 +178,7 @@ int KernelRegistry::GetCustomKernel(const std::vector<Tensor *> &in_tensors, con
   registry::KernelDesc desc{static_cast<DataType>(key.data_type), key.type, key.kernel_arch, key.provider};
   auto creator = registry::RegisterKernel::GetCreator(static_cast<const schema::Primitive *>(primitive), &desc);
   if (creator == nullptr) {
+    MS_LOG(INFO) << "Not support to get Creator.";
     return RET_NOT_SUPPORT;
   }
 
@@ -188,11 +189,14 @@ int KernelRegistry::GetCustomKernel(const std::vector<Tensor *> &in_tensors, con
     if (kernel_exec != nullptr) {
       constexpr auto kArchCPU = "CPU";
       constexpr auto kArchGPU = "GPU";
+      constexpr auto kArchDSP = "DSP";
       kernel::KernelKey tmp_key = key;
       if (desc.arch == kArchCPU) {
         tmp_key.arch = kernel::kCPU;
       } else if (desc.arch == kArchGPU) {
         tmp_key.arch = kernel::kGPU;
+      } else if (desc.arch == kArchDSP) {
+        tmp_key.arch = kernel::kDSP;
       } else {
         tmp_key.arch = kernel::kCustom;
       }
@@ -202,6 +206,7 @@ int KernelRegistry::GetCustomKernel(const std::vector<Tensor *> &in_tensors, con
     }
   }
 #endif
+  MS_LOG(ERROR) << "Common base kernel registry failed.";
   return RET_ERROR;
 }
 
@@ -254,6 +259,7 @@ int KernelRegistry::GetKernelExec(const std::vector<Tensor *> &in_tensors, const
     if (ret == RET_OK) {
       (*kernel)->set_context(ctx);
     }
+    MS_LOG(INFO) << "Get kernel " << (ret == RET_OK ? "succeed." : "failed.");
     return ret;
   }
 #endif
@@ -268,10 +274,12 @@ int KernelRegistry::GetKernelExec(const std::vector<Tensor *> &in_tensors, const
       kernel_exec->set_desc(modify_key);
       kernel_exec->set_context(ctx);
       *kernel = kernel_exec;
+      MS_LOG(INFO) << "Get Lite Kernel succeed for type:" << PrimitiveCurVersionTypeName(key.type)
+                   << " by type index:" << key.type << ".";
       return RET_OK;
     }
   }
-  MS_LOG(WARNING) << "common cpu kernel registry failed";
+  MS_LOG(ERROR) << "common cpu kernel registry for lite_kernel failed.";
   return RET_ERROR;
 }
 }  // namespace mindspore::lite

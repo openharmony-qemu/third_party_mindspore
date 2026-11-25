@@ -22,6 +22,8 @@
 #include <iomanip>
 #include <algorithm>
 #include <utility>
+#include <type_traits>
+#include <complex>
 #include "mindapi/base/macros.h"
 #include "utils/os.h"
 #include "base/complex_storage.h"
@@ -191,7 +193,12 @@ void TransDataType(const U *input, T *output, size_t size) {
 template <typename T, typename Scalar>
 std::unique_ptr<T[]> NewData(Scalar scalar) {
   auto data = std::make_unique<T[]>(1);
-  data[0] = static_cast<T>(scalar);
+  if constexpr ((std::is_same_v<Scalar, std::complex<float>> || std::is_same_v<Scalar, std::complex<double>>) &&
+                !std::is_same_v<T, std::complex<float>> && !std::is_same_v<T, std::complex<double>>) {
+    data[0] = static_cast<T>(scalar.real());
+  } else {
+    data[0] = static_cast<T>(scalar);
+  }
   return data;
 }
 
@@ -614,7 +621,18 @@ class TensorDataImpl : public TensorData {
     if (ref_mem_) {
       return "";
     }
-    TensorStringifier<T> stringifier{data_.get(), data_size_, ndim_};
+    // Always drive stringification by the caller-provided shape rather than
+    // the ndim_/data_size_ cached at construction time. A TensorData can be
+    // shared across tensors (e.g., view output tensor aliases its parent's
+    // CPU DeviceAddress, which owns the parent's TensorData). In that case
+    // the cached ndim_ belongs to the parent and disagrees with the view's
+    // shape, which previously caused out-of-bound access at shape[depth] in
+    // SummaryStringRecursive.
+    const auto shape_data_size = SizeOf(shape);
+    MS_EXCEPTION_IF_CHECK_FAIL(shape_data_size <= data_size_,
+                               "The input shape size " + std::to_string(shape_data_size) + " exceeds TensorData size " +
+                                 std::to_string(data_size_) + ".");
+    TensorStringifier<T> stringifier{data_.get(), shape_data_size, shape.size()};
     return stringifier.ToString(type, shape, use_comma);
   }
 
@@ -635,11 +653,11 @@ class TensorDataImpl : public TensorData {
   bool ref_mem_{false};
 };
 
-MS_CORE_API std::string GetTensorDataString(TypeId data_type, const ShapeVector &shape, void *data, size_t size,
-                                            size_t ndim, bool use_comma);
+std::string GetTensorDataString(TypeId data_type, const ShapeVector &shape, void *data, size_t size, size_t ndim,
+                                bool use_comma);
 
 template <template <class> class ImplClass = TensorDataImpl, typename... Args>
-TensorDataPtr MakeTensorData(TypeId data_type, Args &&... args) {
+TensorDataPtr MakeTensorData(TypeId data_type, Args &&...args) {
   switch (data_type) {
     case kNumberTypeBool:
       return std::make_shared<ImplClass<bool>>(std::forward<Args>(args)...);

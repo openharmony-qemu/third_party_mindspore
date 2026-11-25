@@ -47,12 +47,12 @@ class PipelineCell(Cell):
     Examples:
         >>> import mindspore.nn as nn
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> net = nn.PipelineCell(net, 4, stage_config={"cell_name_0": 0, "cell_name_1": 1})
     """
     def __init__(self, network, micro_size, stage_config=None, segment_config=None):
-        super(PipelineCell, self).__init__(auto_prefix=False)
+        super().__init__(auto_prefix=False)
         self.network = network
         self.micro_inputs = nn.CellList()
         self.micro_size = micro_size
@@ -157,7 +157,7 @@ class Pipeline(PipelineCell):
     and specify the segment info.
 
     Note:
-        micro_size must be greater or equal to pipeline stages.
+        micro_size must be greater than or equal to pipeline stages.
 
     Args:
         network (Cell): The target network to wrap.
@@ -167,11 +167,11 @@ class Pipeline(PipelineCell):
             Default ``None``.
 
     Raises:
-        TypeError: The type of `net` is not cell.
+        TypeError: The type of `network` is not cell.
         TypeError: If the type of `micro_size` is not int.
         ValueError: When `micro_size` is 0 or negative value.
         KeyError: `dict` cell name matching exception,
-            there are remaining configuration items after traversing all `cell` under the current net.
+            there are remaining configuration items after traversing all `cell` under the current `network`.
 
     Supported Platforms:
         ``Ascend``
@@ -179,7 +179,7 @@ class Pipeline(PipelineCell):
     Examples:
         >>> from mindspore.parallel.nn import Pipeline
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> net = Pipeline(net, 4, stage_config={"cell_name_0": 0, "cell_name_1": 1})
     """
@@ -199,7 +199,7 @@ class MicroBatchInterleaved(Cell):
         interleave_num (int, optional): split num of batch size. Default: ``2`` .
 
     Inputs:
-        tuple[Tensor]. It's the same with the input of the `network` .
+        tuple[Tensor]. It's the same as the input of the `network` .
 
     Outputs:
         The wrapped input. The output of the input `network` should be a Tensor.
@@ -210,12 +210,12 @@ class MicroBatchInterleaved(Cell):
     Examples:
         >>> import mindspore.nn as nn
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> net = nn.MicroBatchInterleaved(net, 2)
     """
     def __init__(self, network, interleave_num=2):
-        super(MicroBatchInterleaved, self).__init__(auto_prefix=False)
+        super().__init__(auto_prefix=False)
         if not isinstance(interleave_num, int):
             raise TypeError("For 'MicroBatchInterleaved', the argument 'interleave_num' must be integer, "
                             "but got the type : {}.".format(type(interleave_num)))
@@ -252,7 +252,7 @@ class GradAccumulation(Cell):
     Raises:
         TypeError: The type of `network` is not cell.
         TypeError: If the type of `micro_size` is not int.
-        ValueError: When `micro_size` is 0 or negative value.
+        ValueError: When `micro_size` is 0 or a negative value.
 
     Supported Platforms:
         ``Ascend``
@@ -260,12 +260,12 @@ class GradAccumulation(Cell):
     Examples:
         >>> from mindspore.parallel.nn import GradAccumulation
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> net = GradAccumulation(net, 4)
     """
     def __init__(self, network, micro_size):
-        super(GradAccumulation, self).__init__(auto_prefix=False)
+        super().__init__(auto_prefix=False)
         self.network = network
         self.micro_inputs = nn.CellList()
         self.micro_size = micro_size

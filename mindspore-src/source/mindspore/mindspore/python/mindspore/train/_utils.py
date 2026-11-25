@@ -18,6 +18,7 @@ from __future__ import absolute_import
 import os
 import sys
 import json
+import functools
 from collections.abc import Iterable
 
 import time
@@ -31,7 +32,7 @@ from mindspore.common import dtype as mstype
 from mindspore import context
 from mindspore import log as logger
 from mindspore import _checkparam as Validator
-from mindspore.common.api import _cell_graph_executor
+from mindspore.graph.api import _cell_graph_executor
 from mindspore.communication.management import get_rank, get_group_size
 from mindspore.train.mind_ir_pb2 import ModelProto as mindir_model
 from mindspore.train.checkpoint_pb2 import Checkpoint
@@ -267,7 +268,7 @@ def read_proto(file_name, proto_format="MINDIR", display_data=False):
             model.ParseFromString(pb_content)
     except BaseException as e:
         logger.critical(f"Failed to phase the file: {file_name} as format: {proto_format},"
-                        f" please check the correct file and format.")
+                        " please check the correct file and format.")
         raise ValueError(e.__str__()) from e
     finally:
         pass
@@ -278,7 +279,7 @@ def read_proto(file_name, proto_format="MINDIR", display_data=False):
 
     if proto_format == "CKPT" and not display_data:
         for element in model.value:
-            if element.tensor.ByteSize() != 0:
+            if element.HasField('tensor'):
                 element.tensor.tensor_content = b'\0'
             else:
                 for ele in element.maptensor.tensor:
@@ -330,8 +331,8 @@ def _get_strategy_opt_shard(param_redundancy_dict, parameter_layout_opt_shard):
             elif param_redundancy_ranks:
                 opt_para_num = len(param_redundancy_ranks) * len(param_redundancy_ranks[0]) // value[0]
             else:
-                raise ValueError(f"For get_parameter_redundancy, the format of the parallel communication domain for "
-                                 f"the optimizer is incorrect.")
+                raise ValueError("For get_parameter_redundancy, the format of the parallel communication domain for "
+                                 "the optimizer is incorrect.")
             res = []
             for param_ranks in param_redundancy_ranks:
                 if len(param_ranks) % opt_para_num == 0:
@@ -583,3 +584,23 @@ def _load_and_transform(path, name_map, load_func):
         new_name = name_map.get(k, k) if name_map is not None else k
         transform_dict[new_name] = v
     return transform_dict
+
+
+def _mstx_range_decorator(message, stream=None, domain="default"):
+    """
+    Return a decorator that wraps the function execution inside an MSTX range.
+    """
+
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            from mindspore.profiler import mstx as _mstx_module
+            rid = _mstx_module.range_start(message, stream, domain)
+            try:
+                return func(*args, **kwargs)
+            finally:
+                _mstx_module.range_end(rid, domain)
+
+        return wrapper
+
+    return decorator

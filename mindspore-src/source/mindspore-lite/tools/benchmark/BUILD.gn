@@ -18,10 +18,10 @@ import("//build/ohos.gni")
 if (is_small_system) {
   executable("benchmark_bin") {
     sources = [
-      "../../src/litert/kernel/cpu/nnacl_c/nnacl_common.c",
+      "../../src/common/config_file.cc",
       "../../src/common/file_utils.cc",
       "../../src/common/utils.cc",
-      "../../src/common/config_file.cc",
+      "../../src/litert/kernel/cpu/nnacl_c/nnacl_common.c",
       "../common/flag_parser.cc",
       "../common/opengl_util.cc",
       "../common/string_util.cc",
@@ -61,12 +61,8 @@ if (is_small_system) {
       "../../:mindspore_lib",
       "../../:mindspore_ndk",
     ]
-    external_deps = [
-      "bounds_checking_function:libsec_shared",
-    ]
-    include_dirs += [
-      "//third_party/bounds_checking_function/include",
-    ]
+    external_deps = [ "bounds_checking_function:libsec_shared" ]
+    include_dirs += [ "//third_party/bounds_checking_function/include" ]
 
     output_name = "benchmark"
     output_dir = "$root_out_dir/usr"
@@ -74,10 +70,10 @@ if (is_small_system) {
 } else {
   ohos_executable("benchmark_bin") {
     sources = [
-      "../../../ccsrc/plugin/device/cpu/kernel/nnacl/nnacl_common.c",
+      "../../src/common/config_file.cc",
       "../../src/common/file_utils.cc",
       "../../src/common/utils.cc",
-      "../../src/common/config_file.cc",
+      "../../src/litert/kernel/cpu/nnacl_c/nnacl_common.c",
       "../common/flag_parser.cc",
       "../common/opengl_util.cc",
       "../common/string_util.cc",
@@ -96,9 +92,7 @@ if (is_small_system) {
       "../../../ccsrc/plugin/device/cpu/kernel/",  # nnacl
     ]
 
-    defines = [
-      "MS_COMPILE_OHOS",
-    ]
+    defines = [ "MS_COMPILE_OHOS" ]
 
     if (target_cpu == "arm") {
       defines += [
@@ -117,7 +111,10 @@ if (is_small_system) {
       "../../:mindspore_lib",
       "../../:mindspore_ndk",
     ]
-    external_deps = [ "flatbuffers:libflatbuffers_static" ]
+    external_deps = [
+      "flatbuffers:libflatbuffers_static",
+      "json:nlohmann_json_static",
+    ]
     output_name = "benchmark_bin"
     install_enable = true
     part_name = "mindspore"

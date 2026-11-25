@@ -18,7 +18,7 @@ if(TARGET_HIMIX)
     add_subdirectory(${PROVIDERS_DIR}/nnie_proposal nnie_proposal)
     set(CMAKE_SKIP_BUILD_RPATH on)
     set(BENCHMARK_LINK_LIB ${BENCHMARK_LINK_LIB} pthread
-            mslite_proposal mslite_nnie dl nnie mpi  VoiceEngine upvqe dnvqe mindspore::securec)
+            mslite_proposal mslite_nnie dl nnie VoiceEngine upvqe dnvqe mindspore::securec)
     if(${MSLITE_REGISTRY_DEVICE}  STREQUAL "Hi3516D")
         include_directories(${PROVIDERS_DIR}/nnie/third_patry/hi3516_sdk)
         link_directories(${PROVIDERS_DIR}/nnie/third_patry/hi3516_sdk/lib)
@@ -49,7 +49,7 @@ else()
         if(SUPPORT_NPU AND ANDROID_STL STREQUAL "c++_static")
             set(BENCHMARK_LINK_LIB ${BENCHMARK_LINK_LIB} c++_shared)
         endif()
-        if(TARGET_AOS_ARM)
+        if(TARGET_AOS_ARM OR TARGET_FT78 OR TARGET_FT04)
             set(BENCHMARK_LINK_LIB ${BENCHMARK_LINK_LIB} pthread)
         endif()
     elseif(NOT MSVC)
@@ -109,6 +109,14 @@ add_executable(benchmark
 if(TARGET_OHOS)
     target_link_directories(benchmark PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/../../src)
     add_dependencies(benchmark mindspore-lite)
+endif()
+
+if(TARGET_FT78)
+    set(PNNACORE_DRIVERS "$ENV{DSP_SDK_PATH}/pnna_core/drivers")
+    target_link_options(benchmark PRIVATE
+        "-Wl,-rpath-link,${PNNACORE_DRIVERS}"
+        "-Wl,-rpath,${PNNACORE_DRIVERS}"
+    )
 endif()
 
 add_dependencies(benchmark fbs_src)

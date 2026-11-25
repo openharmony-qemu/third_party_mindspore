@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2024 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,11 +16,10 @@
 #include "cxx_api/graph/graph_data.h"
 #include "src/common/log_adapter.h"
 #include "utils/ms_context.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
 
 namespace mindspore {
 Graph::GraphData::GraphData(const FuncGraphPtr &func_graph, enum ModelType model_type)
-    : func_graph_(nullptr), om_data_(), model_type_(ModelType::kUnknownType), data_graph_({}) {
+    : func_graph_(nullptr), om_data_(), model_type_(ModelType::kUnknownType) {
   if (model_type != ModelType::kMindIR) {
     MS_LOG(EXCEPTION) << "Invalid ModelType " << model_type;
   }
@@ -29,7 +28,7 @@ Graph::GraphData::GraphData(const FuncGraphPtr &func_graph, enum ModelType model
 }
 
 Graph::GraphData::GraphData(const Buffer &om_data, enum ModelType model_type)
-    : func_graph_(nullptr), om_data_(om_data), model_type_(model_type), data_graph_({}) {
+    : func_graph_(nullptr), om_data_(om_data), model_type_(model_type) {
   if (model_type_ != ModelType::kOM) {
     MS_LOG(EXCEPTION) << "Invalid ModelType " << model_type_;
   }
@@ -55,7 +54,4 @@ Buffer Graph::GraphData::GetOMData() const {
   return om_data_;
 }
 
-void Graph::GraphData::SetPreprocess(const std::vector<std::shared_ptr<dataset::Execute>> &data_graph) {
-  data_graph_ = data_graph;
-}
 }  // namespace mindspore

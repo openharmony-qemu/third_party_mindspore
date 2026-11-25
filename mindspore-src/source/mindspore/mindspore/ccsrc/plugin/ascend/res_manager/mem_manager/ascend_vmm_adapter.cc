@@ -22,6 +22,9 @@
 #include "utils/ms_utils.h"
 #include "plugin/ascend/res_manager/symbol_interface/symbol_utils.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_rt_symbol.h"
+#include "plugin/ascend/res_manager/hal_manager/ascend_err_manager.h"
+#include "include/runtime/hardware_abstract/device_context/device_context.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 
 namespace mindspore {
 namespace device {
@@ -52,16 +55,92 @@ DeviceMemPtr AscendVmmAdapter::FindVmmSegment(const DeviceMemPtr addr) {
   return nullptr;
 }
 
+namespace {
+void HcclZeroCopySetMemoryRange(HcclComm hccl_comm, DeviceMemPtr address, size_t align_size, size_t alignment,
+                                uint64_t flags) {
+  if (hccl_comm == nullptr) {
+    return;
+  }
+
+  if (hccl::HcclAdapter::GetInstance().HcclCommSetMemoryRange(hccl_comm, address, align_size, alignment, flags) !=
+      static_cast<int32_t>(HCCL_SUCCESS)) {
+    const string &error_message = ErrorManagerAdapter::GetErrorMessage(true);
+    MS_LOG(EXCEPTION) << "HcclCommSetMemoryRange failed. " + error_message;
+  }
+}
+
+void HcclZeroCopyActivateCommMemory(HcclComm hccl_comm, DeviceMemPtr address, size_t align_size, size_t offset,
+                                    aclrtDrvMemHandle handle, uint64_t flags) {
+  if (hccl_comm == nullptr) {
+    return;
+  }
+
+  if (hccl::HcclAdapter::GetInstance().HcclCommActivateCommMemory(hccl_comm, address, align_size, 0, handle, 0) !=
+      static_cast<int32_t>(HCCL_SUCCESS)) {
+    const string &error_message = ErrorManagerAdapter::GetErrorMessage(true);
+    MS_LOG(EXCEPTION) << "HcclCommActivateCommMemory failed. " + error_message;
+  }
+}
+
+void HcclZeroCopyDeactivateCommMemory(HcclComm hccl_comm, DeviceMemPtr address) {
+  if (hccl_comm == nullptr) {
+    return;
+  }
+
+  if (hccl::HcclAdapter::GetInstance().HcclCommDeactivateCommMemory(hccl_comm, address) !=
+      static_cast<int32_t>(HCCL_SUCCESS)) {
+    const string &error_message = ErrorManagerAdapter::GetErrorMessage(true);
+    MS_LOG(EXCEPTION) << "HcclCommDeactivateCommMemory failed. " + error_message;
+  }
+}
+
+void HcclZeroCopyUnsetMemoryRange(HcclComm hccl_comm, DeviceMemPtr address) {
+  if (hccl_comm == nullptr) {
+    return;
+  }
+
+  if (hccl::HcclAdapter::GetInstance().HcclCommUnsetMemoryRange(hccl_comm, address) !=
+      static_cast<int32_t>(HCCL_SUCCESS)) {
+    const string &error_message = ErrorManagerAdapter::GetErrorMessage(true);
+    MS_LOG(EXCEPTION) << "HcclCommUnsetMemoryRange failed. " + error_message;
+  }
+}
+
+void MoveBackMappedHandle(std::map<DeviceMemPtr, aclrtDrvMemHandle> *mapped_vmm_handle,
+                          std::map<DeviceMemPtr, aclrtDrvMemHandle> *vmm_map,
+                          std::set<aclrtDrvMemHandle> *cached_handle_sets_, HcclComm hccl_comm_) {
+  for (const auto [address, handle] : *mapped_vmm_handle) {
+    auto ret = CALL_ASCEND_API(aclrtUnmapMem, address);
+    if (ret != ACL_SUCCESS) {
+      MS_LOG(ERROR) << "Unmap memory failed, address : " << address << ".";
+    } else {
+      auto iter = vmm_map->find(address);
+      if (iter == vmm_map->end()) {
+        MS_LOG(ERROR) << "Find vmm map address : " << address << " failed.";
+      } else {
+        iter->second = nullptr;
+        cached_handle_sets_->insert(handle);
+
+        HcclZeroCopyDeactivateCommMemory(hccl_comm_, address);
+      }
+    }
+  }
+}
+};  // namespace
+
 void AscendVmmAdapter::ClearAllMemory() {
-  for (auto &kv : vmm_map_) {
-    if (kv.second == nullptr) {
+  for (const auto &[addr, handle] : vmm_map_) {
+    if (handle == nullptr) {
       continue;
     }
-    auto ret = CALL_ASCEND_API(aclrtUnmapMem, kv.first);
+    auto ret = CALL_ASCEND_API(aclrtUnmapMem, addr);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Unmap memory failed.";
     }
-    ret = CALL_ASCEND_API(aclrtFreePhysical, kv.second);
+
+    HcclZeroCopyDeactivateCommMemory(hccl_comm_, addr);
+
+    ret = CALL_ASCEND_API(aclrtFreePhysical, handle);
     if (ret != ACL_SUCCESS) {
       MS_LOG(ERROR) << "Free physical memory failed.";
     }
@@ -76,31 +155,12 @@ void AscendVmmAdapter::ClearAllMemory() {
   }
   for (auto &addr : all_reserve_mems_) {
     CALL_ASCEND_API(aclrtReleaseMemAddress, addr);
+
+    HcclZeroCopyUnsetMemoryRange(hccl_comm_, addr);
   }
   all_reserve_mems_.clear();
   vmm_map_.clear();
 }
-
-namespace {
-void MoveBackMappedHandle(std::map<DeviceMemPtr, aclrtDrvMemHandle> *mapped_vmm_handle,
-                          std::map<DeviceMemPtr, aclrtDrvMemHandle> *vmm_map,
-                          std::set<aclrtDrvMemHandle> *cached_handle_sets_) {
-  for (const auto [address, handle] : *mapped_vmm_handle) {
-    auto ret = CALL_ASCEND_API(aclrtUnmapMem, address);
-    if (ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Unmap memory failed, address : " << address << ".";
-    } else {
-      auto iter = vmm_map->find(address);
-      if (iter == vmm_map->end()) {
-        MS_LOG(ERROR) << "Find vmm map address : " << address << " failed.";
-      } else {
-        iter->second = nullptr;
-        cached_handle_sets_->insert(handle);
-      }
-    }
-  }
-}
-};  // namespace
 
 size_t AscendVmmAdapter::MmapDeviceMem(const size_t size, const DeviceMemPtr addr, const size_t max_size) {
   if (common::IsCompileSimulation()) {
@@ -121,7 +181,7 @@ size_t AscendVmmAdapter::MmapDeviceMem(const size_t size, const DeviceMemPtr add
   aclrtPhysicalMemProp prop = {};
   prop.handleType = ACL_MEM_HANDLE_TYPE_NONE;
   prop.allocationType = ACL_MEM_ALLOCATION_TYPE_PINNED;
-  prop.memAttr = ACL_HBM_MEM_HUGE;
+  prop.memAttr = enable_mem_huge_1g_ ? ACL_HBM_MEM_HUGE1G : ACL_HBM_MEM_HUGE;
   prop.location.type = ACL_MEM_LOCATION_TYPE_DEVICE;
   prop.location.id = device_id;
   prop.reserve = 0;
@@ -149,41 +209,29 @@ size_t AscendVmmAdapter::MmapDeviceMem(const size_t size, const DeviceMemPtr add
       if (physical_handle_size_ * vmm_align_size_ >= max_size) {
         MS_LOG(INFO) << "Mapped too much memory, physical_handle_size_ : " << physical_handle_size_
                      << ", max_size : " << max_size << ", addr : " << addr << ", size : " << size << ".";
-        MoveBackMappedHandle(&mapped_vmm_handle, &vmm_map_, &cached_handle_sets_);
+        MoveBackMappedHandle(&mapped_vmm_handle, &vmm_map_, &cached_handle_sets_, hccl_comm_);
         return 0;
       }
-
-      auto ret = CALL_ASCEND_API(aclrtMallocPhysical, &handle, vmm_align_size_, &prop, 0);
-      if (ret != ACL_SUCCESS) {
-        size_t used_handle_size = 0;
-        for (const auto &[k, v] : vmm_map_) {
-          if (v != nullptr) {
-            MS_LOG(DEBUG) << "Inuse handle address : " << k << ", handle : " << v << ".";
-            used_handle_size += 1;
-          }
-        }
-        used_handle_size += cached_handle_sets_.size();
-        // This may be a normal case at the memory usage boundary.
-        MS_LOG(WARNING) << "Malloc physical memory failed, inuse physical memory handle size : " << used_handle_size
-                        << ", physical_handle_size_ size : " << physical_handle_size_ << ".";
-        MoveBackMappedHandle(&mapped_vmm_handle, &vmm_map_, &cached_handle_sets_);
+      if (!AllocPhysicalMem(&handle, vmm_align_size_, &prop, 0, mapped_vmm_handle)) {
         return 0;
-      } else {
-        physical_handle_size_++;
-        if (physical_handle_size_ * vmm_align_size_ >= max_size) {
-          MS_LOG(WARNING) << "Mapped too much memory, physical_handle_size_ : " << physical_handle_size_
-                          << ", max_size : " << max_size << ".";
-        }
+      }
+      ++physical_handle_size_;
+      if (physical_handle_size_ * vmm_align_size_ >= max_size) {
+        MS_LOG(WARNING) << "Mapped too much memory, physical_handle_size_ : " << physical_handle_size_
+                        << ", max_size : " << max_size << ".";
       }
     }
 
     auto ret = CALL_ASCEND_API(aclrtMapMem, new_addr, vmm_align_size_, 0, handle, 0);
     if (ret != ACL_SUCCESS) {
-      MS_LOG(ERROR) << "Map memory failed.";
+      MS_LOG(ERROR) << "Map memory failed, return code " << ret;
       cached_handle_sets_.insert(handle);
-      MoveBackMappedHandle(&mapped_vmm_handle, &vmm_map_, &cached_handle_sets_);
+      MoveBackMappedHandle(&mapped_vmm_handle, &vmm_map_, &cached_handle_sets_, hccl_comm_);
       return 0;
     }
+
+    HcclZeroCopyActivateCommMemory(hccl_comm_, new_addr, vmm_align_size_, 0, handle, 0);
+
     mapped_vmm_handle[iter->first] = handle;
     iter->second = handle;
     iter++;
@@ -205,6 +253,9 @@ size_t AscendVmmAdapter::AllocDeviceMem(size_t size, DeviceMemPtr *addr) {
     MS_LOG(ERROR) << "Reserve memory address failed.";
     return 0;
   }
+
+  HcclZeroCopySetMemoryRange(hccl_comm_, *addr, align_size, 0, 1);
+
   all_reserve_mems_.push_back(*addr);
   auto handle_size = GetHandleSize(align_size);
   for (size_t i = 0; i < handle_size; i++) {
@@ -252,6 +303,9 @@ size_t AscendVmmAdapter::EagerFreeDeviceMem(const DeviceMemPtr addr, const size_
       MS_LOG(ERROR) << "Unmap memory failed.";
       return 0;
     }
+
+    HcclZeroCopyDeactivateCommMemory(hccl_comm_, vmm_start_addr);
+
     cached_handle_sets_.insert(iter->second);
     iter->second = nullptr;
     iter++;
@@ -279,6 +333,47 @@ size_t AscendVmmAdapter::EmptyCache() {
   MS_LOG(INFO) << "Empty cache size: " << empty_size << ", cached handle set size: " << cached_handle_sets_.size()
                << ".";
   return empty_size;
+}
+
+bool AscendVmmAdapter::AllocPhysicalMem(aclrtDrvMemHandle *handle, size_t size, aclrtPhysicalMemProp *prop,
+                                        uint64_t flags, std::map<DeviceMemPtr, aclrtDrvMemHandle> &mapped_vmm_handle) {
+  auto ret = CALL_ASCEND_API(aclrtMallocPhysical, handle, size, prop, flags);
+  if (prop->memAttr == ACL_HBM_MEM_HUGE1G && ret != ACL_RT_SUCCESS) {
+    if (ret == ACL_ERROR_RT_FEATURE_NOT_SUPPORT) {
+      const auto soc_name = CALL_ASCEND_API(aclrtGetSocName);
+      MS_LOG(EXCEPTION)
+        << "Current device " << soc_name
+        << " does not support ACL_HBM_MEM_HUGE1G (1G huge page memory)."
+           " Please visit https://www.hiascend.com/document/detail/zh/CANNCommunityEdition for more information.";
+    } else {
+      MS_LOG(WARNING) << "Malloc 1G physical memory failed, error code " << ret
+                      << ". Try to malloc 2M physical memory.";
+      aclrtPhysicalMemProp new_prop = {prop->handleType,
+                                       prop->allocationType,
+                                       ACL_HBM_MEM_HUGE,
+                                       {prop->location.id, prop->location.type},
+                                       prop->reserve};
+      ret = CALL_ASCEND_API(aclrtMallocPhysical, handle, size, &new_prop, flags);
+    }
+  }
+
+  if (ret != ACL_SUCCESS) {
+    size_t used_handle_size = 0;
+    for (const auto &[addr, handle] : vmm_map_) {
+      if (handle != nullptr) {
+        MS_LOG(DEBUG) << "Inuse handle address : " << addr << ", handle : " << handle << ".";
+        used_handle_size += 1;
+      }
+    }
+    used_handle_size += cached_handle_sets_.size();
+    // This may be a normal case at the memory usage boundary.
+    MS_LOG(WARNING) << "Malloc physical memory failed, return code " << ret
+                    << ", inuse physical memory handle size : " << used_handle_size
+                    << ", physical_handle_size_ size : " << physical_handle_size_ << ".";
+    MoveBackMappedHandle(&mapped_vmm_handle, &vmm_map_, &cached_handle_sets_, hccl_comm_);
+    return false;
+  }
+  return true;
 }
 }  // namespace ascend
 }  // namespace device

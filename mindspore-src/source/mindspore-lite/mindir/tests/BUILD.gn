@@ -27,7 +27,7 @@ ohos_executable("mindir_test") {
   ]
   remove_configs = [ "//build/config/compiler:no_rtti" ]
 
-  deps = [ "../:mindir" ]
+  deps = [ "../:mindir_lib" ]
 
   output_name = "mindir_test"
   install_enable = true

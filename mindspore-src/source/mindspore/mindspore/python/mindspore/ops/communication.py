@@ -49,10 +49,14 @@ from ..ops.function.comm_func import (
     broadcast_object_list,
     gather_object,
     scatter_object_list,
+    send_object_list,
+    recv_object_list,
     is_available,
     is_initialized,
     set_comm_ops_inplace,
     all_to_all_v_c,
+    gather_into_tensor,
+    scatter_tensor,
 )
 
 __all__ = [
@@ -90,8 +94,12 @@ __all__ = [
     "broadcast_object_list",
     "gather_object",
     "scatter_object_list",
+    "send_object_list",
+    "recv_object_list",
     "is_available",
     "is_initialized",
     "set_comm_ops_inplace",
     'all_to_all_v_c',
+    'gather_into_tensor',
+    'scatter_tensor',
 ]

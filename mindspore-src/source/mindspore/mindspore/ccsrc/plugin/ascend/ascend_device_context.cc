@@ -20,38 +20,35 @@
 #include <sstream>
 #include <map>
 #include <set>
-#include "include/common/utils/utils.h"
-#include "include/common/debug/common.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "include/common/callback.h"
-#include "include/common/utils/parallel_context.h"
-#include "include/common/utils/scoped_long_running.h"
-#include "include/backend/distributed/constants.h"
-#include "include/backend/debug/data_dump/dump_json_parser.h"
-#include "mindspore/ops/op_def/framework_ops.h"
+#include "include/utils/utils.h"
+#include "include/utils/common.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/utils/callback.h"
+#include "include/utils/parallel_context.h"
+#include "include/utils/scoped_long_running.h"
+#include "include/cluster/topology/constants.h"
+#include "primitive/framework_ops.h"
 #include "plugin/ascend/res_manager/device_context_conf/op_debug_conf.h"
 #include "plugin/ascend/res_manager/device_context_conf/op_precision_conf.h"
 #include "plugin/ascend/res_manager/device_context_conf/op_tuning_conf.h"
 #include "plugin/ascend/res_manager/op_adapter/op_adapter_util.h"
-#include "plugin/cpu/res_manager/mem_manager/cpu_memory_manager.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 #include "tools/profiler/profiling.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "pybind_api/gil_scoped_long_running.h"
-#include "include/common/utils/compile_cache_context.h"
+#include "include/utils/compile_cache_context.h"
 #include "utils/file_utils.h"
 #include "utils/ms_utils.h"
+#include "utils/ascend_soc_traits.h"
 #include "plugin/ascend/graph_optimizer/pass/ascend_pass_optimization.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_base_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_rt_symbol.h"
 #include "plugin/ascend/res_manager/symbol_interface/symbol_utils.h"
 #include "plugin/ascend/res_manager/symbol_interface/acl_compiler_symbol.h"
 #include "plugin/ascend/res_manager/mem_manager/ascend_pluggable_mem_allocator.h"
-#include "plugin/ascend/res_manager/error_manager/ascend_error_manager.h"
-#include "kernel/ascend/silent_detect/ascend_silent_check.h"
 #include "plugin/ascend/res_manager/hal_manager/ascend_hal_manager.h"
 #include "plugin/ascend/res_manager/mbuf_manager/tdt_manager.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
 #include "kernel/ascend/acl_ir/op_api_exec.h"
 #include "acl/acl_dump.h"
 
@@ -96,7 +93,6 @@ void AscendDeviceContext::InitializeForAclop() const {
   }
   // should be called after ge initialize.
   SetAclOpDebugOption();
-  REGISTER_COMMON_CALLBACK(acldumpRegCallback);
   initialized_aclop_ = true;
   MS_LOG(INFO) << "End initializing for acl.";
 }
@@ -116,8 +112,8 @@ void AscendDeviceContext::Initialize() {
   // set overflow mode
   auto ms_context = MsContext::GetInstance();
   MS_EXCEPTION_IF_NULL(ms_context);
-  const auto &soc_version = ms_context->ascend_soc_version();
-  if (soc_version == "ascend910b" || soc_version == "ascend910_93") {
+  if (ms_context->AscendSocSupportsFeature(
+        mindspore::ascend_soc::kAscendFeatureAclOverflowModeDeviceContextInitSuccessor)) {
     bool is_sat = (common::GetEnv("MS_ASCEND_CHECK_OVERFLOW_MODE") == "SATURATION_MODE");
     auto mode = (is_sat) ? aclrtFloatOverflowMode::ACL_RT_OVERFLOW_MODE_SATURATION
                          : aclrtFloatOverflowMode::ACL_RT_OVERFLOW_MODE_INFNAN;
@@ -139,7 +135,9 @@ void AscendDeviceContext::Initialize() {
   // between the initialization of non-global communication group and ge, we initialize ge first if run distributed
   // program in ascend910. May can be removed after the decoupling with CollectiveManager and DeviceContext.
   if (ms_context->GetBackend() == kBackendGE ||
-      (soc_version == "ascend910" && !common::GetEnv(mindspore::distributed::kEnvWorkerNum).empty())) {
+      (ms_context->AscendSocSupportsFeature(
+         mindspore::ascend_soc::kAscendFeatureDeviceContextGeInitBeforeDistributedTrainClassic) &&
+       !common::GetEnv(mindspore::distributed::kEnvWorkerNum).empty())) {
     InitializeForAclop();
   }
 
@@ -169,17 +167,17 @@ void AscendDeviceContext::Destroy() {
   if (device_res_manager_ == nullptr) {
     return;
   }
-  silentcheck::ascend::SilentChecker::GetInstance().ClearCheckHooks();
-  tools::ascend::AscendSnapshotMgr::GetInstance()->Clear();
-  tools::ErrorHandler::GetInstance().Clear();
+
+  static auto destroy_snapshot_helper_cb = GET_COMMON_CALLBACK(DestroySnapshotHelper, void);
+  if (destroy_snapshot_helper_cb != nullptr) {
+    destroy_snapshot_helper_cb();
+  }
+
   // Device resource manager must be destroyed before 'FinalizeGe' unless some runtime APIs will throw exception.
   // for ge, has destropy in graph_executor->finalize
   device_res_manager_->Destroy();
   device::ascend::AclnnFinalize();
 
-  if (hccl::HcclAdapter::GetInstance().Inited()) {
-    (void)hccl::HcclAdapter::GetInstance().FinalizeHccl();
-  }
   (void)TdtManager::GetInstance().CloseTsd(MsContext::GetInstance(), true);
   initialized_ = false;
 }
@@ -189,8 +187,13 @@ void AscendDeviceContext::InitDump() const {
     MS_LOG(INFO) << "In the ge backend, dump is initialized at the same time as the backend.";
     return;
   }
-  auto &dump_parser = DumpJsonParser::GetInstance();
-  dump_parser.Parse();
+  constexpr char kParse[] = "DumpJsonParserParse";
+  static auto parse_callback = callback::CommonCallback::GetInstance().GetCallback<void>(kParse);
+  if (parse_callback) {
+    parse_callback();
+  } else {
+    MS_LOG(WARNING) << "Failed to get DumpJsonParserParse, data dump function may not work.";
+  }
 }
 
 uint32_t AscendDeviceContext::GetDeviceCount() { return AscendHalManager::GetInstance().GetDeviceCount(); }
@@ -228,7 +231,21 @@ void SetContextSocVersion(MsContext *ctx) {
     {"Ascend910_9392", "ascend910_93"}, {"Ascend910_9381", "ascend910_93"}, {"Ascend910_9382", "ascend910_93"},
     {"Ascend910_9372", "ascend910_93"}, {"Ascend910_9361", "ascend910_93"}, {"Ascend910_9362", "ascend910_93"},
     {"Ascend310P", "ascend310p"},       {"Ascend310P3", "ascend310p"},      {"Ascend310B4", "ascend310b"},
-    {"Ascend310B1", "ascend310b"},      {"Ascend310", "ascend310"}};
+    {"Ascend310B1", "ascend310b"},      {"Ascend310", "ascend310"},         {"Ascend950DT_950y", "ascend950"},
+    {"Ascend950PR_9599", "ascend950"},  {"Ascend950PR_959a", "ascend950"},  {"Ascend950PR_959b", "ascend950"},
+    {"Ascend950PR_9589", "ascend950"},  {"Ascend950PR_958a", "ascend950"},  {"Ascend950PR_958b", "ascend950"},
+    {"Ascend950PR_958c", "ascend950"},  {"Ascend950PR_958d", "ascend950"},  {"Ascend950PR_9579", "ascend950"},
+    {"Ascend950PR_957a", "ascend950"},  {"Ascend950PR_957b", "ascend950"},  {"Ascend950PR_957c", "ascend950"},
+    {"Ascend950PR_957d", "ascend950"},  {"Ascend950PR_950z", "ascend950"},  {"Ascend950DT_95A1", "ascend950"},
+    {"Ascend950DT_95A2", "ascend950"},  {"Ascend950DT_9591", "ascend950"},  {"Ascend950DT_9592", "ascend950"},
+    {"Ascend950DT_9595", "ascend950"},  {"Ascend950DT_9596", "ascend950"},  {"Ascend950DT_9581", "ascend950"},
+    {"Ascend950DT_9582", "ascend950"},  {"Ascend950DT_9585", "ascend950"},  {"Ascend950DT_9586", "ascend950"},
+    {"Ascend950DT_9583", "ascend950"},  {"Ascend950DT_9584", "ascend950"},  {"Ascend950DT_9587", "ascend950"},
+    {"Ascend950DT_9588", "ascend950"},  {"Ascend950DT_9571", "ascend950"},  {"Ascend950DT_9572", "ascend950"},
+    {"Ascend950DT_9575", "ascend950"},  {"Ascend950DT_9576", "ascend950"},  {"Ascend950DT_9573", "ascend950"},
+    {"Ascend950DT_9574", "ascend950"},  {"Ascend950DT_9577", "ascend950"},  {"Ascend950DT_9578", "ascend950"},
+    {"Ascend950DT_950x", "ascend950"},
+  };
   const char *soc_name_c = "";
   if (!UseSimulationApi()) {
     soc_name_c = CALL_ASCEND_API(aclrtGetSocName);

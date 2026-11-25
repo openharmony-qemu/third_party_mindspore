@@ -19,7 +19,7 @@ import numpy as np
 
 from mindspore.common import dtype as mstype
 from mindspore.common.initializer import initializer
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 from mindspore.ops import operations as P
 from mindspore.ops import composite as C
 from mindspore.ops import functional as F
@@ -475,6 +475,10 @@ class Adam(Optimizer):
     moment estimation and the second-order moment estimation of the gradient.
     The Adam algorithm is proposed in `Adam: A Method for Stochastic Optimization <https://arxiv.org/abs/1412.6980>`_.
 
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `learning_rate` will be renamed to `lr`,
+        `beta1` and `beta2` will be merged into `betas`, and extra optimizer kwargs will be removed.
+
     The updating formulas are as follows:
 
     .. math::
@@ -536,7 +540,7 @@ class Adam(Optimizer):
 
         When using Adam with use_offload=True:
 
-        This optimizer only supports `GRAPH_MODE` and don't support GE backend.
+        This optimizer only supports `GRAPH_MODE`.
 
     Args:
         params (Union[list[Parameter], list[dict]]): Must be list of `Parameter` or list of `dict`. When the
@@ -559,7 +563,7 @@ class Adam(Optimizer):
               will be used. If not, the `grad_centralization` is False by default. This configuration only works on the
               convolution layer.
 
-            - order_params: Optional. When parameters is grouped, this usually is used to maintain the order of
+            - order_params: Optional. When parameters are grouped, this usually is used to maintain the order of
               parameters that appeared in the network to improve performance. The value should be parameters whose
               order will be followed in optimizer.
               If `order_params` in the keys, other keys will be ignored and the element of 'order_params' must be in
@@ -590,15 +594,20 @@ class Adam(Optimizer):
         eps (float, optional): Term added to the denominator to improve numerical stability. Should be greater than 0.
                      Default: ``1e-8`` .
         use_locking (bool, optional): Whether to enable a lock to protect the updating process of variable tensors.
-            If ``true`` , updates of the `w`, `m`, and `v` tensors will be protected by a lock.
-            If ``false`` , the result is unpredictable. Default: ``False`` .
+
+            - If ``True`` , updates of the `w`, `m`, and `v` tensors will be protected by a lock.
+            - If ``False`` , the result is unpredictable. Default: ``False`` .
+
         use_nesterov (bool, optional): Whether to use Nesterov Accelerated Gradient (NAG) algorithm
             to update the gradients.
-            If ``true`` , update the gradients using NAG.
-            If ``false`` , update the gradients without using NAG. Default: ``False`` .
+
+            - If ``True`` , update the gradients using NAG.
+            - If ``False`` , update the gradients without using NAG. Default: ``False`` .
+
         use_amsgrad (bool, optional): Whether to use Amsgrad algorithm to update the gradients.
-            If ``true`` , update the gradients using Amsgrad.
-            If ``false`` , update the gradients without using Amsgrad. Default: ``False`` .
+
+            - If ``True`` , update the gradients using Amsgrad.
+            - If ``False`` , update the gradients without using Amsgrad. Default: ``False`` .
 
         weight_decay (Union[float, int, Cell], optional): Weight decay (L2 penalty). Default: ``0.0`` .
 
@@ -619,13 +628,15 @@ class Adam(Optimizer):
         kwargs:
 
             - use_lazy (bool): Whether to use Lazy Adam algorithm. Default: ``False`` .
-              If ``true`` , apply lazy adam algorithm.
-              If ``false`` , apply normal adam algorithm.
+
+              - If ``True`` , apply lazy adam algorithm.
+              - If ``False`` , apply normal adam algorithm.
 
             - use_offload (bool): Whether to offload adam optimizer to host CPU and keep parameters being updated on
               the device in order to minimize the memory cost. Default: ``False`` .
-              If ``true`` , apply offload adam.
-              If ``false`` , apply normal adam.
+
+              - If ``True`` , apply offload adam.
+              - If ``False`` , apply normal adam.
 
     Inputs:
         - **gradients** (tuple[Tensor]) - The gradients of `params`, the shape is the same as `params`.
@@ -648,14 +659,14 @@ class Adam(Optimizer):
         ValueError: If `use_amsgrad` is ``True`` while using distributed training.
 
     Supported Platforms:
-        ``Ascend`` ``GPU``  ``CPU``
+        ``Ascend`` ``GPU`` ``CPU``
 
     Examples:
         >>> import mindspore as ms
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.Adam(params=net.trainable_params())
@@ -663,13 +674,13 @@ class Adam(Optimizer):
         >>> #2) Use parameter groups and set different values
         >>> conv_params = list(filter(lambda x: 'conv' in x.name, net.trainable_params()))
         >>> no_conv_params = list(filter(lambda x: 'conv' not in x.name, net.trainable_params()))
-        >>> group_params = [{'params': conv_params, 'weight_decay': 0.01, 'grad_centralization':True},
+        >>> group_params = [{'params': conv_params, 'weight_decay': 0.01, 'grad_centralization': True},
         ...                 {'params': no_conv_params, 'lr': 0.01},
         ...                 {'order_params': net.trainable_params()}]
         >>> optim = nn.Adam(group_params, learning_rate=0.1, weight_decay=0.0, use_lazy=False, use_offload=False)
-        >>> # The conv_params's parameters will use default learning rate of 0.1 and weight decay of 0.01 and grad
+        >>> # The parameters in conv_params will use default learning rate of 0.1 and weight decay of 0.01 and grad
         >>> # centralization of True.
-        >>> # The no_conv_params's parameters will use learning rate of 0.01 and default weight decay of 0.0 and grad
+        >>> # The parameters in no_conv_params will use learning rate of 0.01 and default weight decay of 0.0 and grad
         >>> # centralization of False.
         >>> # The final parameters order in which the optimizer will be followed is the value of 'order_params'.
         >>>
@@ -680,7 +691,7 @@ class Adam(Optimizer):
     @opt_init_args_register
     def __init__(self, params, learning_rate=1e-3, beta1=0.9, beta2=0.999, eps=1e-8, use_locking=False,
                  use_nesterov=False, weight_decay=0.0, loss_scale=1.0, use_amsgrad=False, **kwargs):
-        super(Adam, self).__init__(learning_rate, params, weight_decay, loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale)
         valid_keys = {'use_lazy', 'use_offload'}
         if set(kwargs.keys()) - valid_keys:
             raise KeyError(f"For 'Adam', invalid keys are passed as kwargs, supported keys are 'use_lazy' and"
@@ -851,20 +862,27 @@ class AdamWeightDecay(Optimizer):
             &\hline \\[-1.ex]
         \end{array}
 
-    :math:`m` represents the 1st moment vector `moment1`, :math:`v` represents the 2nd moment vector `moment2`,
+    :math:`m` represents the first moment vector `moment1`, :math:`v` represents the second moment vector `moment2`,
     :math:`g` represents `gradients`, :math:`\gamma` represents `learning_rate`,
     :math:`\beta_1, \beta_2` represent `beta1` and `beta2`, :math:`t` represents the current step,
     :math:`w` represents `params`, :math:`\lambda` represents `weight_decay`.
 
-    Note:
-        There is usually no connection between a optimizer and mixed precision. But when `FixedLossScaleManager` is used
-        and `drop_overflow_update` in `FixedLossScaleManager` is set to False, optimizer needs to set the 'loss_scale'.
-        As this optimizer has no argument of `loss_scale`, so `loss_scale` needs to be processed by other means.
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
-        If parameters are not grouped, the `weight_decay` in optimizer will be applied on the network parameters without
-        'beta' or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight. When
-        parameters are grouped, each group can set `weight_decay`. If not, the `weight_decay` in optimizer will be
-        applied.
+    Note:
+        There is usually no connection between an optimizer and mixed precision.
+        But when `FixedLossScaleManager` is used
+        and `drop_overflow_update` in `FixedLossScaleManager` is set to ``False``,
+        the optimizer needs to set the 'loss_scale'.
+        As this optimizer has no argument of `loss_scale`, `loss_scale` needs to be processed by other means.
+
+        - When parameters are not grouped,
+          the `weight_decay` in optimizer will be applied on the network parameters without
+          'beta' or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight.
+        - When parameters are grouped, each group can set `weight_decay`.
+          If not, the `weight_decay` in optimizer will be
+          applied.
 
     Args:
         params (Union[list[Parameter], list[dict]]): Must be list of `Parameter` or list of `dict`. When the
@@ -883,7 +901,7 @@ class AdamWeightDecay(Optimizer):
               with global step as input, and during training, the optimizer calls the instance of WeightDecaySchedule
               to get the weight decay value of current step.
 
-            - order_params: Optional. When parameters is grouped, this usually is used to maintain the order of
+            - order_params: Optional. When parameters are grouped, this usually is used to maintain the order of
               parameters that appeared in the network to improve performance. The value should be parameters whose
               order will be followed in optimizer.
               If `order_params` in the keys, other keys will be ignored and the element of 'order_params' must be in
@@ -933,7 +951,7 @@ class AdamWeightDecay(Optimizer):
         TypeError: If `beta1`, `beta2` or `eps` is not a float.
         TypeError: If `weight_decay` is neither float nor int.
         ValueError: If `eps` is less than or equal to 0.
-        ValueError: If `beta1`, `beta2` is not in range (0.0, 1.0).
+        ValueError: If `beta1` or `beta2` is not in the range (0.0, 1.0).
         ValueError: If `weight_decay` is less than 0.
 
     Supported Platforms:
@@ -944,7 +962,7 @@ class AdamWeightDecay(Optimizer):
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.AdamWeightDecay(params=net.trainable_params())
@@ -956,9 +974,9 @@ class AdamWeightDecay(Optimizer):
         ...                 {'params': no_conv_params, 'lr': 0.01},
         ...                 {'order_params': net.trainable_params()}]
         >>> optim = nn.AdamWeightDecay(group_params, learning_rate=0.1, weight_decay=0.0)
-        >>> # The conv_params's parameters will use default learning rate of 0.1 and weight decay of 0.01.
-        >>> # The no_conv_params's parameters will use learning rate of 0.01 and default weight decay of 0.0.
-        >>> # The final parameters order in which the optimizer will be followed is the value of 'order_params'.
+        >>> # The parameters in `conv_params` will use default learning rate of 0.1 and weight decay of 0.01.
+        >>> # The parameters in `no_conv_params` will use learning rate of 0.01 and default weight decay of 0.0.
+        >>> # The final order of parameters in which the optimizer will be followed is the value of 'order_params'.
         >>>
         >>> loss = nn.SoftmaxCrossEntropyWithLogits()
         >>> model = ms.Model(net, loss_fn=loss, optimizer=optim)
@@ -966,7 +984,7 @@ class AdamWeightDecay(Optimizer):
     _support_parallel_optimizer = True
 
     def __init__(self, params, learning_rate=1e-3, beta1=0.9, beta2=0.999, eps=1e-6, weight_decay=0.0):
-        super(AdamWeightDecay, self).__init__(learning_rate, params, weight_decay)
+        super().__init__(learning_rate, params, weight_decay)
         _check_param_value(beta1, beta2, eps, self.cls_name)
         self.beta1 = Tensor(np.array([beta1]).astype(np.float32))
         self.beta2 = Tensor(np.array([beta2]).astype(np.float32))
@@ -1021,6 +1039,9 @@ class AdamWeightDecay(Optimizer):
 
 class AdamOffload(Optimizer):
     r"""
+    `nn.AdamOffload` is deprecated from version 2.0 and will be removed after version 2.9.0,
+    please use :class:`mindspore.nn.Adam` instead.
+
     This optimizer will offload Adam optimizer to host CPU and keep parameters being updated on the device,
     to minimize the memory cost. Although that would bring about an increase of performance overhead,
     the optimizer could be used to run a larger model.
@@ -1044,7 +1065,7 @@ class AdamOffload(Optimizer):
     :math:`\epsilon` represents `eps`.
 
     Note:
-        This optimizer only supports `GRAPH_MODE` currently and don't support GE backend.
+        This optimizer only supports `GRAPH_MODE` currently.
 
         If parameters are not grouped, the `weight_decay` in optimizer will be applied on the network parameters without
         'beta' or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight. When
@@ -1135,14 +1156,14 @@ class AdamOffload(Optimizer):
         ValueError: If `weight_decay` is less than 0.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore as ms
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.AdamOffload(params=net.trainable_params())
@@ -1162,10 +1183,10 @@ class AdamOffload(Optimizer):
         >>> model = ms.Model(net, loss_fn=loss, optimizer=optim)
     """
 
-    @deprecated("2.0", "Adam", False)
+    @deprecated("2.0", "nn.Adam", False)
     def __init__(self, params, learning_rate=1e-3, beta1=0.9, beta2=0.999, eps=1e-8, use_locking=False,
                  use_nesterov=False, weight_decay=0.0, loss_scale=1.0):
-        super(AdamOffload, self).__init__(learning_rate, params, weight_decay, loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale)
         _check_param_value(beta1, beta2, eps, self.cls_name)
         validator.check_value_type("use_locking", use_locking, [bool], self.cls_name)
         validator.check_value_type("use_nesterov", use_nesterov, [bool], self.cls_name)

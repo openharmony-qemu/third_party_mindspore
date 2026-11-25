@@ -349,8 +349,8 @@ NNRTDeviceDesc *OH_AI_GetAllNNRTDeviceDescs(size_t *num) {
 #endif
   *num = 0;
 
-  const size_t *all_device_ids;
-  uint32_t device_count;
+  const size_t *all_device_ids = nullptr;
+  uint32_t device_count = 0;
   auto& nnrtWrapper = mindspore::NNRTWrapper::GetInstance();
 
   auto ret = nnrtWrapper.NNDeviceGetAllDevicesID(&all_device_ids, &device_count);

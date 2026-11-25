@@ -1,5 +1,5 @@
 /**
- * Copyright 2021 Huawei Technologies Co., Ltd
+ * Copyright 2021-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,9 +24,9 @@
 #include "mindspore/ops/op_def/framework_ops.h"
 #include "infer/adam.h"
 #include "infer/apply_momentum.h"
-#include "infer/cxx_api/conv2d_fusion.h"
-#include "infer/cxx_api/conv2d_transpose_fusion.h"
-#include "infer/cxx_api/conv2d_backprop_input_fusion.h"
+#include "src/common/ops/primitive/conv2d_fusion.h"
+#include "src/common/ops/primitive/conv2d_transpose_fusion.h"
+#include "src/common/ops/primitive/conv2d_backprop_input_fusion.h"
 #include "infer/sgd.h"
 #include "tools/common/tensor_util.h"
 #include "tools/converter/parser/conv1d_inout_adjust.h"
@@ -49,6 +49,7 @@
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
 #include "mindspore/core/include/ir/graph_utils.h"
+#include "tools/optimizer/fusion/adjust_reducesum_pass.h"
 
 namespace mindspore::lite {
 namespace {
@@ -122,7 +123,7 @@ int CommonAnfAdjust(const FuncGraphPtr &func_graph) {
   MS_CHECK_TRUE_MSG(asylic_optimizer != nullptr, RET_NULL_PTR, "asylic_optimizer is nullptr.");
   auto asylic_pm = std::make_shared<opt::LitePassManager>("asylic pass manager", false);
   MS_CHECK_TRUE_MSG(asylic_pm != nullptr, RET_NULL_PTR, "asylic_pm is nullptr.");
-
+  asylic_pm->AddPass(std::make_shared<opt::AdjustReduceSumPass>());
   // convert some extend ops to normal ops
   asylic_pm->AddPass(std::make_shared<opt::ConvertExtendOpsPass>());
   // fuse tf1.x bidirection_gru into GRU, must be placed here because graph is cyclic

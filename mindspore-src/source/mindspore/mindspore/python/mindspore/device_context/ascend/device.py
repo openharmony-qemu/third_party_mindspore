@@ -26,7 +26,7 @@ except ImportError:
 
 def device_count():
     """
-    Return compute-capable device count of Ascend.
+    Returns the compute-capable device count of Ascend.
 
     Returns:
         int, the number of compute-capable Ascend devices.
@@ -37,16 +37,16 @@ def device_count():
         8
     """
     if not MSContext.get_instance().is_pkg_support_device("Ascend") or not is_available():
-        raise RuntimeError(f"Device Ascend not exist.")
+        raise RuntimeError("Device Ascend not exist.")
     return ascend_get_device_count()
 
 
 def is_available():
     """
-    Returns whether ascend backend is available.
+    Returns whether the Ascend backend is available.
 
     Returns:
-        Bool, whether the ascend backend is available for this MindSpore package.
+        bool, whether the Ascend backend is available for this MindSpore package.
 
     Examples:
         >>> import mindspore as ms
@@ -55,10 +55,10 @@ def is_available():
     """
     # MindSpore will try to load plugins in "import mindspore", and availability status will be stored.
     if not MSContext.get_instance().is_pkg_support_device("Ascend"):
-        logger.warning(f"Device Ascend is not available.")
+        logger.warning("Device Ascend is not available.")
         load_plugin_error = MSContext.get_instance().load_plugin_error()
         if load_plugin_error != "":
-            logger.warning(f"Here's error when loading plugin for MindSpore package."
+            logger.warning("Here's error when loading plugin for MindSpore package."
                            f"Error message: {load_plugin_error}")
         return False
     return True

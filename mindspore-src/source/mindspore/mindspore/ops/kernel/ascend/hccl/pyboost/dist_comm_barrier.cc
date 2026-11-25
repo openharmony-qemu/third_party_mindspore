@@ -19,7 +19,7 @@
 #include <memory>
 #include <string>
 #include "ir/tensor_new.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "kernel/ascend/hccl/hcom_util.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
@@ -27,13 +27,17 @@
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
-void DistCommBarrierAscendCustomize(const std::shared_ptr<OpRunner> &op, const StringImmPtr &group) {
+void DistCommBarrierAscendCustomize(const std::shared_ptr<OpRunner> &op, const StringImmPtr &group,
+                                    const BoolImmPtr &async_op) {
   auto op_type_enum = HCCL_REDUCE_SUM;
   TensorPtr input_tensor = tensor::from_scalar(0.0);
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, input_tensor);
   op->set_outputs({input_tensor});
+
+  const bool is_async_op = GetValue<bool>(async_op);
+
   auto run_func = [op, input_tensor, op_type_enum, group]() {
-    PyBoostUtils::MallocOpOutputs(op->device_context(), {input_tensor});
+    PyBoostUtils::MallocOpOutputsWithStream(op->device_context(), kDefaultStreamIndex, {input_tensor});
     auto [hccl_count, hccl_data_type] = HcomUtil::GetHcclCountAndTypeFromTensor(op->primitive(), input_tensor);
 
     const auto &op_name = op->primitive()->name();
@@ -49,10 +53,18 @@ void DistCommBarrierAscendCustomize(const std::shared_ptr<OpRunner> &op, const S
     auto post_func = [input_tensor, op](const DeviceEventPtr &event, size_t comm_stream_id) {
       runtime::DeviceAddressUtils::ProcessCrossStreamAddressWithEvent(op->primitive()->name(), op->device_context(),
                                                                       comm_stream_id, event, input_tensor);
+      auto comm_handle = op->comm_handle();
+      comm_handle->UpdateMemoryStreamId(input_tensor);
     };
     CommonCommAscendFunc(op, input_tensor, group, launch_func, post_func);
   };
   CommonCommRunTask(run_func);
+
+  if (!is_async_op) {
+    // Sync mode stream-level wait; the host-blocking synchronize() is added by the Python wrapper
+    // for barrier semantics (full pipeline drain across processes).
+    op->comm_handle()->Wait();
+  }
 }
 
 }  // namespace pyboost

@@ -17,7 +17,7 @@ from __future__ import absolute_import
 
 from mindspore.ops import operations as P
 from mindspore.common.parameter import Parameter
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 from mindspore.common.tensor import Tensor
 import mindspore.common.dtype as mstype
 import mindspore
@@ -49,9 +49,12 @@ class ASGD(Optimizer):
     parameter value, :math:`t` represents the current step, :math:`g` represents `gradients`,
     :math:`w` represents `params`.
 
-    Note:
-        This optimizer don't support GE backend.
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: `learning_rate` will be
+        renamed to `lr`, and the default learning rate will change from `0.1` to
+        `0.01`.
 
+    Note:
         If parameters are not grouped, the `weight_decay` in optimizer will be applied on the parameters without 'beta'
         or 'gamma' in their names. Users can group parameters to change the strategy of decaying weight. When parameters
         are grouped, each group can set `weight_decay`, if not, the `weight_decay` in optimizer will be applied.
@@ -77,7 +80,7 @@ class ASGD(Optimizer):
               will be used. If not, the `grad_centralization` is False by default. This configuration only works on the
               convolution layer.
 
-            - order_params: Optional. When parameters is grouped, this usually is used to maintain the order of
+            - order_params: Optional. When parameters are grouped, this usually is used to maintain the order of
               parameters that appeared in the network to improve performance. The value should be parameters whose
               order will be followed in optimizer.
               If `order_params` in the keys, other keys will be ignored and the element of 'order_params' must be in
@@ -119,7 +122,7 @@ class ASGD(Optimizer):
 
     Raises:
         TypeError: If `learning_rate` is not one of int, float, Tensor, Iterable, LearningRateSchedule.
-        TypeError: If element of `parameters` is neither Parameter nor dict.
+        TypeError: If element of `params` is neither Parameter nor dict.
         TypeError: If `lambd`, `alpha` or `t0` is not a float.
         TypeError: If `weight_decay` is neither float nor int.
         ValueError: If `weight_decay` is less than 0.
@@ -132,7 +135,7 @@ class ASGD(Optimizer):
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.ASGD(params=net.trainable_params())
@@ -140,7 +143,7 @@ class ASGD(Optimizer):
         >>> #2) Use parameter groups and set different values
         >>> conv_params = list(filter(lambda x: 'conv' in x.name, net.trainable_params()))
         >>> no_conv_params = list(filter(lambda x: 'conv' not in x.name, net.trainable_params()))
-        >>> group_params = [{'params': conv_params,'grad_centralization':True},
+        >>> group_params = [{'params': conv_params, 'grad_centralization': True},
         ...                 {'params': no_conv_params, 'lr': 0.01},
         ...                 {'order_params': net.trainable_params()}]
         >>> optim = nn.ASGD(group_params, learning_rate=0.1, weight_decay=0.0)
@@ -157,7 +160,7 @@ class ASGD(Optimizer):
     @opt_init_args_register
     def __init__(self, params, learning_rate=0.1, lambd=1e-4, alpha=0.75, t0=1e6, weight_decay=0.0):
 
-        super(ASGD, self).__init__(learning_rate, params, weight_decay)
+        super().__init__(learning_rate, params, weight_decay)
 
         validator.check_value_type("lambd", lambd, [float], self.cls_name)
         validator.check_value_type("alpha", alpha, [float], self.cls_name)

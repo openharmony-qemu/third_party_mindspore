@@ -36,20 +36,20 @@ class OnRequestExit(Callback):
     """
     Respond to the user's closing request, exit the training or eval process, and save the checkpoint and mindir.
 
-    Register OnRequestExit Callback before training, when the user want to exit the training process
+    Register OnRequestExit Callback before training, when the user wants to exit the training process
     and save the training data, could send the registered exit signal 'sig' to the training process or modify the
-    'GracefulExit' that a key in the JSON file specified by the 'config_file' to '1'.
+    'GracefulExit' that is a key in the JSON file specified by the 'config_file' to '1'.
     After the training process executes the current step, saves the current training status,
     including checkpoint and mindir, and then exit the training process.
 
     Args:
-        save_ckpt (bool): Whether save the checkpoint before the training process exit. Default: ``True`` .
-        save_mindir (bool): Whether save the mindir before the training process exit. Default: ``True`` .
+        save_ckpt (bool): Whether to save the checkpoint before the training process exit. Default: ``True`` .
+        save_mindir (bool): Whether to save the mindir before the training process exit. Default: ``True`` .
         file_name (str): The saved checkpoint and mindir file name,
             the checkpoint file add suffix '.ckpt', the mindir file add suffix '.mindir'. Default: ``'Net'`` .
         directory (str): The path to save files. It will generate a 'rank_{id}' path by rank_id
             to save checkpoint and mindir. Default: ``'./'`` .
-        sig (int): The user registered exit signal, it must be a captureable and negligible signal.
+        sig (int): The user registered exit signal, it must be a capturable and negligible signal.
             When the process receives the signal, exits the training or eval process. Default: ``signal.SIGTERM`` .
         config_file (str): A json config file used to exit training process gracefully. Key: ``{"GracefulExit": 1}`` .
             Default: ``None`` .
@@ -59,7 +59,7 @@ class OnRequestExit(Callback):
         ValueError: If the 'save_mindir' is not a bool.
         ValueError: If the 'file_name' is not a str.
         ValueError: If the 'directory' is not a str.
-        ValueError: If the 'sig' is not an int or the 'sig' is ``signal.SIGTERM``.
+        ValueError: If the 'sig' is not an int or the 'sig' is not ``signal.SIGTERM``.
 
     Examples:
         >>> from mindspore import nn
@@ -67,13 +67,13 @@ class OnRequestExit(Callback):
         >>> import mindspore as ms
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> loss = nn.SoftmaxCrossEntropyWithLogits(sparse=True, reduction='mean')
         >>> optim = nn.Momentum(net.trainable_params(), 0.01, 0.9)
         >>> model = Model(net, loss_fn=loss, optimizer=optim)
         >>> # Create the dataset taking MNIST as an example. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         >>> dataset = create_dataset()
         >>> on_request_exit = ms.train.OnRequestExit(file_name='LeNet5')
         >>> model.train(10, dataset, callbacks=on_request_exit)
@@ -81,7 +81,7 @@ class OnRequestExit(Callback):
 
     def __init__(self, save_ckpt=True, save_mindir=True, file_name='Net', directory='./', config_file=None,
                  sig=signal.SIGTERM):
-        super(OnRequestExit, self).__init__()
+        super().__init__()
         self.save_ckpt = Validator.check_isinstance('save_ckpt', save_ckpt, bool)
         self.save_mindir = Validator.check_isinstance('save_mindir', save_mindir, bool)
         self.sig = Validator.check_isinstance('sig', sig, int)
@@ -287,7 +287,7 @@ class OnRequestExit(Callback):
     def _check_config_info(self):
         """check json config info"""
         if self.remote_config_file is not None and os.path.exists(self.remote_config_file):
-            with open(self.remote_config_file, "r") as f:
+            with open(self.remote_config_file, "r", encoding='utf-8') as f:
                 try:
                     config_info = json.load(f)
                 except json.JSONDecodeError as e:

@@ -1,5 +1,5 @@
 /**
- * Copyright 2022-2025 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,19 +28,19 @@
 #include "frontend/parallel/shard/shard.h"
 #include "frontend/parallel/step_parallel.h"
 #include "frontend/parallel/step_parallel_utils.h"
-#include "include/common/utils/comm_manager.h"
-#include "include/common/utils/parallel_context.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
+#include "include/utils/comm_manager.h"
+#include "include/utils/parallel_context.h"
+#include "primitive/framework_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/other_ops.h"
 #include "utils/ms_context.h"
 #include "ir/tensor.h"
 #include "ir/anf.h"
 #include "ir/graph_utils.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_v.h"
-#include "include/common/utils/anfalgo.h"
-#include "include/backend/anf_runtime_algorithm.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_v.h"
+#include "include/utils/anfalgo.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
 #include "ir/func_graph_flag.h"
 
 namespace mindspore {
@@ -758,11 +758,13 @@ static void GetNodesToTagAttr(const AnfNodePtr &addattr_node, AnfNodePtrList *no
     GetNodesToTagAttr(*addattr_iter, nodes_to_tag);
   } else {
     // collect nodes to tag
-    std::copy_if(graph_need_inline->nodes().begin(), graph_need_inline->nodes().end(),
-                 std::back_inserter(*nodes_to_tag), [](const AnfNodePtr &node) {
-                   return !IsPrimitiveCNode(node, prim::kPrimDepend) &&
-                          !IsPrimitiveCNode(node, prim::kPrimUpdateState) && !IsPrimitiveCNode(node, prim::kPrimReturn);
-                 });
+    mindspore::TopoSort(graph_need_inline->get_return(), SuccDeeperSimple, [&nodes_to_tag](const AnfNodePtr &node) {
+      if (IsPrimitiveCNode(node) && !IsPrimitiveCNode(node, prim::kPrimDepend) &&
+          !IsPrimitiveCNode(node, prim::kPrimUpdateState)) {
+        nodes_to_tag->push_back(node);
+      }
+      return FOLLOW;
+    });
   }
   return;
 }

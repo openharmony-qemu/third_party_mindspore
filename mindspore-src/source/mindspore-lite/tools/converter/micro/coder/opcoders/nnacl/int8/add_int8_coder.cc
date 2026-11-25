@@ -23,6 +23,7 @@
 #include "coder/opcoders/serializers/nnacl_serializer/nnacl_int8_serializer.h"
 #include "coder/utils/common.h"
 #include "mindspore/ops/op_def/array_ops.h"
+#include "nnacl_c/errorcode.h"
 #include "nnacl_c/int8/quantize.h"
 
 using mindspore::schema::PrimitiveType_AddFusion;
@@ -43,13 +44,23 @@ int AddInt8Coder::Prepare(CoderContext *const context) {
 
 int AddInt8Coder::Init() {
   arith_para_ = reinterpret_cast<ArithmeticParameter *>(parameter_);
-  para_.in0_args_.zp_ = input0->quant_params().front().zeroPoint * -1;
-  para_.in1_args_.zp_ = input1->quant_params().front().zeroPoint * -1;
-  para_.out_zp_ = output_tensor_->quant_params().front().zeroPoint;
+  double in0_scale = 1.0;
+  double in1_scale = 1.0;
+  double out_scale = 1.0;
+  if (input0->quant_params().size() != 0 && input1->quant_params().size() != 0 &&
+      output_tensor_->quant_params().size() != 0) {
+    para_.in0_args_.zp_ = input0->quant_params().front().zeroPoint * -1;
+    para_.in1_args_.zp_ = input1->quant_params().front().zeroPoint * -1;
+    para_.out_zp_ = output_tensor_->quant_params().front().zeroPoint;
 
-  const double in0_scale = input0->quant_params().front().scale;
-  const double in1_scale = input1->quant_params().front().scale;
-  const double out_scale = output_tensor_->quant_params().front().scale;
+    in0_scale = input0->quant_params().front().scale;
+    in1_scale = input1->quant_params().front().scale;
+    out_scale = output_tensor_->quant_params().front().scale;
+  } else {
+    para_.in0_args_.zp_ = 0;
+    para_.in1_args_.zp_ = 0;
+    para_.out_zp_ = 0;
+  }
 
   para_.left_shift_ = kLeftShift;
   const double twice_max_input_scale = 2 * std::max(in0_scale, in1_scale);
@@ -77,7 +88,12 @@ int AddInt8Coder::Init() {
 
 int AddInt8Coder::ReSize() {
   support_opt_add_ = (input0->ElementsNum() == 1) || (input1->ElementsNum() == 1);
-  if (support_opt_add_) {
+  // Set broadcasting flag based on shape comparison
+  if (!support_opt_add_) {
+    auto input0_shape = input0->shape();
+    auto input1_shape = input1->shape();
+    arith_para_->broadcasting_ = (input0_shape != input1_shape);
+  } else {
     arith_para_->broadcasting_ = false;
   }
 
@@ -130,9 +146,18 @@ int AddInt8Coder::ReSize() {
       }
     }
 
-    ComputeStrides(arith_para_->in_shape0_, arith_para_->in_strides0_, arith_para_->ndim_);
-    ComputeStrides(arith_para_->in_shape1_, arith_para_->in_strides1_, arith_para_->ndim_);
-    ComputeStrides(arith_para_->out_shape_, arith_para_->out_strides_, arith_para_->ndim_);
+    int ret = ComputeStrides(arith_para_->in_shape0_, arith_para_->in_strides0_, arith_para_->ndim_);
+    if (ret != NNACL_OK) {
+      return RET_ERROR;
+    }
+    ret = ComputeStrides(arith_para_->in_shape1_, arith_para_->in_strides1_, arith_para_->ndim_);
+    if (ret != NNACL_OK) {
+      return RET_ERROR;
+    }
+    ret = ComputeStrides(arith_para_->out_shape_, arith_para_->out_strides_, arith_para_->ndim_);
+    if (ret != NNACL_OK) {
+      return RET_ERROR;
+    }
   }
   return RET_OK;
 }
@@ -141,21 +166,24 @@ int AddInt8Coder::DoCode(CoderContext *const context) {
   Collect(context,
           {
             "wrapper/int8/add_int8_wrapper.h",
+            "nnacl_c/int8/add_int8.h",
+            "nnacl_c/int8/fixed_point.h",
           },
           {
             "add_int8_wrapper.c",
             "add_int8.c",
             "arithmetic_base.c",
             "arithmetic_int8.c",
+            "fixed_point.c",
           });
 
   nnacl::NNaclInt8Serializer code;
 
   code.CodeStruct("para", para_);
   code.CodeStruct("arith_para", *arith_para_);
-  code.CodeBaseStruct("AddInt8Args", kRunArgs, "&para", "&arith_para", in_size_, out_size_, gThreadNum, elements_num_,
-                      support_opt_add_, input0, input1, output_tensor_);
   if (support_parallel_) {
+    code.CodeBaseStruct("AddInt8Args", kRunArgs, "&para", "&arith_para", in_size_, out_size_, gThreadNum, elements_num_,
+                        support_opt_add_, input0, input1, output_tensor_);
     if (arith_para_->broadcasting_) {
       code.CodeFunction(kParallelLaunch, "AddBroadcastInt8Run", kRunArgsAddr, gThreadNum);
     } else {
@@ -163,8 +191,15 @@ int AddInt8Coder::DoCode(CoderContext *const context) {
     }
   } else {
     if (arith_para_->broadcasting_) {
-      code.CodeFunction("AddBroadcastInt8Run", kRunArgsAddr, kDefaultTaskId, kLhsScale, kRhsScale);
+      tile0_data_ = static_cast<int8_t *>(allocator_->Malloc(kNumberTypeInt8, output_tensor_->Size(), kWorkspace));
+      MS_CHECK_PTR(tile0_data_);
+      tile1_data_ = static_cast<int8_t *>(allocator_->Malloc(kNumberTypeInt8, output_tensor_->Size(), kWorkspace));
+      MS_CHECK_PTR(tile1_data_);
+      code.CodeFunction("TileDimensionsInt8", input0, input1, tile0_data_, tile1_data_, "&arith_para");
+      code.CodeFunction("AddInt8", tile0_data_, tile1_data_, output_tensor_, elements_num_, "&para");
     } else {
+      code.CodeBaseStruct("AddInt8Args", kRunArgs, "&para", "&arith_para", in_size_, out_size_, gThreadNum,
+                          elements_num_, support_opt_add_, input0, input1, output_tensor_);
       code.CodeFunction("AddInt8Run", kRunArgsAddr, kDefaultTaskId, kLhsScale, kRhsScale);
     }
   }

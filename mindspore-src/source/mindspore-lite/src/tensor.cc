@@ -284,6 +284,10 @@ size_t Tensor::Size() const {
       MS_LOG(DEBUG) << "Element number of tensor should large than 0 : " << element_num << ", shape: " << shape;
       return 0;
     }
+    if (element_size > SIZE_MAX / static_cast<size_t>(element_num)) {
+      MS_LOG(ERROR) << "Data size overflow: element_size=" << element_size << ", element_num=" << element_num;
+      return 0;
+    }
     return element_size * static_cast<size_t>(element_num);
   }
 }
@@ -535,6 +539,10 @@ void Tensor::set_quant_clusters(const std::vector<float> &clusters) { this->quan
 
 Tensor *Tensor::CreateTensor(const std::string &name, TypeId type, const std::vector<int> &shape, const void *data,
                              size_t data_len) {
+  if (shape.size() > MAX_SHAPE_SIZE) {
+    MS_LOG(ERROR) << "The shape-size has exceeded the limit " << MAX_SHAPE_SIZE << ", now is " << shape.size();
+    return nullptr;
+  }
   auto tensor = std::make_unique<lite::Tensor>();
   if (tensor == nullptr) {
     MS_LOG(ERROR) << "Failed to allocate tensor.";
@@ -568,11 +576,7 @@ Tensor *Tensor::CreateTensor(const std::string &name, TypeId type, const std::ve
     MS_LOG(ERROR) << "shape, data type and data len not match.";
     return nullptr;
   }
-  if (shape.size() > MAX_SHAPE_SIZE) {
-    MS_LOG(ERROR) << "The shape-size has exceeded the limit 8, now is " << shape.size();
-    return nullptr;
-  }
-  tensor->set_data(const_cast<void *>(data), false);
+  tensor->set_data(const_cast<void *>(data));
   tensor->set_shape(shape);
   tensor->set_tensor_name(name);
   tensor->set_data_type(type);

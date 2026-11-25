@@ -10,10 +10,16 @@ endif()
 # ===== CPU
 add_subdirectory(cpu)
 
+# ===== Host
+add_subdirectory(host)
+
 # ===== Ascend
 if(ENABLE_D)
     add_subdirectory(ascend)
 endif()
+
+# ===== Meta
+add_subdirectory(meta)
 
 # ===== GPU
 if(ENABLE_GPU)

@@ -17,20 +17,21 @@
 
 #include <vector>
 #include <set>
+#include <map>
 #include <memory>
 #include <utility>
 #include <algorithm>
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/framework_ops.h"
 #include "ir/anf.h"
 #include "ir/graph_utils.h"
 #include "backend/ms_backend/graph_fusion/core/graph_kernel_utils.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_callback.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/graph_kernel_callback.h"
 #include "backend/ms_backend/graph_fusion/core/eliminate_redundant_output.h"
-#include "include/common/utils/anfalgo.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_u.h"
+#include "include/utils/anfalgo.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_u.h"
 
 namespace mindspore::graphkernel {
 bool IsUpdateState(const std::pair<AnfNodePtr, int> &user) {
@@ -48,12 +49,31 @@ AnfNodePtrList GetUpdateStateList(const FuncGraphPtr &func_graph) {
 AnfNodePtrList SpreadUpdateState::ExtendInputsOfUpdateState(const AnfNodePtrList &nodes,
                                                             const FuncGraphPtr &func_graph) const {
   AnfNodePtrList result;
+  auto mng = func_graph->manager();
+  MS_EXCEPTION_IF_NULL(mng);
   for (auto node : nodes) {
-    if (node->abstract()->isa<abstract::AbstractTuple>()) {
+    if (node->abstract()->isa<abstract::AbstractTuple>() && !common::AnfAlgo::IsDynamicSequence(node)) {
+      std::map<int64_t, AnfNodePtr> current_getitem;
+      auto &users = mng->node_users()[node];
+      for (const auto &user : users) {
+        if (IsPrimitiveCNode(user.first, prim::kPrimTupleGetItem)) {
+          auto cnode = user.first->cast<CNodePtr>();
+          MS_EXCEPTION_IF_NULL(cnode);
+          auto value_ptr = GetValueNode(cnode->input(kInputNodeOutputIndexInTupleGetItem));
+          MS_EXCEPTION_IF_NULL(value_ptr);
+          auto idx = GetValue<int64_t>(value_ptr);
+          current_getitem[idx] = user.first;
+        }
+      }
       auto node_abstract = node->abstract()->cast<abstract::AbstractTuplePtr>()->elements();
       auto num = node_abstract.size();
       for (size_t i = 0; i < num; i++) {
         auto idx_val = SizeToLong(i);
+        auto iter = current_getitem.find(idx_val);
+        if (iter != current_getitem.end()) {
+          result.push_back(iter->second);
+          continue;
+        }
 
         auto idx = NewValueNode(idx_val);
         MS_EXCEPTION_IF_NULL(idx);

@@ -114,7 +114,7 @@ api::FuncGraphPtr ThirdPartyModelParser::CreateFuncGraph() {
 }
 
 STATUS ThirdPartyModelParser::BuildGraphInputs(const FuncGraphPtr &func_graph, std::vector<AnfNodePtr> *op_inputs) {
-  MS_ASSERT(anf_node_map != nullptr && func_graph != nullptr);
+  MS_ASSERT(op_inputs != nullptr && func_graph != nullptr);
   auto &dtypes = param_.input_dtypes;
   auto &shapes = param_.input_shapes;
   auto &names = param_.input_names;
@@ -137,21 +137,22 @@ STATUS ThirdPartyModelParser::BuildGraphInputs(const FuncGraphPtr &func_graph, s
 
   // Create parameter nodes for const tensor which wrapped third model buffer.
   size_t model_size = 0U;
-  auto model_data = ReadFile(model_file_.c_str(), &model_size);
+  std::unique_ptr<char[]> model_data(ReadFile(model_file_.c_str(), &model_size));
+  if (model_data == nullptr || model_size == 0) {
+    MS_LOG(ERROR) << "Third party model file is empty or cannot be read.";
+    return RET_ERROR;
+  }
   std::vector<int64_t> model_shape = {static_cast<int64_t>(model_size)};
   auto tensor_info = CreateTensorInfo(nullptr, 0, model_shape, kNumberTypeUInt8);
   if (tensor_info == nullptr) {
     MS_LOG(ERROR) << "init tensor info failed";
-    delete model_data;
     return RET_NULL_PTR;
   }
   auto tensor_data = reinterpret_cast<uint8_t *>(tensor_info->data_c());
-  if (memcpy_s(tensor_data, tensor_info->Size(), model_data, model_size) != EOK) {
+  if (memcpy_s(tensor_data, tensor_info->Size(), model_data.get(), model_size) != EOK) {
     MS_LOG(ERROR) << "memcpy failed.";
-    delete model_data;
     return RET_ERROR;
   }
-  delete model_data;
   auto parameter = func_graph->add_parameter();
   MSLITE_CHECK_PTR(parameter);
   auto status = InitParameterFromTensorInfo(parameter, tensor_info);
@@ -166,7 +167,7 @@ STATUS ThirdPartyModelParser::BuildGraphInputs(const FuncGraphPtr &func_graph, s
 
 STATUS ThirdPartyModelParser::BuildCustomOp(const FuncGraphPtr &func_graph, const std::vector<AnfNodePtr> &op_inputs,
                                             CNodePtr *operator_node) {
-  MS_ASSERT(anf_node_map != nullptr && func_graph != nullptr);
+  MS_ASSERT(operator_node != nullptr && func_graph != nullptr);
   NotSupportOp::GetInstance()->set_fmk_type("THIRDPARTY");
   STATUS status = RET_OK;
 
@@ -192,7 +193,7 @@ STATUS ThirdPartyModelParser::BuildCustomOp(const FuncGraphPtr &func_graph, cons
 }
 
 STATUS ThirdPartyModelParser::BuildGraphOutputs(const FuncGraphPtr &func_graph, const CNodePtr &operator_node) {
-  MS_ASSERT(anf_node_map != nullptr && func_graph != nullptr);
+  MS_ASSERT(operator_node != nullptr && func_graph != nullptr);
 
   auto dtypes = param_.output_dtypes;
   auto shapes = param_.output_shapes;

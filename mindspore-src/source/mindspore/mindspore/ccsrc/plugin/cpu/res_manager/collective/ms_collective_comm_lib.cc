@@ -16,10 +16,14 @@
 
 #include "plugin/cpu/res_manager/collective/ms_collective_comm_lib.h"
 #include <complex>
+#include <memory>
 #include <set>
+#include <string>
+#include <vector>
 #include "utils/ms_context.h"
-#include "include/backend/distributed/constants.h"
-#include "runtime/hardware_abstract/collective/collective_communication_lib.h"
+#include "utils/ascend_soc_traits.h"
+#include "include/cluster/topology/constants.h"
+#include "include/runtime/hardware_abstract/collective/collective_communication_lib.h"
 #include "plugin/cpu/res_manager/collective/allreduce_impl.h"
 
 namespace mindspore {
@@ -50,8 +54,13 @@ MsCollectiveCommLib::MsCollectiveCommLib() {
 
 bool MsCollectiveCommLib::Initialize(uint32_t global_rank, uint32_t global_rank_size, uint32_t local_rank_id) {
   if (initialized_) {
-    MS_LOG(WARNING) << "MsCollectiveCommLib has already been initialized.";
-    return true;
+    if (init_groups_.find(global_group_name_) != init_groups_.end()) {
+      MS_LOG(WARNING) << "Mindspore collective communication lib for group " << global_group_name_
+                      << " has already been initialized.";
+      return true;
+    }
+
+    MS_LOG(WARNING) << "Re-init Mindspore collective communication lib with group name: " << global_group_name_;
   }
 
   // Only use AllReduceLauncher when this is CPU backend.
@@ -59,7 +68,8 @@ bool MsCollectiveCommLib::Initialize(uint32_t global_rank, uint32_t global_rank_
   if (MsContext::GetInstance()->get_param<int>(MS_CTX_EXECUTION_MODE) == kPynativeMode ||
       (MsContext::GetInstance()->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kCPUDevice &&
        global_rank_size <= kClusterScaleBound) ||
-      MsContext::GetInstance()->ascend_soc_version() == kAscendVersion310p) {
+      MsContext::GetInstance()->AscendSocSupportsFeature(
+        ascend_soc::kAscendFeatureCpuCollectiveAllreduceLauncherInfer310p)) {
     launcher_ = std::make_unique<AllReduceLauncher>();
     CHECK_IF_NULL(launcher_);
     if (!launcher_->Initialize()) {
@@ -95,9 +105,37 @@ bool MsCollectiveCommLib::Initialize(uint32_t global_rank, uint32_t global_rank_
   global_rank_id_ = global_rank;
   global_rank_size_ = global_rank_size;
   local_rank_id_ = local_rank_id;
+  init_groups_.insert(global_group_name_);
   initialized_ = true;
   finalized_ = false;
+
+  // Record the information of mccl_world_group for restoring the default communication group information after the
+  // subsequent creation of non-default communication groups.
+  if (global_group_name_ == kMCCLGlobalGroupName) {
+    SaveDefaultGroupInfo();
+  }
+
   return true;
+}
+
+void MsCollectiveCommLib::SaveDefaultGroupInfo() {
+  default_group_name_ = global_group_name_;
+  default_tcp_client_node_ = client_node_;
+  default_global_rank_ = global_rank_id_;
+  default_global_rank_size_ = global_rank_size_;
+  default_local_rank_id_ = local_rank_id_;
+}
+
+void MsCollectiveCommLib::RestoreDefaultGroupInfo() {
+  if (default_group_name_ != kMCCLGlobalGroupName) {
+    MS_LOG(INFO) << "mccl_world_group has not been initialized, skipping default group info restoration.";
+    return;
+  }
+  client_node_ = default_tcp_client_node_;
+  global_rank_id_ = default_global_rank_;
+  global_rank_size_ = default_global_rank_size_;
+  local_rank_id_ = default_local_rank_id_;
+  global_group_name_ = default_group_name_;
 }
 
 bool MsCollectiveCommLib::Finalize() {
@@ -119,6 +157,7 @@ bool MsCollectiveCommLib::CreateCommunicationGroup(const std::string &group_name
                                                                          local_group_rank, local_group_size);
   CHECK_IF_NULL(group);
   groups_[group_name] = group;
+
   return true;
 }
 
@@ -217,8 +256,8 @@ bool MsCollectiveCommLib::SendUniqueID(const std::string &group_name, size_t roo
   while (!success && --retry > 0) {
     success = client_node_->PutMetadata(group_info_key, root_info, root_info_size);
     if (!success) {
-      MS_LOG(WARNING) << "Failed to send unique id for group " << group_name << ". Retry time: " << retry << "/"
-                      << retry_count_;
+      MS_LOG(INFO) << "Failed to send unique id for group " << group_name << ". Retry time: " << retry << "/"
+                   << retry_count_;
       SleepBasedOnScale(interval);
     }
   }
@@ -234,8 +273,8 @@ bool MsCollectiveCommLib::QueryUniqueID(const std::string &group_name, size_t ro
 
   std::string node_role_prefix = client_node_->role() + "_";
   std::string group_info_key = node_role_prefix + kGroupInfoPrefix + group_name;
-  bool success = false;
 
+  bool success = false;
   // Retry every random time interval.
   std::random_device rd;
   std::mt19937 gen(rd());
@@ -251,9 +290,9 @@ bool MsCollectiveCommLib::QueryUniqueID(const std::string &group_name, size_t ro
       success = true;
     } else {
       auto sleep_time = rand_distrib_(gen);
-      MS_LOG(WARNING) << "Retry to lookup the unique id for group " << group_name
-                      << " from the meta server node...Retry time: " << retry << "/" << retry_count_ << ", sleep "
-                      << sleep_time;
+      MS_LOG(INFO) << "Retry to lookup the unique id for group " << group_name
+                   << " from the meta server node...Retry time: " << retry << "/" << retry_count_ << ", sleep "
+                   << sleep_time;
       SleepBasedOnScale(sleep_time);
     }
   }
@@ -261,9 +300,17 @@ bool MsCollectiveCommLib::QueryUniqueID(const std::string &group_name, size_t ro
     const auto &group_info = groups_.at(group_name);
     uint32_t root_rank = group_info->group_ranks().at(0);
     MS_LOG(EXCEPTION)
-      << "Failed to fetch the unique id of the collective lib from the meta server node. Maybe the root rank process "
-         "of this group has exited or has not executed to QueryUniqueID step. Please check root rank: "
-      << root_rank << "'s log.";
+      << "Failed to fetch the unique id of the collective lib from the meta server for group " << group_name
+      << ". Root rank: " << root_rank
+      << ". Possible causes:"
+         "\n1. Root rank exited unexpectedly."
+         "\n2. Root rank did not complete SendUniqueID before timeout."
+         "\nSuggestions:"
+         "\n1. Check whether root rank "
+      << root_rank
+      << " exited early."
+         "\n2. Check whether root rank lags behind this rank and does not publish the unique id before timeout. "
+         "If needed, increase the timeout by setting MS_NODE_TIMEOUT. The default timeout is 200s.";
   }
   return true;
 }
@@ -276,7 +323,7 @@ bool MsCollectiveCommLib::AllReduce(const void *send_buff, void *recv_buff, size
   }
   static const std::set<CollectiveOpReduceType> valid_ops = {
     CollectiveOpReduceType::Reduce_Sum, CollectiveOpReduceType::Reduce_Max, CollectiveOpReduceType::Reduce_Min,
-    CollectiveOpReduceType::Reduce_Prod};
+    CollectiveOpReduceType::Reduce_Prod, CollectiveOpReduceType::Reduce_Mean};
   if (valid_ops.count(reduce_op) == 0) {
     MS_LOG(EXCEPTION) << "AllReduce only support reduce sum, max and min.";
   }
@@ -549,6 +596,25 @@ uint32_t MsCollectiveCommLib::GetGroupRanks(const std::string &group_name) {
 bool MsCollectiveCommLib::CheckIfVal(const std::string &group_name, CommunicationGroupInfo *group_info) {
   CHECK_IF_NULL(node_);
   CHECK_IF_NULL(group_info);
+
+  // Wait for the collective node to be initialized
+
+  size_t start_tick = LongToSize(CURRENT_TIMESTAMP_MILLI.count());
+  size_t comm_op_timeout_ms = CollectiveOpsImpl::GetInstance().GetCommOpTimeout() * 1000;
+  while (!node_->Initialized() &&
+         LongToSize(CURRENT_TIMESTAMP_MILLI.count()) - start_tick <= static_cast<uint32_t>(comm_op_timeout_ms)) {
+    // seconds interval for large-scale cluster.
+    unsigned int interval = 1;
+    // milliseconds interval for small-scale cluster.
+    uint32_t interval_ms = 10;
+    SleepBasedOnScale(interval, interval_ms);
+  }
+
+  if (!node_->Initialized()) {
+    MS_LOG(ERROR) << "The collective node is not initialized after " << comm_op_timeout_ms
+                  << " milliseconds, skip check if val.";
+    return false;
+  }
 
   if (groups_.count(group_name) == 0) {
     MS_LOG(ERROR) << "The group " << group_name << " does not exist.";

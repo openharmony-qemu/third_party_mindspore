@@ -14,12 +14,54 @@
  * limitations under the License.
  */
 #include "coder/opcoders/serializers/nnacl_serializer/nnacl_int8_serializer.h"
+
+#include <stdio.h>
 #include <string>
+#include <vector>
+#include <cmath>    // lrint
+#include <cstdint>  // int32_t
+#include <limits>   // numeric_limits
+
 #include "src/common/log_adapter.h"
 #include "coder/opcoders/parallel.h"
 #include "coder/log.h"
 
 namespace mindspore::lite::micro::nnacl {
+
+void FloatToInt32(const float *input, int32_t *output, size_t size) {
+  if (output == nullptr) {
+    MS_LOG(ERROR) << "output is nullptr";
+    return;
+  }
+  for (size_t i = 0; i < size; ++i) {
+    output[i] = static_cast<int32_t>(input[i]);
+  }
+}
+
+void NNaclInt8Serializer::CodeStruct(const std::string &name, const ::ConvQuantArg &conv_quant_arg) {
+  size_t filter_arg_num = conv_quant_arg.filter_arg_num_;
+  QuantArg *filter_quant_args = conv_quant_arg.filter_quant_args_;
+  float *scale_ratio_fp = nullptr;
+  scale_ratio_fp = (float *)malloc(filter_arg_num * sizeof(float));
+  if (scale_ratio_fp == nullptr) {
+    MS_LOG(ERROR) << "Failed to allocate memory for scale_ratio_fp";
+    return;
+  }
+  float input_scale[1];
+  input_scale[0] = conv_quant_arg.input_quant_args_[0].scale_;
+  float output_scale[1];
+  output_scale[0] = conv_quant_arg.output_quant_args_[0].scale_;
+  for (size_t i = 0; i < filter_arg_num; i++) {
+    scale_ratio_fp[i] = output_scale[0] / (input_scale[0] * filter_quant_args[i].scale_);
+  }
+  int32_t *scale_ratio_int32 = nullptr;
+  scale_ratio_int32 = (int32_t *)malloc(filter_arg_num * sizeof(int32_t));
+  FloatToInt32(scale_ratio_fp, scale_ratio_int32, filter_arg_num);
+  CodeArray(name, scale_ratio_int32, filter_arg_num, true);
+  free(scale_ratio_fp);
+  free(scale_ratio_int32);
+}
+
 void NNaclInt8Serializer::CodeStruct(const std::string &name, const ConvParameter &conv_parameter) {
   const ConvQuantArg &quant_arg = conv_parameter.conv_quant_arg_;
   std::string quant_arg_in = name + "_quant_arg_in";
@@ -73,6 +115,15 @@ void NNaclInt8Serializer::CodeStruct(const std::string &name, const MicroMatmulP
                         micro_matmul_parameter.a_const_, micro_matmul_parameter.b_const_);
 }
 
+void NNaclInt8Serializer::CodeStruct(const std::string &name, const TileStruct &tile_struct) {
+  CodeBaseStruct<false>("TileStruct", name, "{}", tile_struct.one_dim_tile_, tile_struct.resize_done_,
+                        ToString(tile_struct.dims_), tile_struct.dims_size_, tile_struct.input_addr_,
+                        tile_struct.output_addr_, ToString(tile_struct.multiples_), ToString(tile_struct.in_shape_),
+                        ToString(tile_struct.out_shape_), ToString(tile_struct.in_strides_),
+                        ToString(tile_struct.out_strides_), tile_struct.in_dim_, tile_struct.data_size_,
+                        tile_struct.fast_outer_size_, tile_struct.fast_stride_, tile_struct.fast_multiple_);
+}
+
 void NNaclInt8Serializer::CodeStruct(const std::string &name, const TransposeParameter &transpose_parameter) {
   CodeBaseStruct("TransposeParameter", name, transpose_parameter.op_parameter_, ToString(transpose_parameter.perm_),
                  transpose_parameter.perm_size_, transpose_parameter.conjugate_, ToString(transpose_parameter.strides_),
@@ -121,9 +172,8 @@ void NNaclInt8Serializer::CodeStruct(const std::string &name, const QuantArg &in
   code << "    static QuantArg " << in_quant_name << " = " << in_quant << ";\n";
   code << "    static QuantArg " << out_quant_name << " = " << out_quant << ";\n";
 
-  code << "    static QuantArg *" << name << "[2] = {"
-       << " &" << in_quant_name << ", "
-       << " &" << out_quant_name << "};\n";
+  code << "    static QuantArg *" << name << "[2] = {" << " &" << in_quant_name << ", " << " &" << out_quant_name
+       << "};\n";
 }
 
 void NNaclInt8Serializer::CodeStruct(const std::string &name, const SoftmaxParameter &softmax_parameter) {
@@ -141,6 +191,18 @@ void NNaclInt8Serializer::CodeStruct(const std::string &name, const int *list, i
 void NNaclInt8Serializer::CodeStruct(const std::string &name, const BatchNormStruct &bn_struct) {
   CodeBaseStruct<false>("BatchNormStruct", name, "{}", "{}", "{}", "{}", bn_struct.momentum_, bn_struct.unit_,
                         bn_struct.channel_, bn_struct.epsilon_);
+}
+
+void NNaclInt8Serializer::CodeStruct(const std::string &name, const LayerNormComputeParam &compute) {
+  CodeBaseStruct("LayerNormComputeParam", name, compute.epsilon_, compute.elementwise_affine_, compute.begin_norm_axis_,
+                 compute.begin_params_axis_, compute.norm_inner_size_, compute.norm_outer_size_,
+                 compute.params_inner_size_, compute.params_outer_size_);
+}
+
+void NNaclInt8Serializer::CodeStruct(const std::string &name, const LayerNormQuantArg &quant_arg) {
+  CodeBaseStruct("LayerNormQuantArg", name, quant_arg.in_zp_, quant_arg.out_zp_, quant_arg.in_scale_,
+                 quant_arg.out_scale_, quant_arg.gamma_zp_, quant_arg.beta_zp_, quant_arg.gamma_scale_,
+                 quant_arg.beta_scale_);
 }
 
 void NNaclInt8Serializer::CodeStruct(const std::string &name, const SoftmaxQuantArg &softmax_quant_parameter) {
@@ -220,6 +282,12 @@ void NNaclInt8Serializer::CodeStruct(const std::string &name, const MatmulQuantP
                  "filter_zp", "left_shift", "right_shift", "multiplier");
 }
 
+void NNaclInt8Serializer::CodeStruct(const std::string &name, const MulQuantArg &mul_quant_arg) {
+  CodeBaseStruct("MulQuantArg", name, mul_quant_arg.in0_quant_args_, mul_quant_arg.in1_quant_args_,
+                 mul_quant_arg.out_quant_arg_, mul_quant_arg.output_multiplier_, mul_quant_arg.output_activation_min_,
+                 mul_quant_arg.output_activation_max_, mul_quant_arg.shift_left_, mul_quant_arg.shift_right_);
+}
+
 void NNaclInt8Serializer::CodeStruct(const std::string &name, const SubQuantArg &sub_quant_arg) {
   CodeBaseStruct("SubQuantArg", name, sub_quant_arg.in0_args_, sub_quant_arg.in1_args_, sub_quant_arg.out_args_,
                  sub_quant_arg.output_activation_min_, sub_quant_arg.output_activation_max_,
@@ -266,5 +334,17 @@ void NNaclInt8Serializer::CodeStruct(const std::string &name, const SpliceWrappe
   CodeBaseStruct("SpliceWrapperParam", name, splice_param.src_row, splice_param.src_col, splice_param.dst_row,
                  splice_param.dst_col, splice_param.context_size, ToString(splice_param.context),
                  splice_param.src_to_dst_row_offset);
+}
+
+void NNaclInt8Serializer::CodeStruct(const std::string &name, const SplitParameter &split_parameter) {
+  CodeBaseStruct("SplitParameter", name, split_parameter.op_parameter_, split_parameter.num_split_, "split_sizes",
+                 split_parameter.split_dim_, ToString(split_parameter.strides_), "{0}", split_parameter.n_dims_,
+                 split_parameter.split_count_);
+}
+
+void NNaclInt8Serializer::CodeStruct(const std::string &name, const DepthToSpaceArgs &args) {
+  code << "    DepthToSpaceArgs " << name << " = {" << args.in_stride_dim0_ << ", " << args.in_stride_dim1_ << ", "
+       << args.in_stride_dim2_ << ", " << args.out_stride_dim0_ << ", " << args.out_stride_dim1_ << ", "
+       << args.out_stride_dim2_ << ", " << static_cast<int>(args.data_type_size_) << ", " << args.block_size_ << "};\n";
 }
 }  // namespace mindspore::lite::micro::nnacl

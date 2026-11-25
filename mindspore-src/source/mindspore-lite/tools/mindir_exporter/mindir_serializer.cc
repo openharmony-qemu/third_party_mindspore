@@ -1,5 +1,5 @@
 /**
- * Copyright 2022 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,9 +21,8 @@
 #include <set>
 #include <algorithm>
 #include <map>
-#include "utils/crypto.h"
-#include "mindspore/ccsrc/utils/ir_dump/dump_proto.h"
-#include "mindspore/ccsrc/include/common/utils/utils.h"
+#include "tools/converter/ms_depend/utils.h"
+#include "tools/mindir_exporter/export_depend/dump_proto.h"
 #include "src/common/file_utils.h"
 #include "src/common/common.h"
 #include "tools/converter/parser/parser_utils.h"
@@ -35,7 +34,6 @@
 #include "tools/converter/quantizer/quant_params.h"
 #include "tools/converter/quantizer/quantize_util.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_o.h"
-#include "src/common/decrypt.h"
 #include "src/extendrt/delegate/comm_group_info.h"
 #include "mindspore/core/include/ir/graph_utils.h"
 
@@ -45,10 +43,10 @@ namespace {
 constexpr const size_t TOTAL_SAVE = 1024 * 1024 * 1024;
 constexpr const size_t PARA_ROUND = 1024;
 constexpr const int64_t OFFSET = 64;
-constexpr size_t kEncMaxLen = 16;
 
 bool DeleteDirRecursively(const std::string &dir_name) {
   DIR *dir = opendir(dir_name.c_str());
+  MS_CHECK_TRUE_MSG(dir != nullptr, false, "open dir failed.");
   dirent *dirent = nullptr;
   std::vector<std::string> file_names{};
   while ((dirent = readdir(dir)) != 0) {
@@ -68,6 +66,40 @@ bool DeleteDirRecursively(const std::string &dir_name) {
   }
   closedir(dir);
   return true;
+}
+
+std::optional<std::string> CreatePrefixPath(const std::string &input_path, const bool support_relative_path) {
+  std::optional<std::string> prefix_path;
+  std::optional<std::string> file_name;
+  FileUtils::SplitDirAndFileName(input_path, &prefix_path, &file_name);
+  if (!file_name.has_value()) {
+    MS_LOG(ERROR) << "Cannot get file_name from: " << input_path;
+    return std::nullopt;
+  }
+  auto file_name_str = file_name.value();
+#if defined(SYSTEM_ENV_POSIX)
+  if (file_name_str.length() > NAME_MAX) {
+    MS_LOG(ERROR) << "The length of file name: " << file_name_str.length() << " exceeds limit: " << NAME_MAX;
+    return std::nullopt;
+  }
+#endif
+
+  std::string prefix_path_str;
+  if (prefix_path.has_value()) {
+    auto create_prefix_path = FileUtils::CreateNotExistDirs(prefix_path.value(), support_relative_path);
+    if (!create_prefix_path.has_value()) {
+      return std::nullopt;
+    }
+    prefix_path_str = create_prefix_path.value();
+  } else {
+    auto pwd_path = FileUtils::GetRealPath("./");
+    if (!pwd_path.has_value()) {
+      MS_LOG(ERROR) << "Cannot get pwd path";
+      return std::nullopt;
+    }
+    prefix_path_str = pwd_path.value();
+  }
+  return std::string(prefix_path_str + "/" + file_name_str);
 }
 }  // namespace
 
@@ -466,7 +498,7 @@ int MindIRSerializer::ChangeParaDataFile(const std::string &file) {
     }
   }
   ChangeFileMode(real_path, S_IWUSR);
-  data_fs_ = OpenFile(real_path, std::ios::app);
+  data_fs_ = std::unique_ptr<std::fstream>(OpenFile(real_path, std::ios::app));
   if (data_fs_ == nullptr) {
     MS_LOG(ERROR) << "data_fs_ is nullptr.";
     return RET_NULL_PTR;
@@ -536,7 +568,8 @@ int MindIRSerializer::SplitSave(const std::shared_ptr<ConverterPara> &param) {
   int64_t parameter_size = 0;
   int64_t offset = OFFSET;
 
-  data_fs_ = OpenFile(external_local_path, std::ios::out | std::ios::binary | std::ios::trunc);
+  data_fs_ =
+    std::unique_ptr<std::fstream>(OpenFile(external_local_path, std::ios::out | std::ios::binary | std::ios::trunc));
   if (data_fs_ == nullptr) {
     MS_LOG(ERROR) << "Open " << external_local_path << " failed";
     return RET_ERROR;
@@ -573,7 +606,7 @@ int MindIRSerializer::SplitSave(const std::shared_ptr<ConverterPara> &param) {
       index++;
       external_local = "data_" + std::to_string(index);
       data_fs_->close();
-      delete data_fs_;
+      data_fs_ = nullptr;
       ret = ChangeParaDataFile(external_local);
       if (ret != RET_OK) {
         MS_LOG(ERROR) << "change parameter data file failed.";
@@ -665,7 +698,7 @@ int MindIRSerializer::SaveProtoToFile(mind_ir::ModelProto *model_proto, const st
     MS_LOG(INFO) << "No need to save proto to file";
     return RET_OK;
   }
-  auto realpath = CommGroupInfo::CreatePrefixPath(output_file, true);
+  auto realpath = CreatePrefixPath(output_file, true);
   if (!realpath.has_value()) {
     MS_LOG(ERROR) << "Get real path of file " << output_file << " failed.";
     return RET_ERROR;
@@ -677,59 +710,11 @@ int MindIRSerializer::SaveProtoToFile(mind_ir::ModelProto *model_proto, const st
     MS_LOG(ERROR) << "Open the file '" << realpath.value() << "' failed!" << ErrnoToString(errno);
     return RET_ERROR;
   }
-  unsigned char enc_key[kEncMaxLen] = {0};
-  size_t key_len = 0;
-  auto ret = InitEncryptKey(param, enc_key, &key_len);
-  if (ret != RET_OK) {
-    MS_LOG(ERROR) << "Init encrypt key failed";
+
+  if (!model_proto->SerializeToOstream(&fout)) {
+    MS_LOG(ERROR) << "Failed to write the mindir proto to file " << realpath.value();
     fout.close();
-    return ret;
-  }
-  if (key_len > 0) {
-    void *buffer = nullptr;
-    size_t size = 0;
-    ret = GetBuffAndSize(&buffer, &size);
-    if (ret != RET_OK) {
-      MS_LOG(ERROR) << "Get buffer and size failed";
-      memset(enc_key, 0, kEncMaxLen);
-      key_len = 0;
-      fout.close();
-      return ret;
-    }
-    size_t encrypt_len = 0;
-    auto encrypt_content =
-      Encrypt(&encrypt_len, reinterpret_cast<Byte *>(buffer), size, enc_key, key_len, param->encrypt_mode);
-    if (encrypt_content == nullptr || encrypt_len == 0) {
-      MS_LOG(ERROR) << "Encrypt failed.";
-      free(buffer);
-      buffer = nullptr;
-      memset(enc_key, 0, kEncMaxLen);
-      key_len = 0;
-      fout.close();
-      return RET_ERROR;
-    }
-    fout.write(reinterpret_cast<const char *>(encrypt_content.get()), encrypt_len);
-    if (fout.bad()) {
-      MS_LOG(ERROR) << "Write model file failed: " << save_model_path_;
-      free(buffer);
-      buffer = nullptr;
-      memset(enc_key, 0, kEncMaxLen);
-      key_len = 0;
-      fout.close();
-      return RET_ERROR;
-    }
-    free(buffer);
-    buffer = nullptr;
-    memset(enc_key, 0, kEncMaxLen);
-    key_len = 0;
-  } else {
-    memset(enc_key, 0, kEncMaxLen);
-    key_len = 0;
-    if (!model_proto->SerializeToOstream(&fout)) {
-      MS_LOG(ERROR) << "Failed to write the mindir proto to file " << realpath.value();
-      fout.close();
-      return RET_ERROR;
-    }
+    return RET_ERROR;
   }
 
   fout.close();
@@ -752,17 +737,4 @@ int MindIRSerializer::GetBuffAndSize(void **buff, size_t *size) {
   return RET_OK;
 }
 
-int MindIRSerialize(const std::shared_ptr<ConverterPara> &param, const FuncGraphPtr &func_graph, bool need_buff,
-                    void **buff, size_t *size) {
-  mindspore::lite::MindIRSerializer serializer;
-  auto ret = serializer.Save(param, func_graph);
-  if (ret != RET_OK) {
-    MS_LOG(ERROR) << "MindIR serialize fail";
-    return ret;
-  }
-  if (need_buff) {
-    return serializer.GetBuffAndSize(buff, size);
-  }
-  return RET_OK;
-}
 }  // namespace mindspore::lite

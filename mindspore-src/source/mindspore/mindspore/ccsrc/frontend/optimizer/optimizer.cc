@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "frontend/optimizer/optimizer.h"
+#include "include/frontend/optimizer/optimizer.h"
 
 #include <algorithm>
 #include <functional>
@@ -25,14 +25,16 @@
 #include <initializer_list>
 
 #include "tools/profiler/profiling.h"
-#include "mindspore/ccsrc/utils/ir_dump/draw.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
+#include "tools/profiler/mstx/mstx_impl.h"
+#include "include/utils/ir_dump/draw_interface.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
 #include "frontend/optimizer/opt.h"
 #include "frontend/jit/ps/resource.h"
 #include "frontend/jit/ps/action.h"
 #include "frontend/jit/ps/pass_config.h"
 #include "utils/ms_context.h"
 #include "ir/graph_utils.h"
+#include "include/frontend/jit/ps/action_interface.h"
 
 namespace mindspore {
 namespace opt {
@@ -232,6 +234,7 @@ void Optimizer::RunFunc(int *counter, bool use_profile) {
 
     uint64_t start_time = profiler::GetClockSyscnt();
     MS_LOG(INFO) << "Start " << profiler_pass_name;
+    MSTX_RANGE_GUARD(profiler_pass_name.c_str(), nullptr, profiler::MSTX_DOMAIN_MODEL_PREPARATION);
     ProcessStatus::GetInstance().RecordStart(profiler_pass_name);
     auto last_version = FuncGraphManager::version();
     use_profile ? ProfileExecute(MsProfile::GetProfile()->Step(pass_names_[i]), opt_func) : opt_func();

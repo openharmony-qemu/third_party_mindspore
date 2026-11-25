@@ -1,5 +1,5 @@
 /**
- * Copyright 2021 Huawei Technologies Co., Ltd
+ * Copyright 2021-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,7 +20,7 @@
 #include <memory>
 #include "tools/converter/adapter/acl/mapper/primitive_mapper.h"
 #include "tools/converter/adapter/acl/mapper/conv_base_mapper.h"
-#include "infer/cxx_api/conv2d_fusion.h"
+#include "src/common/ops/primitive/conv2d_fusion.h"
 
 namespace mindspore {
 namespace lite {
@@ -35,6 +35,10 @@ class Conv2DFusionMapper : public ConvBaseMapper {
 
  private:
   std::shared_ptr<CNode> CreateTransQuantParamV2(const FuncGraphPtr &func_graph, const CNodePtr &cnode);
+  bool ValidateQuantParams(const CNodePtr &cnode, float *scale_x1, std::vector<schema::QuantParamT> *quant_params_x2);
+  std::unique_ptr<float[]> CalculatePerChannelScales(float scale_x1,
+                                                     const std::vector<schema::QuantParamT> &quant_params_x2,
+                                                     size_t per_channel_size);
   CNodePtr InsertAdd(const FuncGraphPtr &func_graph, const CNodePtr &qaunt_conv_cnode, const AnfNodePtr &bias);
   int ReplaceConvToQuantConv(const FuncGraphPtr &func_graph, const CNodePtr &mm_cnode);
   int QuantConvMapper(const CNodePtr &cnode);

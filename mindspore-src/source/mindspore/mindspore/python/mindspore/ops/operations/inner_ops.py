@@ -17,6 +17,7 @@
 
 from mindspore import _checkparam as validator
 from mindspore.common import dtype as mstype
+from mindspore.common._decorator import deprecated
 from mindspore.ops.primitive import prim_attr_register, PrimitiveWithInfer, Primitive
 from mindspore.ops import signature as sig
 
@@ -78,6 +79,8 @@ class Randperm(Primitive):
 
 class NoRepeatNGram(Primitive):
     r"""
+    `ops.NoRepeatNGram` is deprecated from version 2.8.0 and will be removed in a future version.
+
     Updates the probability of occurrence of words with its corresponding n-grams.
 
     During beam search, if consecutive `ngram_size` words exist in the generated word sequence,
@@ -110,7 +113,7 @@ class NoRepeatNGram(Primitive):
         ValueError: If the beam_width of `state_seq` and `log_probs` are not equal.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -140,6 +143,7 @@ class NoRepeatNGram(Primitive):
            -3.4028235e+38  6.9999999e-01]]]
     """
 
+    @deprecated("2.8.0", None, False)
     @prim_attr_register
     def __init__(self, ngram_size=1):
         """NoRepeatNGram Randperm"""
@@ -151,6 +155,8 @@ class NoRepeatNGram(Primitive):
 
 class LambApplyOptimizerAssign(PrimitiveWithInfer):
     r"""
+    `mindspore.ops.LambApplyOptimizerAssign` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Updates gradients by LAMB optimizer algorithm. Get the compute ratio.
 
     The Lamb optimizer is proposed in `Large Batch Optimization for Deep Learning: Training BERT in 76 minutes
@@ -198,9 +204,10 @@ class LambApplyOptimizerAssign(PrimitiveWithInfer):
                            has the same type as `gradient`.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self):
         """Initialize LambApplyOptimizerAssign"""
@@ -227,6 +234,8 @@ class LambApplyOptimizerAssign(PrimitiveWithInfer):
 
 class LambApplyWeightAssign(PrimitiveWithInfer):
     r"""
+    `mindspore.ops.LambApplyWeightAssign` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Updates gradients by LAMB optimizer algorithm. The weight update part.
 
     The Lamb optimizer is proposed in `Large Batch Optimization for Deep Learning: Training BERT in 76 minutes
@@ -261,9 +270,10 @@ class LambApplyWeightAssign(PrimitiveWithInfer):
         - **var** (Tensor) - Weights to be updated in place, the same shape and type as `var` in inputs.
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self):
         """Initialize LambApplyWeightAssign"""
@@ -460,6 +470,9 @@ class FusedCastAdamWeightDecay(PrimitiveWithInfer):
 
 class FusedAdaFactor(PrimitiveWithInfer):
     r"""
+    `ops.FusedAdaFactor` is deprecated from version 2.8.0 and will be removed
+    in a future version, please use :class:`mindspore.ops.AdaFactor` instead.
+
     Updates gradients by the Adaptive Learning Rates with Sublinear Memory Cost (Adafactor) algorithm.
 
     The Adafactor algorithm is proposed in `Adafactor: Adafactor: Adaptive Learning Rates with Sublinear Memory
@@ -522,7 +535,7 @@ class FusedAdaFactor(PrimitiveWithInfer):
     Inputs:
         - **epsilon** (Tensor) - input epsilon pair.
         - **clip_threshold** (float) - The threshold of root mean square of final gradient update.
-        - **beta1** (float) - The exponential decay rate for the 1nd moment estimations.
+        - **beta1** (float) - The exponential decay rate for the 1st moment estimations.
         - **beta2** (float) - The exponential decay rate for the 2nd moment estimations.
         - **weight_decay** (float) - The weight decay value, must be a scalar tensor with float data type.
         - **learning_rate** (float) - The learning rate value.
@@ -537,7 +550,7 @@ class FusedAdaFactor(PrimitiveWithInfer):
         - **dummy_param** (Tensor) - The same shape and data type as `param`.
 
     Supported Platforms:
-        ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -568,6 +581,7 @@ class FusedAdaFactor(PrimitiveWithInfer):
         >>> output = net((1e-30, 1e-3), 1.0, 0.9, 0.8, 1e-2, 0.03, gradient)
     """
 
+    @deprecated("2.8.0", "ops.AdaFactor", False)
     @prim_attr_register
     def __init__(self, enable_scale_parameter=False, enable_first_moment=False, enable_weight_decay=False):
         self.add_prim_attr('side_effect_mem', True)
@@ -594,8 +608,7 @@ class FusedAdaFactorWithGlobalNorm(FusedAdaFactor):
 
     @prim_attr_register
     def __init__(self, enable_scale_parameter=False, enable_first_moment=False, enable_weight_decay=False):
-        super(FusedAdaFactorWithGlobalNorm, self).__init__(enable_scale_parameter, enable_first_moment,
-                                                           enable_weight_decay)
+        super().__init__(enable_scale_parameter, enable_first_moment, enable_weight_decay)
 
     def infer_shape(self, epsilon_shape, clip_threshold_shape, beta1_shape, beta2t_shape, weight_decay_shape,
                     learning_rate_shape, grad_shape, param_shape, exp_avg_shape, exp_avg_sq_row_shape,
@@ -663,7 +676,7 @@ class ScaleGrad(PrimitiveWithInfer):
     Scale the input grad according to the loss scale.
 
     Inputs:
-        - **gradients** (list of Tensor or tupe of Tensor).
+        - **gradients** (list of Tensor or tuple of Tensor).
 
     Outputs:
         tuple[Tensor], the shape of each output tensor is the same to the input gradient.

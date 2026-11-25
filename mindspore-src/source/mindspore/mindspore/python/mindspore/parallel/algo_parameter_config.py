@@ -233,7 +233,7 @@ def set_algo_parameters(**kwargs):
         The attribute name is required. This interface works ONLY in AUTO_PARALLEL mode.
 
     Args:
-        fully_use_devices (bool): Whether ONLY searching strategies that fully use all available devices.
+        fully_use_devices (bool): Whether to search only for strategies that fully use all available devices.
             Default: ``False`` . For example with 8 devices available, if set ``True`` , strategy (4, 1) will not be
             included in ReLU's candidate strategies, because strategy (4, 1) only utilizes 4 devices.
         elementwise_op_strategy_follow (bool): Whether the elementwise operator has the consistent strategies as its
@@ -247,9 +247,9 @@ def set_algo_parameters(**kwargs):
             candidate strategies, so that the solution space is shrunken.
         algo_approxi_epsilon (float): The epsilon value used in the approximation algorithm. Default: ``0.1`` . This
             value describes the extent of approximation. For example, the number of candidate strategies of an operator
-            is S, if 'enable_algo_approxi' is ``True`` , then the remaining strategies is of size: min{S, 1/epsilon}.
+            is S, if 'enable_algo_approxi' is ``True`` , then the remaining strategies are of size: min{S, 1/epsilon}.
         tensor_slice_align_enable (bool): Whether to check the shape of tensor slice of MatMul. Default: ``False`` .
-            Due to properties of some hardware, MatMul kernel only with large shapes can show advantages. If this flag
+            Due to properties of some hardware, MatMul kernels with large shapes can show advantages. If this flag
             is ``True`` , then the slice shape of MatMul is checked to prevent irregular shapes.
         tensor_slice_align_size (int): The minimum tensor slice shape of MatMul, the value must be in [1, 1024].
             Default: ``16`` . If 'tensor_slice_align_enable' is set ``True`` , then the slice size of last dimension of
@@ -262,16 +262,11 @@ def set_algo_parameters(**kwargs):
         .. note::
             Before running the following examples, you need to configure the communication environment variables.
 
-            For the Ascend devices, users need to prepare the rank table, set rank_id and device_id.
-            Please see the `rank table startup
-            <https://www.mindspore.cn/tutorials/en/master/parallel/rank_table.html>`_
+            For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
+            without any third-party or configuration file dependencies.
+            Please see the `msrun startup
+            <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
-
-            For the GPU devices, users need to prepare the host file and mpi, please see the `mpirun startup
-            <https://www.mindspore.cn/tutorials/en/master/parallel/mpirun.html>`_ .
-
-            For the CPU device, users need to write a dynamic cluster startup script, please see the `Dynamic Cluster
-            Startup <https://www.mindspore.cn/tutorials/en/master/parallel/dynamic_cluster.html>`_ .
 
         >>> import numpy as np
         >>> import mindspore as ms
@@ -358,11 +353,11 @@ def get_algo_parameters(attr_key):
     Args:
         attr_key (str): The key of the attribute. The keys include: "fully_use_devices",
             "elementwise_op_strategy_follow", "enable_algo_approxi", "algo_approxi_epsilon",
-            "tensor_slice_align_enable","tensor_slice_align_size".
+            "tensor_slice_align_enable", "tensor_slice_align_size".
             See :func:`mindspore.set_algo_parameters` for more details about the meaning of the attributes.
 
     Returns:
-        Return attribute value according to the key.
+        The attribute value according to the key.
 
     Raises:
         ValueError: If context keyword is not recognized.

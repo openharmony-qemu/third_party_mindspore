@@ -1,4 +1,4 @@
-# Copyright 2022-2023 Huawei Technologies Co., Ltd
+# Copyright 2022 - 2023 Huawei Technologies Co., Ltd
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -15,7 +15,17 @@
 """
 Model API.
 """
+
 from __future__ import absolute_import
+
+__all__ = [
+    "ModelType",
+    "Model",
+    "ModelParallelRunner",
+    "ModelGroup",
+    "MultiModelRunner",
+    "ModelExecutor",
+]
 import os
 import logging
 from enum import Enum
@@ -26,9 +36,10 @@ from mindspore_lite.context import Context
 from mindspore_lite.lib import _c_lite_wrapper
 from mindspore_lite.tensor import Tensor, TensorMeta
 from mindspore_lite.base_model import BaseModel
-from mindspore_lite._parse_update_weights_name import _parse_update_weight_config_name, _rename_variable_weight
-
-__all__ = ['ModelType', 'Model', 'ModelParallelRunner', 'ModelGroup', 'MultiModelRunner', 'ModelExecutor']
+from mindspore_lite._parse_update_weights_name import (
+    _parse_update_weight_config_name,
+    _rename_variable_weight,
+)
 
 
 class ModelType(Enum):
@@ -67,22 +78,22 @@ class ModelType(Enum):
     MINDIR_LITE = 4
 
 
-model_type_py_cxx_map = {
+MODEL_TYPE_PY_CXX_MAP = {
     ModelType.MINDIR: _c_lite_wrapper.ModelType.kMindIR,
     ModelType.MINDIR_LITE: _c_lite_wrapper.ModelType.kMindIR_Lite,
 }
 
-model_type_cxx_py_map = {
+MODEL_TYPE_CXX_PY_MAP = {
     _c_lite_wrapper.ModelType.kMindIR: ModelType.MINDIR,
     _c_lite_wrapper.ModelType.kMindIR_Lite: ModelType.MINDIR_LITE,
 }
 
 
 def set_env(func):
-    """set env for Ascend custom opp"""
+    """Set env for Ascend custom opp."""
 
     def wrapper(*args, **kwargs):
-        if not os.getenv('ASCEND_CUSTOM_OPP_PATH'):
+        if not os.getenv("ASCEND_CUSTOM_OPP_PATH"):
             logging.warning("Ascend custom operator path not found")
 
         return func(*args, **kwargs)
@@ -91,7 +102,7 @@ def set_env(func):
 
 
 def check_empty_string(arg_name, arg_value):
-    """Check if str arg is not empty"""
+    """Check if str arg is not empty."""
     if arg_value == "":
         raise ValueError(f"{arg_name} must not be empty string!")
 
@@ -118,8 +129,14 @@ class Model(BaseModel):
         return res
 
     @set_env
-    def build_from_file(self, model_path, model_type, context=None, config_path="", config_dict: dict = None,
-                        dec_key=None, dec_mode="AES-GCM", dec_num_parallel=0):
+    def build_from_file(
+            self,
+            model_path,
+            model_type,
+            context=None,
+            config_path="",
+            config_dict: dict = None,
+    ):
         """
         Load and build a model from file.
 
@@ -135,26 +152,13 @@ class Model(BaseModel):
                 options during build model. In the following scenarios, users may need to set the parameter.
                 For example, "/home/user/config.txt". Default: ``""``.
 
-                - Usage 1: Set mixed precision inference. The content and description of the configuration file are as
-                  follows:
+                Set mixed precision inference. The content and description of the configuration file are as follows:
 
-                  .. code-block::
+                .. code-block::
 
-                      [execution_plan]
-                      [op_name1]=data_Type: float16 (The operator named op_name1 sets the data type as float16)
-                      [op_name2]=data_Type: float32 (The operator named op_name2 sets the data type as float32)
-
-                - Usage 2: When GPU inference, set the configuration of TensorRT. The content and description of the
-                  configuration file are as follows:
-
-                  .. code-block::
-
-                      [ms_cache]
-                      serialize_Path=[serialization model path](storage path of serialization model)
-                      [gpu_context]
-                      input_shape=input_Name: [input_dim] (Model input dimension, for dynamic shape)
-                      dynamic_Dims=[min_dim~max_dim] (dynamic dimension range of model input, for dynamic shape)
-                      opt_Dims=[opt_dim] (the optimal input dimension of the model, for dynamic shape)
+                    [execution_plan]
+                    [op_name1]=data_Type: float16 (The operator named op_name1 sets the data type as float16)
+                    [op_name2]=data_Type: float32 (The operator named op_name2 sets the data type as float32)
 
             config_dict (dict, optional): When you set config in this dict, the priority is higher than the
                 configuration items in config_path.
@@ -173,26 +177,16 @@ class Model(BaseModel):
                     config_dict = {"ascend_context" : {"rank_table_file" : "path_b"}}
 
                 The the path_b from the config_dict will be used to compile the model.
-            dec_key (Bytes, optional) - key for decrypting model file.
-                Default: ``None``.
-            dec_mode (str, optional) - decryption mode, currently support ``"AES-GCM"``, ``"AES-CBC"``, ``"SM4-CBC"``.
-                Default: ``"AES-GCM"``.
-            dec_num_parallel (int, optional) - Number of threads used during decryption, limited to 0~64.
-                Default: ``0``.
 
         Raises:
             TypeError: `model_path` is not a str.
             TypeError: `model_type` is not a ModelType.
             TypeError: `context` is neither a Context nor ``None``.
             TypeError: `config_path` is not a str.
-            TypeError: `dec_key` is not Bytes.
-            TypeError: `dec_mode` is not str.
-            TypeError: `dec_num_parallel` is not int.
             RuntimeError: `model_path` does not exist.
             RuntimeError: `config_path` does not exist.
             RuntimeError: load configuration by `config_path` failed.
             RuntimeError: build from file failed.
-            RuntimeError: `dec_mode` is an empty string.
 
         Examples:
             >>> # Testcase 1: build from file with default cpu context.
@@ -218,27 +212,146 @@ class Model(BaseModel):
         check_isinstance("config_path", config_path, str)
         self.provider = context.ascend.provider
         if not os.path.exists(model_path):
-            raise RuntimeError(
-                "build_from_file failed, model_path does not exist!")
+            raise RuntimeError("build_from_file failed, model_path does not exist!")
         self.model_path_ = model_path
         model_type_ = _c_lite_wrapper.ModelType.kMindIR_Lite
         if model_type is ModelType.MINDIR:
             model_type_ = _c_lite_wrapper.ModelType.kMindIR
+
+        self._apply_config(config_path, config_dict)
+        ret = self._model.build_from_file(self.model_path_, model_type_, context._inner_context)
+        if not ret.IsOk():
+            raise RuntimeError(f"build_from_file failed! Error is {ret.ToString()}")
+
+    @set_env
+    def build_from_buffer(
+            self,
+            model_bytes,
+            weight_bytes=None,
+            model_type=None,
+            context=None,
+            config_path="",
+            config_dict: dict = None,
+    ):
+        """
+        Load and build a model from buffer.
+
+        Args:
+            model_bytes (Bytes): Bytes of the mindir model when build from buffer.
+            weight_bytes (Bytes, optional): Bytes of the separate weight when build from buffer. Default: ``None``.
+            model_type (ModelType, optional): Define The type of input model file. Option is ``ModelType.MINDIR``.
+                Default: ``None``. For details, see
+                `ModelType <https://mindspore.cn/lite/api/en/master/mindspore_lite/mindspore_lite.ModelType.html>`_ .
+            context (Context, optional): Define the context used to transfer options during execution.
+                Default: ``None``. ``None`` means the Context with cpu target.
+            config_path (str, optional): Define the config file path. the config file is used to transfer user defined
+                options during build model. In the following scenarios, users may need to set the parameter.
+                For example, "/home/user/config.txt". Default: ``""``.
+
+                Set mixed precision inference. The content and description of the configuration
+                file are as follows:
+
+                .. code-block::
+
+                    [execution_plan]
+                    [op_name1]=data_Type: float16 (The operator named op_name1 sets the data type as float16)
+                    [op_name2]=data_Type: float32 (The operator named op_name2 sets the data type as float32)
+
+            config_dict (dict, optional): When you set config in this dict, the priority is higher than the
+                configuration items in config_path. Default: ``None``.
+
+                Set rank table file for inference. The content of the configuration file is as follows:
+
+                .. code-block::
+
+                    [ascend_context]
+                    rank_table_file=[path_a](storage initial path of the rank table file)
+
+                When set
+
+                .. code-block::
+
+                    config_dict = {"ascend_context" : {"rank_table_file" : "path_b"}}
+
+                The path_b from the config_dict will be used to compile the model.
+
+        Raises:
+            TypeError: `model_bytes` is not a Bytes.
+            TypeError: `weight_bytes` is neither a Bytes nor ``None``.
+            TypeError: `model_type` is not a ModelType.
+            TypeError: `context` is neither a Context nor ``None``.
+            TypeError: `config_path` is not a str.
+            RuntimeError: Length of `model_bytes` is 0.
+            RuntimeError: Value of `model_type` is is not ``ModelType.MINDIR``.
+            RuntimeError: `config_path` does not exist.
+            RuntimeError: Failed to load the configuration file from `config_path`.
+            RuntimeError: Failed to load and build the model from the buffer.
+
+        Examples:
+            >>> # Testcase 1: build from buffer with a single file mindir model.
+            >>> import mindspore_lite as mslite
+            >>> with open("mobilenetv2.mindir", "rb") as f:
+            >>>     model_bytes = f.read()
+            >>> model = mslite.Model()
+            >>> model.build_from_buffer(model_bytes, None, mslite.ModelType.MINDIR)
+            >>> print(model)
+            model_path: None.
+            >>> # Testcase 2: build from buffer with a separated weight model.
+            >>> import mindspore_lite as mslite
+            >>> with open("sd1.5_unet.onnx_graph.mindir", "rb") as f:
+            >>>     model_bytes = f.read()
+            >>> with open("sd1.5_unet.onnx_variables/data_0", "rb") as f:
+            >>>     weight_bytes = f.read()
+            >>> model = mslite.Model()
+            >>> context = mslite.Context()
+            >>> context.target = ["ascend"]
+            >>> model.build_from_buffer(model_bytes, weight_bytes, mslite.ModelType.MINDIR, context)
+            >>> print(model)
+            model_path: None.
+        """
+        check_isinstance("model_bytes", model_bytes, bytes)
+        if len(model_bytes) == 0:
+            raise RuntimeError("build_from_buffer failed, model_bytes is empty.")
+
+        check_isinstance("weight_bytes", weight_bytes, bytes, enable_none=True)
+        check_isinstance("model_type", model_type, ModelType)
+        if model_type != ModelType.MINDIR:
+            raise RuntimeError("build_from_buffer failed, model_type should be MINDIR")
+
+        model_type_ = _c_lite_wrapper.ModelType.kMindIR
+
+        if context is None:
+            context = Context()
+        check_isinstance("context", context, Context)
+        check_isinstance("config_path", config_path, str)
+
+        self.provider = context.ascend.provider
+
+        self.model_path_ = None
+
+        self._apply_config(config_path, config_dict)
+
+        ret = self._model.build_from_buff(model_bytes, weight_bytes, model_type_, context._inner_context)
+        if not ret.IsOk():
+            raise RuntimeError(f"build_from_buffer failed! Error is {ret.ToString()}")
+
+    def _apply_config(self, config_path, config_dict):
+        """
+        Apply config for build.
+        """
         if config_path:
             if not os.path.exists(config_path):
-                raise RuntimeError(
-                    "build_from_file failed, config_path does not exist!")
+                raise RuntimeError("build_from_file failed, config_path does not exist!")
             ret = self._model.load_config(config_path)
             if not ret.IsOk():
-                raise RuntimeError(
-                    f"load configuration failed! Error is {ret.ToString()}")
+                raise RuntimeError(f"load configuration failed! Error is {ret.ToString()}")
             parse_res = _parse_update_weight_config_name(config_path)
             if parse_res is not None and len(parse_res) >= 2:
                 update_names, self.lora_name_map = parse_res[0], parse_res[1]
                 if config_dict is None:
                     config_dict = {"ascend_context": {"variable_weights_list": update_names}}
                 else:
-                    config_dict['ascend_context']["variable_weights_list"] = update_names
+                    config_dict["ascend_context"]["variable_weights_list"] = update_names
 
         if config_dict:
             check_isinstance("config_dict", config_dict, dict)
@@ -252,21 +365,6 @@ class Model(BaseModel):
                 ret = self._model.update_config(key, value)
                 if not ret.IsOk():
                     raise RuntimeError(f"update configuration failed! Error is {ret.ToString()}.")
-
-        if dec_key:
-            check_isinstance("dec_key", dec_key, bytes)
-            check_isinstance("dec_mode", dec_mode, str)
-            check_isinstance("dec_num_parallel", dec_num_parallel, int)
-            check_empty_string("dec_mode", dec_mode)
-            ret = self._model.build_from_file_with_decrypt(
-                self.model_path_, model_type_, context._context._inner_context,
-                dec_key, len(dec_key), dec_mode, dec_num_parallel)
-        else:
-            ret = self._model.build_from_file(
-                self.model_path_, model_type_, context._context._inner_context)
-        if not ret.IsOk():
-            raise RuntimeError(
-                f"build_from_file failed! Error is {ret.ToString()}")
 
     def get_outputs(self):
         """
@@ -308,17 +406,16 @@ class Model(BaseModel):
 
         Tutorial Examples:
             - `Dynamic Weight Update
-              <https://www.mindspore.cn/lite/docs/en/master/mindir/runtime_python.html#update-weights>`_
+              <https://www.mindspore.cn/lite/cloud_docs/en/master/mindir/runtime_python.html#update-weights>`_
         """
         if not isinstance(weights, list):
-            raise TypeError("weights must be list, but got {}".format(type(weights)))
+            raise TypeError(f"weights must be list, but got {type(weights)}.")
         for i, weight in enumerate(weights):
             if not isinstance(weight, list):
-                raise TypeError("weight must be list, but got {}".format(type(weight)))
+                raise TypeError(f"weight must be list, but got {type(weight)}.")
             for j, tensor in enumerate(weight):
                 if not isinstance(tensor, Tensor):
-                    raise TypeError(f"weights element must be Tensor, but got "
-                                    f"{type(tensor)} as index {i}{j}.")
+                    raise TypeError(f"weights element must be Tensor, but got " f"{type(tensor)} as index {i}{j}.")
                 if tensor.name in self.lora_name_map and self.provider == "ge":
                     name = self.lora_name_map[tensor.name]
                     tensor.name = name
@@ -404,8 +501,7 @@ class Model(BaseModel):
         """
         # pylint: disable=useless-super-delegation
         if not isinstance(inputs, (list, tuple)):
-            raise TypeError(
-                "inputs must be list or tuple, but got {}.".format(type(inputs)))
+            raise TypeError(f"inputs must be list or tuple, but got {type(inputs)}.")
         model_input_tensors = self.get_inputs()
         if len(model_input_tensors) != len(inputs):
             raise RuntimeError(f"model input len:{len(model_input_tensors)} not equal input len:{len(inputs)}!")
@@ -486,8 +582,10 @@ class ModelParallelRunner:
         if hasattr(_c_lite_wrapper, "ModelParallelRunnerBind"):
             self._model = _c_lite_wrapper.ModelParallelRunnerBind()
         else:
-            raise RuntimeError("ModelParallelRunner init failed, If you want to use it, you need to build"
-                               "MindSpore Lite serving package by export MSLITE_ENABLE_CLOUD_INFERENCE=on.")
+            raise RuntimeError(
+                "ModelParallelRunner init failed, If you want to use it, you need to build"
+                "MindSpore Lite serving package by export MSLITE_ENABLE_CLOUD_INFERENCE=on."
+            )
         self.model_path_ = ""
 
     def __str__(self):
@@ -524,18 +622,15 @@ class ModelParallelRunner:
         """
         check_isinstance("model_path", model_path, str)
         if not os.path.exists(model_path):
-            raise RuntimeError(
-                "ModelParallelRunner's build from file failed, model_path does not exist!")
+            raise RuntimeError("ModelParallelRunner's build from file failed, model_path does not exist!")
         self.model_path_ = model_path
         if context is None:
             ret = self._model.init(self.model_path_, None)
         else:
             check_isinstance("context", context, Context)
-            ret = self._model.init(
-                self.model_path_, context.parallel._runner_config)
+            ret = self._model.init(self.model_path_, context.parallel._runner_config)
         if not ret.IsOk():
-            raise RuntimeError(
-                f"ModelParallelRunner's build from file failed! Error is {ret.ToString()}")
+            raise RuntimeError(f"ModelParallelRunner's build from file failed! Error is {ret.ToString()}")
 
     def get_inputs(self):
         """
@@ -660,21 +755,19 @@ class ModelParallelRunner:
             >>> print("total run time: ", total_end_time - total_start_time, " s")
         """
         if not isinstance(inputs, (list, tuple)):
-            raise TypeError(
-                "inputs must be list or tuple, but got {}.".format(type(inputs)))
+            raise TypeError(f"inputs must be list or tuple, but got {type(inputs)}.")
         _inputs = []
         for i, element in enumerate(inputs):
             if not isinstance(element, Tensor):
-                raise TypeError(f"inputs element must be Tensor, but got "
-                                f"{type(element)} at index {i}.")
+                raise TypeError(f"inputs element must be Tensor, but got " f"{type(element)} at index {i}.")
             _inputs.append(element._tensor)
         _outputs = []
         if outputs is not None:
             if not isinstance(outputs, list):
-                raise TypeError("outputs must be list, bug got {}.".format(type(inputs)))
+                raise TypeError(f"outputs must be list, but got {type(outputs)}.")
             for i, element in enumerate(outputs):
                 if not isinstance(element, Tensor):
-                    raise TypeError(f"outputs element must be Tensor, bug got {type(element)} at index {i}.")
+                    raise TypeError(f"outputs element must be Tensor, but got {type(element)} at index {i}.")
                 # pylint: disable=protected-access
                 _outputs.append(element._tensor)
 
@@ -693,7 +786,7 @@ class ModelGroupFlag(Enum):
 
     The `ModelGroupFlag` is used to define the flags used to construct a `ModelGroup`. Currently, supports:
 
-    1. `ModelGroupFlag.SHARE_WEIGHT`, multiple models share weights(including constatns and variables) memory.
+    1. `ModelGroupFlag.SHARE_WEIGHT`, multiple models share weights(including constants and variables) memory.
        Currently only supported in cloud side Ascend inference and the provider is GE.
 
     2. `ModelGroupFlag.SHARE_WORKSPACE`, multiple models share weights share workspace memory, default construction flag
@@ -721,7 +814,7 @@ class ModelGroupFlag(Enum):
     SHARE_WEIGHT_WORKSPACE = 3
 
 
-model_group_flag_py_cxx_map = {
+MODEL_GROUP_FLAG_PY_CXX_MAP = {
     ModelGroupFlag.SHARE_WEIGHT: _c_lite_wrapper.ModelGroupFlag.kShareWeight,
     ModelGroupFlag.SHARE_WORKSPACE: _c_lite_wrapper.ModelGroupFlag.kShareWorkspace,
     ModelGroupFlag.SHARE_WEIGHT_WORKSPACE: _c_lite_wrapper.ModelGroupFlag.kShareWeightAndWorkspace,
@@ -777,8 +870,9 @@ class ModelGroup:
             flags_inner = _c_lite_wrapper.ModelGroupFlag.kShareWeightAndWorkspace
         else:
             raise RuntimeError(
-                "Parameter flags should be ModelGroupFlag.SHARE_WORKSPACE or ModelGroupFlag.SHARE_WEIGHT"
-                " or ModelGroupFlag.kShareWeightAndWorkspace")
+                "Parameter flags should be ModelGroupFlag.SHARE_WORKSPACE or "
+                "ModelGroupFlag.SHARE_WEIGHT or ModelGroupFlag.SHARE_WEIGHT_WORKSPACE"
+            )
         self._model_group = _c_lite_wrapper.ModelGroupBind(flags_inner)
 
     def add_model(self, models):
@@ -804,19 +898,20 @@ class ModelGroup:
         if isinstance(model0, str):
             for i, element in enumerate(models):
                 if not isinstance(element, str):
-                    raise TypeError(f"models element must be all str or Model, but got "
-                                    f"{type(element)} at index {i}.")
+                    raise TypeError(
+                        f"models element must be all str or Model, but got " f"{type(element)} at index {i}."
+                    )
             ret = self._model_group.add_model(models)
         elif isinstance(model0, Model):
             for i, element in enumerate(models):
                 if not isinstance(element, Model):
-                    raise TypeError(f"models element must be all str or Model, but got "
-                                    f"{type(element)} at index {i}.")
+                    raise TypeError(
+                        f"models element must be all str or Model, but got " f"{type(element)} at index {i}."
+                    )
             models_inner = [model._model for model in models]
             ret = self._model_group.add_model_by_object(models_inner)
         else:
-            raise TypeError(f"models element must be all str or Model, but got "
-                            f"{type(model0)} at index {0}.")
+            raise TypeError(f"models element must be all str or Model, but got {type(model0)} at index 0.")
         if not ret.IsOk():
             raise RuntimeError("ModelGroup's add model failed.")
 
@@ -839,11 +934,10 @@ class ModelGroup:
         model_type_ = _c_lite_wrapper.ModelType.kMindIR_Lite
         if model_type is ModelType.MINDIR:
             model_type_ = _c_lite_wrapper.ModelType.kMindIR
-        ret = self._model_group.cal_max_size_of_workspace(
-            model_type_, context._context._inner_context)
+        ret = self._model_group.cal_max_size_of_workspace(model_type_, context._inner_context)
         if not ret.IsOk():
-            raise RuntimeError(
-                "ModelGroup's cal max size of workspace failed.")
+            raise RuntimeError("ModelGroup's cal max size of workspace failed.")
+
 
 class MultiModelRunner:
     """
@@ -874,10 +968,18 @@ class MultiModelRunner:
         >>>         input.set_data_from_numpy(data)
         >>>     exec.predict(exec_inputs)
     """
+
     def __init__(self):
         self._runner = _c_lite_wrapper.MultiModelRunnerBind()
 
-    def build_from_file(self, model_path, model_type, context=None, config_path="", config_dict: dict = None):
+    def build_from_file(
+            self,
+            model_path,
+            model_type,
+            context=None,
+            config_path="",
+            config_dict: dict = None,
+    ):
         """
         Load and build a runner from file.
 
@@ -929,30 +1031,24 @@ class MultiModelRunner:
             RuntimeError: `config_path` file path not exist.
             RuntimeError: load `config_path` failed.
             RuntimeError: load and build MultiModelRunner failed.
-            """
+        """
         check_isinstance("model_path", model_path, str)
         check_isinstance("model_type", model_type, ModelType)
         if context is None:
             context = Context()
         check_isinstance("context", context, Context)
         check_isinstance("config_path", config_path, str)
-        self.provider = context.ascend.provider
         if not os.path.exists(model_path):
-            raise RuntimeError(
-                "build_from_file failed, model_path does not exist!")
-        self.model_path_ = model_path
+            raise RuntimeError("build_from_file failed, model_path does not exist!")
         model_type_ = _c_lite_wrapper.ModelType.kMindIR
         if model_type is not ModelType.MINDIR:
-            raise RuntimeError(
-                "build_from_file failed, model_type only support MINDIR!")
+            raise RuntimeError("build_from_file failed, model_type only support MINDIR!")
         if config_path:
             if not os.path.exists(config_path):
-                raise RuntimeError(
-                    "build_from_file failed, config_path does not exist!")
+                raise RuntimeError("build_from_file failed, config_path does not exist!")
             ret = self._runner.load_config(config_path)
             if not ret.IsOk():
-                raise RuntimeError(
-                    f"load configuration failed! Error is {ret.ToString()}")
+                raise RuntimeError(f"load configuration failed! Error is {ret.ToString()}")
         if config_dict:
             check_isinstance("config_dict", config_dict, dict)
             for k, v in config_dict.items():
@@ -966,10 +1062,10 @@ class MultiModelRunner:
                 if not ret.IsOk():
                     raise RuntimeError(f"update configuration failed! Error is {ret.ToString()}.")
 
-        ret = self._runner.build_from_file(model_path, model_type_, context._context._inner_context)
+        ret = self._runner.build_from_file(model_path, model_type_, context._inner_context)
         if not ret.IsOk():
-            raise RuntimeError(
-                f"build_from_file failed! Error is {ret.ToString()}")
+            raise RuntimeError(f"build_from_file failed! Error is {ret.ToString()}")
+
     def get_model_executor(self):
         """
         Get ModelExecutors from MultiModelRunner.
@@ -982,6 +1078,7 @@ class MultiModelRunner:
             executors.append(ModelExecutor(executor_))
         return executors
 
+
 class ModelExecutor:
     """
     The `ModelExecutor` class wraps multiple mindspore_lite models and implements their inference scheduling.
@@ -990,6 +1087,7 @@ class ModelExecutor:
         executor (_c_lite_wrapper.ModelExecBind, optional): ModelExecutor class wrapped with pybind11.
             Default: ``None``.
     """
+
     def __init__(self, executor=None):
         if executor is None:
             self._executor = _c_lite_wrapper.ModelExecBind()
@@ -1016,8 +1114,7 @@ class ModelExecutor:
                 RuntimeError: predict model failed.
         """
         if not isinstance(inputs, (list, tuple)):
-            raise TypeError(
-                "inputs must be list or tuple, but got {}.".format(type(inputs)))
+            raise TypeError(f"inputs must be list or tuple, but got {type(inputs)}.")
         model_input_tensors = self.get_inputs()
         inputs_tensor = []
         for i, in_tensor in enumerate(inputs):
@@ -1032,16 +1129,14 @@ class ModelExecutor:
         _outputs = []
         for i, element in enumerate(inputs_tensor):
             if not isinstance(element, Tensor):
-                raise TypeError(f"inputs element must be Tensor, but got "
-                                f"{type(element)} at index {i}.")
+                raise TypeError(f"inputs element must be Tensor, but got " f"{type(element)} at index {i}.")
             _inputs.append(element._tensor)
         if outputs is not None:
             if not isinstance(outputs, list):
-                raise TypeError("outputs must be list, but got {}.".format(type(outputs)))
+                raise TypeError(f"outputs must be list, but got {type(outputs)}.")
             for i, element in enumerate(outputs):
                 if not isinstance(element, Tensor):
-                    raise TypeError(f"outputs element must be Tensor, but got "
-                                    f"{type(element)} at index {i}.")
+                    raise TypeError(f"outputs element must be Tensor, but got " f"{type(element)} at index {i}.")
                 _outputs.append(element._tensor)
         predict_result = self._executor.predict(_inputs, _outputs)
         if predict_result is None or len(predict_result) == 0:
@@ -1050,6 +1145,7 @@ class ModelExecutor:
         for output_tensor in predict_result:
             predict_outputs.append(Tensor(output_tensor))
         return predict_outputs
+
     def get_inputs(self):
         """
         Obtains all input Tensors of the ModelExecutor.
@@ -1063,7 +1159,7 @@ class ModelExecutor:
         return inputs
 
     def get_outputs(self):
-        """"
+        """
         Obtains all output information Tensors of the ModelExecutor.
 
         Returns:

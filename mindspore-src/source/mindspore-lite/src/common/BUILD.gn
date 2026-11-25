@@ -3,21 +3,21 @@ import("//third_party/mindspore/ohos_deps.gni")
 
 lite_src_common_mid_sources = [
   "config_file.cc",
-  "context_util.cc",
-  "file_utils.cc",
-  "mmap_utils.cc",
-  "utils.cc",
-  "graph_util.cc",
-  "log.cc",
-  "prim_util.cc",
-  "tensor_util.cc",
   "config_infos.cc",
+  "context_util.cc",
+  "dynamic_library_loader.cc",
+  "file_utils.cc",
+  "graph_util.cc",
   "helper/external_tensor/file_helper.cc",
   "helper/external_tensor/memory_helper.cc",
-  "thread_utils.cc",
+  "log.cc",
+  "mmap_utils.cc",
+  "prim_util.cc",
   "random_data_generator.cc",
   "string_util.cc",
-  "dynamic_library_loader.cc",
+  "tensor_util.cc",
+  "thread_utils.cc",
+  "utils.cc",
 ]
 
 ohos_source_set("lite_common_mid_obj") {
@@ -52,12 +52,12 @@ ohos_source_set("lite_common_mid_obj") {
     "ENABLE_MINDRT",
     "MS_COMPILE_OHOS",
     "PRIMITIVE_WRITEABLE",
-    "VERSION_STR=\"2.1.0\"",
+    "VERSION_STR=\"2.10.0\"",
   ]
 
   external_deps = [
-    "flatbuffers:libflatbuffers_static",
     "bounds_checking_function:libsec_shared",
+    "flatbuffers:libflatbuffers_static",
     ohos_hilog_dep,
   ]
   if (is_standard_system) {

@@ -22,12 +22,12 @@
 #include <string>
 #include <memory>
 #include <utility>
-#include "mindspore/ops/op_def/random_ops.h"
-#include "mindspore/ops/op_def/nn_optimizer_ops.h"
-#include "mindspore/ops/op_def/math_ops.h"
-#include "mindspore/ops/op_def/array_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "include/common/utils/python_adapter.h"
+#include "primitive/random_ops.h"
+#include "primitive/nn_optimizer_ops.h"
+#include "primitive/math_ops.h"
+#include "primitive/array_ops.h"
+#include "primitive/framework_ops.h"
+#include "include/utils/python_adapter.h"
 #include "backend/ms_backend/graph_fusion/core/split_umonad.h"
 #include "backend/ms_backend/graph_fusion/substitute_dropout.h"
 #include "backend/ms_backend/graph_fusion/graph_kernel_helper.h"
@@ -36,20 +36,20 @@
 #include "backend/common/pass/inplace_assign_for_custom_op.h"
 #include "include/runtime/hardware_abstract/kernel_base/common_utils.h"
 #include "utils/ms_context.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "include/backend/optimizer/graph_optimizer.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/backend/common/pass_manager/graph_optimizer.h"
 #include "ir/func_graph_cloner.h"
 #include "ir/dtype/tensor_type.h"
-#include "mindspore/ops/op_def/op_name.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_e.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/op_name.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_e.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 
 namespace mindspore::graphkernel {
 ExpanderPtr GetExpander(const AnfNodePtr &node, const ExpanderPtr &init) {
@@ -80,8 +80,6 @@ ExpanderPtr GetExpander(const AnfNodePtr &node, const ExpanderPtr &init) {
     {prim::kPrimDropout->name(), {DropoutExpanderDeco::Creator}},
     {prim::kPrimArgMaxWithValue->name(), {ArgWithValueDeco::Creator}},
     {prim::kPrimArgMinWithValue->name(), {ArgWithValueDeco::Creator}},
-    {prim::kPrimSolveTriangular->name(), {ProcessCustomOpDeco::Creator}},
-    {prim::kPrimLU->name(), {ProcessCustomOpDeco::Creator}},
     {prim::kPrimExpandDims->name(), {DependValueDeco::GetCreator({1})}},
     {prim::kPrimReduceMean->name(), {DependValueDeco::GetCreator({1})}},
     {prim::kPrimTile->name(), {DependValueDeco::GetCreator({1})}},
@@ -110,23 +108,6 @@ ExpanderPtr GetExpander(const AnfNodePtr &node, bool abstract) {
           std::static_pointer_cast<Callback>(std::make_shared<CallbackImplWithInferShape>()))
       : std::make_shared<LitegraphExpander>(std::static_pointer_cast<Callback>(std::make_shared<CallbackImpl>()));
   return GetExpander(node, expander);
-}
-
-AnfNodePtr ProcessCustomOpDeco::Run(const AnfNodePtr &node) {
-  if (node == nullptr) {
-    return nullptr;
-  }
-  auto new_node = decorated_->Run(node);
-  auto graph = GetCNodeFuncGraph(new_node);
-  if (graph == nullptr) {
-    return nullptr;
-  }
-  auto optimizer = std::make_shared<opt::GraphOptimizer>();
-  auto pm = std::make_shared<opt::PassManager>();
-  pm->AddPass(std::make_shared<opt::InplaceAssignForCustomOp>());
-  optimizer->AddPassManager(pm);
-  (void)optimizer->Optimize(graph);
-  return new_node;
 }
 
 void SetDynamicShapeAttrToCNode(const CNodePtr &cnode) {

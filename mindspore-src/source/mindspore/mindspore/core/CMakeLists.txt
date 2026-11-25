@@ -4,6 +4,7 @@ include_directories(${CMAKE_SOURCE_DIR}/mindspore/core)
 include_directories(${CMAKE_SOURCE_DIR}/mindspore/core/include)
 include_directories(${CMAKE_SOURCE_DIR}/mindspore/core/mindrt)
 include_directories(${CMAKE_SOURCE_DIR}/mindspore/core/mindrt/include)
+include_directories(${CMAKE_SOURCE_DIR}/mindspore/ops/include)
 
 if("${ENABLE_HIDDEN}" STREQUAL "OFF" AND NOT MSVC)
     string(REPLACE " -Werror " " " CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -41,7 +42,8 @@ if(TARGET_AOS_ARM)
     string(REPLACE "-Werror" "" CMAKE_CXX_FLAGS ${CMAKE_CXX_FLAGS})
     string(REPLACE "-Werror" "" CMAKE_C_FLAGS ${CMAKE_C_FLAGS})
 endif()
-file(GLOB_RECURSE SYMBOLIC_SHAPE_SRC_LIST RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "symbolic_shape/*.cc")
+file(GLOB_RECURSE SYMBOLIC_SHAPE_SRC_LIST RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "abstract/symbolic_shape/*.cc")
+list(REMOVE_ITEM CORE_SRC_LIST ${SYMBOLIC_SHAPE_SRC_LIST})
 
 if(ANDROID_NDK)
     file(GLOB_RECURSE CORE_LOAD_MINDIR_SRC_LIST RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "load_mindir/*.cc")
@@ -84,6 +86,9 @@ set(CORE_SRC_LIST ${CORE_SRC_LIST} ${SYMBOLIC_SHAPE_SRC_LIST})
 
 if(NOT TARGET_AOS_ARM AND NOT ANDROID_NDK)
     add_library(core_proto_obj OBJECT ${PROTO_SRCS})
+    if(NOT MSVC)
+        target_compile_options(core_proto_obj PRIVATE -Wno-sign-compare)
+    endif()
     list(APPEND CORE_OBJECT_LIST $<TARGET_OBJECTS:core_proto_obj>)
 endif()
 src_separate_compile(
@@ -131,10 +136,21 @@ if(USE_GLOG)
     target_link_libraries(mindspore_core PRIVATE mindspore::glog)
 endif()
 
+if(NOT TARGET mindspore::crypto)
+    # THIS IS ONLY NEEDED BY MINDSPORE!
+    message(STATUS "MindSporeLite should not aware of mindspore/")
+    include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/external_libs/openssl.cmake)
+endif()
+
 if((${CMAKE_SYSTEM_NAME} MATCHES "Linux" OR APPLE) AND (NOT TARGET_AOS_ARM) AND (NOT ANDROID_NDK))
     target_link_libraries(mindspore_core PRIVATE mindspore::crypto -pthread)
 endif()
 
 if(ANDROID_NDK)
     target_link_libraries(mindspore_core PRIVATE -llog)
+endif()
+
+# link for shm_open and shm_unlink
+if(CMAKE_SYSTEM_NAME MATCHES "Linux")
+    target_link_libraries(mindspore_core PRIVATE rt)
 endif()

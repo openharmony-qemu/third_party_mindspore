@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "include/common/utils/utils.h"
+#include "include/utils/utils.h"
 #include "utils/ms_utils.h"
 
 #if defined(_WIN32) || defined(_WIN64) || defined(__APPLE__)
@@ -23,21 +23,22 @@
 #endif
 #include <set>
 #include <string>
-#include "mindspore/ops/op_def/array_op_name.h"
-#include "mindspore/ops/op_def/ascend_op_name.h"
-#include "mindspore/ops/op_def/conv_pool_op_name.h"
-#include "mindspore/ops/op_def/framework_op_name.h"
-#include "mindspore/ops/op_def/image_op_name.h"
-#include "mindspore/ops/op_def/math_op_name.h"
-#include "mindspore/ops/op_def/nn_op_name.h"
-#include "mindspore/ops/op_def/nn_optimizer_op_name.h"
-#include "mindspore/ops/op_def/other_op_name.h"
-#include "mindspore/ops/op_def/random_op_name.h"
-#include "mindspore/ops/op_def/sequence_op_name.h"
-#include "mindspore/ops/op_def/sparse_op_name.h"
-#include "mindspore/ops/op_def/structure_op_name.h"
+#include "primitive/array_op_name.h"
+#include "primitive/ascend_op_name.h"
+#include "primitive/conv_pool_op_name.h"
+#include "primitive/framework_op_name.h"
+#include "primitive/image_op_name.h"
+#include "primitive/math_op_name.h"
+#include "primitive/nn_op_name.h"
+#include "primitive/nn_optimizer_op_name.h"
+#include "primitive/other_op_name.h"
+#include "primitive/random_op_name.h"
+#include "primitive/sequence_op_name.h"
+#include "primitive/sparse_op_name.h"
+#include "primitive/structure_op_name.h"
 #include "utils/convert_utils_base.h"
 #include "utils/ms_context.h"
+#include "utils/ascend_soc_traits.h"
 #include "ir/func_graph.h"
 #include "ir/graph_utils.h"
 #include "ir/func_graph_flag.h"
@@ -53,12 +54,6 @@ namespace {
 constexpr size_t kKBToByte = 1024;
 constexpr size_t kLineMaxSize = 1024;
 }  // namespace
-bool IsOneOfPosteriorOperator(const std::string &name) {
-  static const std::set<std::string> kPosteriorOperatorSet = {kPullOpName};
-
-  auto iter = kPosteriorOperatorSet.find(name);
-  return iter != kPosteriorOperatorSet.end();
-}
 
 bool IsOneOfCacheBlackList(const std::string &name) {
   static const std::set<std::string> kOpCacheBlackList = {kUniformCandidateSamplerOpName, kInitDatasetQueueOpName,
@@ -140,74 +135,6 @@ bool IsOneOfCustomAkgType(const std::string &name) {
 
   auto iter = kCustomTypeAkg.find(name);
   return iter != kCustomTypeAkg.end();
-}
-
-bool IsOneOfOperator(const std::string &name) {
-  static const std::set<std::string> kOptOperatorSet = {kMomentumOpName,
-                                                        kApplyMomentumOpName,
-                                                        kApplyMomentumDOpName,
-                                                        kApplyAdadeltaOpName,
-                                                        kApplyAdadeltaDOpName,
-                                                        kApplyAdagradOpName,
-                                                        kApplyAdagradDOpName,
-                                                        kApplyAdagradDAOpName,
-                                                        kApplyAdagradDADOpName,
-                                                        kAdamOpName,
-                                                        kApplyAdamDOpName,
-                                                        kApplyAdamOpName,
-                                                        kApplyAdaMaxOpName,
-                                                        kApplyAdaMaxDOpName,
-                                                        kApplyAddSignOpName,
-                                                        kApplyAddSignDOpName,
-                                                        kApplyCenteredRMSPOpName,
-                                                        kApplyFtrlOpName,
-                                                        kApplyFtrlDOpName,
-                                                        kApplyFtrlV2OpName,
-                                                        kApplyFtrlV2DOpName,
-                                                        kApplyGradientDescentOpName,
-                                                        kApplyPowerSignOpName,
-                                                        kApplyPowerSignDOpName,
-                                                        kApplyProximalAdagradOpName,
-                                                        kApplyProximalAdagradDOpName,
-                                                        kApplyProximalGradientDescentOpName,
-                                                        kApplyRMSPropOpName,
-                                                        kApplyRMSPropDOpName,
-                                                        kAdamApplyOneWithDecayOpName,
-                                                        kAdamApplyOneWithDecayAssignOpName,
-                                                        kFusedAdamWeightDecayOpName,
-                                                        kAdamWeightDecayOpName,
-                                                        kFusedCastAdamWeightDecayOpName,
-                                                        kFusedAdamOpName,
-                                                        kFusedAdaFactorOpName,
-                                                        kFusedAdaFactorWithGlobalNormOpName,
-                                                        kFusedSparseAdamOpName,
-                                                        kFusedMulApplyMomentumOpName,
-                                                        kFusedWeightScaleApplyMomentumOpName,
-                                                        kFusedScaleApplyMomentumOpName,
-                                                        kApplyCenteredRMSPropOpName,
-                                                        kApplyCenteredRMSPropDOpName,
-                                                        kFusedSparseFtrlOpName,
-                                                        kFusedSparseProximalAdagradOpName,
-                                                        kFusedSparseLazyAdamOpName,
-                                                        kSparseApplyFtrlOpName,
-                                                        kSparseApplyFtrlDOpName,
-                                                        kSparseApplyFtrlV2OpName,
-                                                        kSparseApplyFtrlV2DOpName,
-                                                        kSGDOpName,
-                                                        kLARSUpdateOpName,
-                                                        kLarsV2UpdateOpName,
-                                                        kCombineWeightDecayScaleMomentumOpName,
-                                                        kCombineScaleMomentumOpName,
-                                                        kCombineMomentumOpName,
-                                                        kScatterAddOpName,
-                                                        kScatterUpdateOpName,
-                                                        kSparseApplyProximalAdagradOpName,
-                                                        kSparseApplyProximalAdagradDOpName,
-                                                        kAdaptiveMaxPool2dOpName,
-                                                        kApplyKerasMomentumDOpName};
-
-  auto iter = kOptOperatorSet.find(name);
-  return iter != kOptOperatorSet.end();
 }
 
 bool IsOneOfNotSupportedTransFormat(const std::string &format) {
@@ -317,8 +244,9 @@ bool IsDisableGeKernel() {
   auto context = MsContext::GetInstance();
   MS_EXCEPTION_IF_NULL(context);
   // do not use ge_kernel in 910
-  static bool use_ascend910 = context->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kAscendDevice &&
-                              context->ascend_soc_version() == kAscendVersion910;
+  static bool use_ascend910 =
+    context->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kAscendDevice &&
+    context->AscendSocSupportsFeature(ascend_soc::kAscendFeatureRuntimeDisableGeKernelTrainClassic);
   return config_disable_ge_kernel || use_hccl_rank_table || use_ascend910;
 }
 
@@ -488,8 +416,9 @@ std::string GetFormatMode() {
     // default set "0" for 910a graph sink, otherwise "1"
     auto ms_context = MsContext::GetInstance();
     MS_EXCEPTION_IF_NULL(ms_context);
-    if (ms_context->ascend_soc_version() == "ascend910" && ms_context->get_param<bool>(MS_CTX_IS_MULTI_GRAPH_SINK) &&
-        GraphPipelineCompiling() && ms_context->GetBackend() == kBackendGE) {
+    if (ms_context->AscendSocSupportsFeature(ascend_soc::kAscendFeatureGeFormatModeGraphSinkDefaultTrainClassic) &&
+        ms_context->get_param<bool>(MS_CTX_IS_MULTI_GRAPH_SINK) && GraphPipelineCompiling() &&
+        ms_context->GetBackend() == kBackendGE) {
       format_mode = "0";
     } else {
       format_mode = "1";

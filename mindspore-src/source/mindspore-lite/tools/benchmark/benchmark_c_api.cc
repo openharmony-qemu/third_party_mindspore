@@ -77,7 +77,7 @@ int BenchmarkCApi::RunBenchmark() {
     std::transform(flags_->resize_dims_.begin(), flags_->resize_dims_.end(), std::back_inserter(shape_infos),
                    [&](auto &shapes) {
                      OH_AI_ShapeInfo shape_info;
-                     shape_info.shape_num = shapes.size();
+                     shape_info.shape_num = std::min(shapes.size(), static_cast<size_t>(OH_AI_MAX_SHAPE_NUM));
                      for (size_t i = 0; i < shape_info.shape_num; i++) {
                        shape_info.shape[i] = shapes[i];
                      }

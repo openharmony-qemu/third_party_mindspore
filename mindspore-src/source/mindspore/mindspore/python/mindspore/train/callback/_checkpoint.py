@@ -126,35 +126,40 @@ class CheckpointConfig:
         - The `enc_mode` and `crc_check` parameters are mutually exclusive and cannot be configured simultaneously.
 
     Args:
-        save_checkpoint_steps (int): Steps to save checkpoint. Default: ``1`` .
-        save_checkpoint_seconds (int): Seconds to save checkpoint.
+        save_checkpoint_steps (int, optional): Steps to save checkpoint. Default: ``1`` .
+        save_checkpoint_seconds (int, optional): Seconds to save checkpoint.
             Can't be used with save_checkpoint_steps at the same time. Default: ``0`` .
-        keep_checkpoint_max (int): Maximum number of checkpoint files can be saved. Default: ``5`` .
-        keep_checkpoint_per_n_minutes (int): Save the checkpoint file every `keep_checkpoint_per_n_minutes` minutes.
+        keep_checkpoint_max (int, optional): Maximum number of checkpoint files can be saved. Default: ``5`` .
+        keep_checkpoint_per_n_minutes (int, optional): Save the checkpoint file
+            every `keep_checkpoint_per_n_minutes` minutes.
             Can't be used with keep_checkpoint_max at the same time. Default: ``0`` .
-        integrated_save (bool): Whether to merge and save the split Tensor in the automatic parallel scenario.
+        integrated_save (bool, optional): Whether to merge and save the split Tensor in the automatic parallel scenario.
             Integrated save function is only supported in automatic parallel scene, not supported
             in manual parallel. Default: ``True`` .
-        async_save (Union[bool, str], optional):Whether to use asynchronous saving of the checkpoint file or
+        async_save (Union[bool, str], optional): Whether to use asynchronous saving of the checkpoint file or
                                     safetensors file, if True, the asynchronous thread is used by default. If the type
                                     is string, the method of asynchronous saving, it can be "process" or "thread".
                                     Default: ``False`` .
-        saved_network (Cell): Network to be saved in checkpoint file. If the saved_network has no relation
+        saved_network (Cell, optional): Network to be saved in checkpoint file. If the saved_network has no relation
             with the network in training, the initial value of saved_network will be saved. Default: ``None`` .
-        append_info (list): The information save to checkpoint file. Support "epoch_num", "step_num" and
+        append_info (list, optional): The information save to checkpoint file. Support "epoch_num", "step_num" and
             dict. The key of dict must be str, the value of dict must be one of int, float, bool, Parameter or Tensor.
             Default: ``None`` .
-        enc_key (Union[None, bytes]): Byte type key used for encryption. If the value is None, the encryption
+        enc_key (Union[None, bytes], optional): Byte type key used for encryption. If the value is None, the encryption
                                       is not required. Default: ``None`` .
-        enc_mode (str): This parameter is valid only when enc_key is not set to None. Specifies the encryption
+        enc_mode (str, optional): This parameter is valid only when enc_key is not set to None.
+                        Specifies the encryption
                         mode, currently supports 'AES-GCM', 'AES-CBC' and 'SM4-CBC'. Default: ``'AES-GCM'`` .
-        exception_save (bool): Whether to save the current checkpoint when an exception occurs. Default: ``False`` .
-        crc_check (bool): Whether to perform crc32 calculation when saving checkpoint and save the calculation
-                          result to the end of ckpt. Default: ``False`` .
-        remove_redundancy (bool): Whether to enable saving the checkpoint with redundancy removal.
+        exception_save (bool, optional): Whether to save the current checkpoint when an exception occurs.
+                        Default: ``False`` .
+        crc_check (bool, optional): Whether to calculate CRC32 when saving checkpoint and save the result to
+                          the end of ckpt. CRC32 is only used to detect accidental file corruption and is not a
+                          cryptographically secure integrity check. Do not use it to authenticate checkpoint
+                          files from untrusted sources. Default: ``False`` .
+        remove_redundancy (bool, optional): Whether to enable saving the checkpoint with redundancy removal.
             Redundancy removal refers to eliminating redundant data in data parallelism mode. Default: ``False`` , means
             redundant-free saving is not enabled.
-        format (str): Format of the output file, can be "ckpt" or "safetensors". Default: "ckpt".
+        format (str, optional): Format of the output file, can be "ckpt" or "safetensors". Default: "ckpt".
         kwargs (dict): Configuration options dictionary.
 
     Raises:
@@ -165,13 +170,13 @@ class CheckpointConfig:
         >>> from mindspore.train import Model, CheckpointConfig, ModelCheckpoint
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> loss = nn.SoftmaxCrossEntropyWithLogits(sparse=True, reduction='mean')
         >>> optim = nn.Momentum(net.trainable_params(), 0.01, 0.9)
         >>> model = Model(net, loss_fn=loss, optimizer=optim)
         >>> # Create the dataset taking MNIST as an example. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         >>> dataset = create_dataset()
         >>> config = CheckpointConfig(save_checkpoint_seconds=100, keep_checkpoint_per_n_minutes=5, saved_network=net)
         >>> config.save_checkpoint_steps
@@ -221,7 +226,7 @@ class CheckpointConfig:
             keep_checkpoint_per_n_minutes = Validator.check_non_negative_int(keep_checkpoint_per_n_minutes)
 
         if saved_network is not None and not isinstance(saved_network, nn.Cell):
-            raise TypeError(f"For 'CheckpointConfig', the type of 'saved_network' must be None or Cell, "
+            raise TypeError("For 'CheckpointConfig', the type of 'saved_network' must be None or Cell, "
                             f"but got {str(type(saved_network))}.")
 
         if not save_checkpoint_steps and not save_checkpoint_seconds and \
@@ -351,7 +356,7 @@ class CheckpointConfig:
     @property
     def crc_check(self):
         """
-        Get the value of the whether to enable crc check.
+        Get the value of whether to enable crc check.
 
         Returns:
             bool, whether to enable crc check.
@@ -403,7 +408,7 @@ class CheckpointConfig:
         if append_info is None or append_info == []:
             return None
         if not isinstance(append_info, list):
-            raise TypeError(f"For 'CheckpointConfig', the type of 'append_info' must be list,"
+            raise TypeError("For 'CheckpointConfig', the type of 'append_info' must be list,"
                             f"but got {str(type(append_info))}.")
         handle_append_info = {}
         if "epoch_num" in append_info:
@@ -413,24 +418,24 @@ class CheckpointConfig:
         dict_num = 0
         for element in append_info:
             if not isinstance(element, str) and not isinstance(element, dict):
-                raise TypeError(f"For 'CheckpointConfig', the type of 'append_info' element must be str or dict,"
+                raise TypeError("For 'CheckpointConfig', the type of 'append_info' element must be str or dict,"
                                 f"but got {str(type(element))}.")
             if isinstance(element, str) and element not in _info_list:
-                raise ValueError(f"For 'CheckpointConfig', the value of element in the argument 'append_info' "
+                raise ValueError("For 'CheckpointConfig', the value of element in the argument 'append_info' "
                                  f"must be in {_info_list}, "
                                  f"but got {element}.")
             if isinstance(element, dict):
                 dict_num += 1
                 if dict_num > 1:
-                    raise TypeError(f"For 'CheckpointConfig', the element of 'append_info' must has only one dict, "
+                    raise TypeError("For 'CheckpointConfig', the element of 'append_info' must has only one dict, "
                                     "but got {dict_num}")
                 for key, value in element.items():
                     if isinstance(key, str) and isinstance(value,
                                                            (int, float, bool, str, Parameter, Tensor, Generator)):
                         handle_append_info[key] = value
                     else:
-                        raise TypeError(f"For 'CheckpointConfig', the key type of the dict 'append_info' "
-                                        f"must be string, the value type must be int or float or bool, "
+                        raise TypeError("For 'CheckpointConfig', the key type of the dict 'append_info' "
+                                        "must be string, the value type must be int or float or bool, "
                                         f"but got key type {type(key)}, value type {type(value)}")
 
         return handle_append_info
@@ -447,15 +452,17 @@ class ModelCheckpoint(Callback):
         to save the checkpoint file. Otherwise, the training may fail.
         If this callback is used in the
         `Model <https://www.mindspore.cn/docs/en/master/api_python/train/mindspore.train.Model.html>`_ function,
-        the checkpoint file will saved parameters of the optimizer by default.
+        the checkpoint file will save parameters of the optimizer by default.
 
     Args:
-        prefix (Union[str, callable object]): The prefix name or callable object to generate name of checkpoint files.
+        prefix (Union[str, callable object], optional): The prefix name or callable object
+            to generate name of checkpoint files.
             Default: ``'CKP'`` .
-        directory (Union[str, callable object]): The folder path where the checkpoint is stored, or the callable object
+        directory (Union[str, callable object], optional): The folder path where the checkpoint is stored,
+            or the callable object
             used to generate the path. By default, the file is saved in the current directory.
             Default: ``None`` .
-        config (CheckpointConfig): Checkpoint strategy configuration. Default: ``None`` .
+        config (CheckpointConfig, optional): Checkpoint strategy configuration. Default: ``None`` .
 
     Raises:
         ValueError: If `prefix` is not str or contains the '/' character and is not a callable object.
@@ -479,7 +486,7 @@ class ModelCheckpoint(Callback):
     """
 
     def __init__(self, prefix='CKP', directory=None, config=None):
-        super(ModelCheckpoint, self).__init__()
+        super().__init__()
         self._latest_ckpt_file_name = ""
         self._init_time = time.time()
         self._last_time = time.time()
@@ -540,7 +547,7 @@ class ModelCheckpoint(Callback):
         Save the checkpoint at the end of step.
 
         Args:
-            run_context (RunContext): Context of the train running.
+            run_context (RunContext): Context of the training.
         """
         cb_params = run_context.original_args()
         if self._aiturbo_init_flag:
@@ -642,7 +649,7 @@ class ModelCheckpoint(Callback):
                                    + str(step_num_in_epoch) + f".{self._config.format}"
             # update checkpoint file list.
             self._manager.update_ckpoint_filelist(self._directory, self._prefix)
-            # keep checkpoint files number equal max number.
+            # keep checkpoint files number equal to max number.
             if self._config.keep_checkpoint_max and 0 < self._config.keep_checkpoint_max <= self._manager.ckpoint_num:
                 self._manager.remove_oldest_ckpoint_file()
             elif self._config.keep_checkpoint_per_n_minutes and self._config.keep_checkpoint_per_n_minutes > 0:
@@ -668,8 +675,8 @@ class ModelCheckpoint(Callback):
                                 global_step_num=cb_params.cur_step_num)
             elif self._config.remove_redundancy:
                 if get_group_size() == 1:
-                    raise TypeError(f"The deduplication feature for saving checkpoint can only be used "
-                                    f"in parallel scenarios, but got 'stand_alone'.")
+                    raise TypeError("The deduplication feature for saving checkpoint can only be used "
+                                    "in parallel scenarios, but got 'stand_alone'.")
                 param_layout = network.parameter_layout_dict
                 rank_id = get_rank()
                 if param_layout:
@@ -679,7 +686,7 @@ class ModelCheckpoint(Callback):
                     param_layout_set = set(param_layout.keys())
                     if save_param_names == param_layout.keys():
                         logger.warning(
-                            f"For remove_redundancy save checkpoint, the saved parameters are non-redundant.")
+                            "For remove_redundancy save checkpoint, the saved parameters are non-redundant.")
 
                     def choice_func(x):
                         return x not in param_layout_set or (save_param_names is not None and x in save_param_names)

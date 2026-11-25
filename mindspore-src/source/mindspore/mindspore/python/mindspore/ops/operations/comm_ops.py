@@ -23,7 +23,7 @@ from mindspore import _checkparam as validator
 from mindspore.communication.management import get_rank, get_group_size, GlobalComm, _get_group
 from mindspore.common import dtype as mstype
 from mindspore.ops.primitive import PrimitiveWithInfer, PrimitiveWithCheck, Primitive, prim_attr_register
-from mindspore.common.api import context
+from mindspore.graph.api import context
 
 
 class ReduceOp:
@@ -36,13 +36,15 @@ class ReduceOp:
     - MAX: ReduceOp.MAX.
     - MIN: ReduceOp.MIN.
     - PROD: ReduceOp.PROD.
+    - AVG: ReduceOp.AVG.
 
-    There are four kinds of operation options, "SUM", "MAX", "MIN", and "PROD".
+    There are five kinds of operation options, "SUM", "MAX", "MIN", "PROD", and "AVG".
 
     - SUM: Take the sum.
     - MAX: Take the maximum.
     - MIN: Take the minimum.
     - PROD: Take the product.
+    - AVG: Take the average (sum divided by group size).
 
     Supported Platforms:
         ``Ascend`` ``GPU``
@@ -53,7 +55,7 @@ class ReduceOp:
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -85,6 +87,7 @@ class ReduceOp:
     MAX = "max"
     MIN = "min"
     PROD = "prod"
+    AVG = "avg"
 
 
 def check_collective_target_dtype(data_name, data_dtype, prim_name):
@@ -131,7 +134,7 @@ class AllReduce(Primitive):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -220,7 +223,7 @@ class Reduce(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method without any third-party
             or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -304,7 +307,7 @@ class AllGather(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -527,7 +530,7 @@ class ReduceScatter(Primitive):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -665,7 +668,7 @@ class Broadcast(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -894,7 +897,7 @@ class AlltoAll(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -999,7 +1002,7 @@ class NeighborExchangeV2(Primitive):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1119,7 +1122,7 @@ class CollectiveScatter(Primitive):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1204,7 +1207,7 @@ class CollectiveGather(Primitive):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1280,7 +1283,7 @@ class Barrier(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1354,7 +1357,7 @@ class Send(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1368,7 +1371,7 @@ class Send(PrimitiveWithInfer):
         >>> from mindspore.communication import init
         >>> from mindspore import Tensor
         >>>
-        >>> ms.set_context(mode=ms.GRAPH_MODE, jit_level="O2")
+        >>> ms.set_context(mode=ms.GRAPH_MODE)
         >>> init()
         >>>
         >>> class SendNet(nn.Cell):
@@ -1460,7 +1463,7 @@ class Receive(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1474,7 +1477,7 @@ class Receive(PrimitiveWithInfer):
         >>> from mindspore.communication import init
         >>> from mindspore import Tensor
         >>>
-        >>> ms.set_context(mode=ms.GRAPH_MODE, jit_level="O2")
+        >>> ms.set_context(mode=ms.GRAPH_MODE)
         >>> init()
         >>>
         >>> class SendNet(nn.Cell):
@@ -1861,7 +1864,7 @@ class BatchISendIRecv(PrimitiveWithInfer):
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
 
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -1975,7 +1978,7 @@ class AlltoAllV(PrimitiveWithInfer):
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
 
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -2067,7 +2070,7 @@ class AlltoAllVC(PrimitiveWithInfer):
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
 
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -2149,7 +2152,7 @@ class AllGatherV(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -2238,7 +2241,7 @@ class ReduceScatterV(PrimitiveWithInfer):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 

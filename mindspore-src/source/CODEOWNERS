@@ -7,12 +7,12 @@
 # The rules are applied from top to bottom, and the last matching rule will take effect.
 
 # If the file in PR does not match rule, the default maintainer YeFeng_24 will be designated to conduct code review.
-* @YeFeng_24
+* @jjfeing @YeFeng_24
 
 # The maintainers of mindspore-lite/.
 /mindspore-lite/  @jjfeing
-/mindspore-lite/cmake/  @jjfeing
-
+/mindspore-lite/lite_boost/ @YeFeng_24 @jjfeing
+/mindspore-lite/lite_boost/docs/ @YeFeng_24 @jjfeing @Hanshize
 /mindspore-lite/examples/  @YeFeng_24
 /mindspore-lite/examples/cloud_infer/  @YeFeng_24
 /mindspore-lite/examples/converter_acl_custom_pass/  @YeFeng_24
@@ -34,7 +34,6 @@
 
 /mindspore-lite/include/  @jjfeing @YeFeng_24
 /mindspore-lite/java/  @YeFeng_24 @jjfeing
-/mindspore-lite/minddata/  @fatmouse007fatmouse007 @jjfeing
 /mindspore-lite/providers/  @fatmouse007fatmouse007 @jjfeing
 /mindspore-lite/python/  @YeFeng_24 @jjfeing
 /mindspore-lite/schema/  @jjfeing @fatmouse007fatmouse007
@@ -47,6 +46,8 @@
 /mindspore-lite/src/extendrt/  @YeFeng_24 @jjfeing
 /mindspore-lite/src/infer/  @fatmouse007fatmouse007 @jjfeing
 /mindspore-lite/src/litert/  @fatmouse007fatmouse007 @jjfeing
+/mindspore-lite/src/litert/kernel/dsp/  @yhwang-ftdsp @fatmouse007fatmouse007
+/mindspore-lite/src/litert/delegate/pnna/  @yhwang-ftdsp @fatmouse007fatmouse007
 /mindspore-lite/src/registry/  @yangyingchun1999 @fatmouse007fatmouse007
 /mindspore-lite/src/runtime/  @fatmouse007fatmouse007 @jjfeing
 /mindspore-lite/src/train/  @yangyingchun1999 @fatmouse007fatmouse007
@@ -65,17 +66,18 @@
 /mindspore-lite/tools/converter/import/  @YeFeng_24
 /mindspore-lite/tools/converter/legacy_optimizer/  @fatmouse007fatmouse007 @jjfeing
 /mindspore-lite/tools/converter/micro/  @fatmouse007fatmouse007 @jjfeing
-/mindspore-lite/tools/converter/ops/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/parser/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/parser/caffe/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/parser/om/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/parser/pytorch/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/parser/tf/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/parser/tflite/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/preprocess/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/quantizer/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/registry/  @xu_anyue @jjfeing
-/mindspore-lite/tools/converter/session/  @xu_anyue @jjfeing
+/mindspore-lite/tools/converter/ops/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/parser/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/parser/caffe/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/parser/om/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/parser/pytorch/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/parser/tf/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/parser/tflite/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/preprocess/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/quantizer/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/registry/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/session/  @fatmouse007fatmouse007 @YeFeng_24 @jjfeing
+/mindspore-lite/tools/converter/adapter/dsp/  @fatmouse007fatmouse007 @YeFeng_24 @yhwang-ftdsp
 
 /mindspore-lite/tools/cropper/  @fatmouse007fatmouse007
 /mindspore-lite/tools/dataset/  @fatmouse007fatmouse007
@@ -83,51 +85,52 @@
 /mindspore-lite/tools/mindir_exporter/  @YeFeng_24
 /mindspore-lite/tools/obfuscator/  @fatmouse007fatmouse007
 
-/mindspore-lite/tools/optimizer/  @xu_anyue @YeFeng_24
-/mindspore-lite/tools/optimizer/common/  @xu_anyue @YeFeng_24
-/mindspore-lite/tools/optimizer/const_fold/  @xu_anyue @YeFeng_24
-/mindspore-lite/tools/optimizer/fisson/  @xu_anyue @YeFeng_24
-/mindspore-lite/tools/optimizer/format/  @xu_anyue @YeFeng_24
-/mindspore-lite/tools/optimizer/fusion/  @xu_anyue @YeFeng_24
-/mindspore-lite/tools/optimizer/graph/  @xu_anyue @YeFeng_24
-/mindspore-lite/tools/optimizer/parallel/  @xu_anyue @YeFeng_24
+/mindspore-lite/tools/optimizer/  @fatmouse007fatmouse007 @YeFeng_24
+/mindspore-lite/tools/optimizer/common/  @fatmouse007fatmouse007 @YeFeng_24
+/mindspore-lite/tools/optimizer/const_fold/  @fatmouse007fatmouse007 @YeFeng_24
+/mindspore-lite/tools/optimizer/fisson/  @fatmouse007fatmouse007 @YeFeng_24
+/mindspore-lite/tools/optimizer/format/  @fatmouse007fatmouse007 @YeFeng_24
+/mindspore-lite/tools/optimizer/fusion/  @fatmouse007fatmouse007 @YeFeng_24
+/mindspore-lite/tools/optimizer/graph/  @fatmouse007fatmouse007 @YeFeng_24
+/mindspore-lite/tools/optimizer/parallel/  @fatmouse007fatmouse007 @YeFeng_24 @YeFeng_24
 
 /mindspore-lite/tools/providers/  @jjfeing
 /mindspore-lite/tools/schema_gen/  @jjfeing
 
 # The maintainers of mindspore-lite/test/.
-/mindspore-lite/test/  @YeFeng_24
-/mindspore-lite/test/common/  @YeFeng_24
-/mindspore-lite/test/config/  @YeFeng_24
-/mindspore-lite/test/config_level0/  @YeFeng_24
-/mindspore-lite/test/config_level1/  @YeFeng_24
+/mindspore-lite/test/  @YeFeng_24 @jjfeing
+/mindspore-lite/test/ut/src/runtime/kernel/dsp/  @fatmouse007fatmouse007 @yhwang-ftdsp
 
-/mindspore-lite/test/st/  @YeFeng_24
-/mindspore-lite/test/st/cpp/  @YeFeng_24
-/mindspore-lite/test/st/java/  @YeFeng_24
-/mindspore-lite/test/st/ops/  @fatmouse007fatmouse007
-/mindspore-lite/test/st/python/  @YeFeng_24
-/mindspore-lite/test/st/scripts/  @YeFeng_24
+/.claude/ @jjfeing
+/.claude/skills/lite-build/ @jjfeing
+/.claude/lite-cloud-side.md @jjfeing @YeFeng_24
+/.claude/skills/lite-cloud-side/ @jjfeing @YeFeng_24
+/.claude/lite-device-side.md @jjfeing @fatmouse007fatmouse007
+/.claude/skills/lite-device-side/ @jjfeing @fatmouse007fatmouse007
 
-/mindspore-lite/test/ut/nnacl/  @xu_anyue
-/mindspore-lite/test/ut/python/  @YeFeng_24
-/mindspore-lite/test/ut/scripts/  @YeFeng_24
-/mindspore-lite/test/ut/src/  @YeFeng_24
-/mindspore-lite/test/ut/test_data/  @YeFeng_24
-/mindspore-lite/test/ut/tools/  @xu_anyue
-/mindspore-lite/test/ut/tools/converter/  @xu_anyue
-/mindspore-lite/test/ut/tools/optimizer/  @xu_anyue
-/mindspore-lite/test/ut/utils/  @xu_anyue
-
-/mindspore-lite/scripts/  @YeFeng_24
-/mindspore-lite/cmake/  @nicholas_yhr
-/mindspore-lite/docs/  @xuzhenyoumi
-/mindspore-lite/third_party/  @tronzhang
-
-# The maintainers of other code directories.
-/.jenkins/  @nicholas_yhr
-/build.sh  @jjfeing
-/build.bat  @jjfeing
-/SECURITY.md  @tronzhang
+/.gitcode/  @jjfeing @YeFeng_24
+/.jenkins/  @liuchongming74 @jjfeing
+/cmake/  @jjfeing @YeFeng_24
+/docs/  @Hanshize
+/include/  @jjfeing @YeFeng_24
+/mindspore/  @jjfeing @YeFeng_24
+/scripts/  @YeFeng_24 @jjfeing
+/third_party/  @tronzhang @jjfeing
+/.clang-format  @YeFeng_24
+/.gitignore  @YeFeng_24
+/.gitmodules  @YeFeng_24
+/build.bat  @jjfeing @YeFeng_24
+/build.sh  @jjfeing @YeFeng_24
+/CODEOWNERS  @jjfeing @YeFeng_24
+/CLAUDE.md  @jjfeing @YeFeng_24
+/CONTRIBUTING.md  @jjfeing @YeFeng_24
+/CONTRIBUTING_CN.md  @jjfeing @YeFeng_24
+/LICENSE  @jjfeing @YeFeng_24
+/NOTICE  @jjfeing @YeFeng_24
+/README.md  @jjfeing @YeFeng_24
+/README_CN.md  @jjfeing @YeFeng_24
+/RELEASE.md  @jjfeing @YeFeng_24 @Hanshize
+/RELEASE_CN.md  @jjfeing @YeFeng_24 @Hanshize
+/SECURITY.md  @jjfeing @zhangyinxia
+/Third_Party_Open_Source_Software_Notice  @jjfeing @tronzhang
 /version.txt  @YeFeng_24
-/Third_Party_Open_Source_Software_Notice  @tronzhang

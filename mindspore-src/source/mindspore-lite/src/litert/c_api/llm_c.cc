@@ -38,6 +38,7 @@ OH_AI_LLMHandle OH_AI_LLMCreateSession() {
   llmWrapper->LoadLibrary();
   if (!llmWrapper->IsLoaded()) {
     MS_LOG(ERROR) << "llmWrapper loadl ibrary failed";
+    delete llmWrapper;
     return nullptr;
   }
   llmWrapper->Create();

@@ -16,11 +16,7 @@
 
 #include "include/api/model.h"
 #include <mutex>
-#ifdef GPU_TENSORRT
-#include <cuda_runtime.h>
-#endif
 #include "flatbuffers/flatbuffers.h"
-#include "include/api/callback/callback.h"
 #include "include/api/context.h"
 #include "include/api/dual_abi_helper.h"
 #include "include/api/types.h"
@@ -30,13 +26,7 @@
 #if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
 #include "src/common/thread_utils.h"
 #endif
-#include "src/litert/cxx_api/callback/callback_adapter.h"
-#include "src/litert/cxx_api/callback/callback_impl.h"
 #include "src/litert/cxx_api/model/model_impl.h"
-#ifdef ENABLE_OPENSSL
-#include "src/common/decrypt.h"
-#include "src/common/file_utils.h"
-#endif
 #ifdef ENABLE_HI_APP_EVENT
 #include "src/common/hi_app_event/hi_app_event.h"
 #endif
@@ -48,95 +38,52 @@ extern void mindspore_log_init();
 }
 #endif
 
-#ifdef ENABLE_OPENSSL
-Status DecryptModel(const std::string &cropto_lib_path, const void *model_buf, size_t model_size, const Key &dec_key,
-                    const std::string &dec_mode, std::unique_ptr<Byte[]> *decrypt_buffer, size_t *decrypt_len) {
-  if (model_buf == nullptr) {
-    MS_LOG(ERROR) << "model_buf is nullptr.";
-    return kLiteError;
+bool VerifyDeviceInfo(const std::shared_ptr<Context> &model_context) {
+  if (model_context == nullptr) {
+    MS_LOG(ERROR) << "model_context is nullptr!";
+    return false;
   }
-  *decrypt_len = 0;
-  *decrypt_buffer = lite::Decrypt(cropto_lib_path, decrypt_len, reinterpret_cast<const Byte *>(model_buf), model_size,
-                                  dec_key.key, dec_key.len, dec_mode);
-  if (*decrypt_buffer == nullptr || *decrypt_len == 0) {
-    MS_LOG(ERROR) << "Decrypt buffer failed";
-    return kLiteError;
+  const auto &device_infos = model_context->MutableDeviceInfo();
+  if (device_infos.empty()) {
+    MS_LOG(ERROR) << "Device info list is empty!";
+    return false;
   }
-  return kSuccess;
-}
-#endif
-
-Status Model::Build(const void *model_data, size_t data_size, ModelType model_type,
-                    const std::shared_ptr<Context> &model_context, const Key &dec_key,
-                    const std::vector<char> &dec_mode, const std::vector<char> &cropto_lib_path) {
-#ifdef ENABLE_OPENSSL
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return kLiteNullptr;
-  }
-  if (dec_key.len > 0) {
-    std::unique_ptr<Byte[]> decrypt_buffer;
-    size_t decrypt_len = 0;
-    Status ret = DecryptModel(CharToString(cropto_lib_path), model_data, data_size, dec_key, CharToString(dec_mode),
-                              &decrypt_buffer, &decrypt_len);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "Decrypt model failed.";
-      return ret;
+  const std::vector<DeviceType> white_list = {kCPU, kGPU, kDSP, kKirinNPU, kNNRt};
+  for (const auto &device_info : device_infos) {
+    if (device_info == nullptr) {
+      MS_LOG(ERROR) << "Device info is nullptr";
+      return false;
     }
-    ret = impl_->Build(decrypt_buffer.get(), decrypt_len, model_type, model_context);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "Build model failed.";
-      return ret;
-    }
-  } else {
-    Status ret;
-#if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
-    if (lite::GetNumThreads() == lite::kSingleThread && impl_->IsEnablePreInference()) {
-      pid_t pid = fork();
-      if (pid < 0) {
-        return kLiteError;
-      } else if (pid == 0) {  // child process
-        auto impl = std::make_shared<ModelImpl>();
-        if (impl != nullptr) {
-          (void)impl->BuildAndRun(model_data, data_size, model_type, model_context);
-          impl.reset();
-          const_cast<std::shared_ptr<Context> &>(model_context).reset();
-        } else {
-          MS_LOG(WARNING) << "new ModelImpl failed, pre inference failed.";
-        }
-        exit(lite::kProcessSuccess);
-      }
-      ret = lite::CheckPidStatus(pid);
-      if (ret != kSuccess) {
-        MS_LOG(ERROR) << "PreBuild or PreInference failed.";
-        return ret;
-      }
-    }
-#endif
-    ret = impl_->Build(model_data, data_size, model_type, model_context);
-    if (ret != kSuccess) {
-      return ret;
+    auto type = device_info->GetDeviceType();
+    if (std::find(white_list.begin(), white_list.end(), type) == white_list.end()) {
+      MS_LOG(ERROR) << "Edge inference only supports CPU, GPU, DSP, or KirinNPU backends. Current type: " << type;
+      return false;
     }
   }
-  return kSuccess;
-#else
-  MS_LOG(ERROR) << "The lib is not support Decrypt Model.";
-  return kLiteError;
-#endif
+  return true;
 }
 
 Status Model::Build(const void *model_data, size_t data_size, ModelType model_type,
                     const std::shared_ptr<Context> &model_context) {
+  if (model_context == nullptr) {
+    return kLiteNullptr;
+  }
 #ifdef ENABLE_HI_APP_EVENT
   uint64_t begin_time = mindspore::lite::HiAppEvent::GetTimeMs();
   std::string devices;
   for (auto device : model_context->MutableDeviceInfo()) {
-    devices += std::to_string(device->GetDeviceType()) + " ";
+    if (device != nullptr) {
+      devices += std::to_string(device->GetDeviceType()) + " ";
+    }
   }
 #endif
   if (impl_ == nullptr) {
     MS_LOG(ERROR) << "Model implement is null.";
     return kLiteNullptr;
+  }
+  bool valid = VerifyDeviceInfo(model_context);
+  if (!valid) {
+    return Status(kLiteParamInvalid, "Device info is invalid");
   }
   Status ret;
 #if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
@@ -173,87 +120,33 @@ Status Model::Build(const void *model_data, size_t data_size, ModelType model_ty
   return kSuccess;
 }
 
-Status Model::Build(const std::vector<char> &model_path, ModelType model_type,
-                    const std::shared_ptr<Context> &model_context, const Key &dec_key,
-                    const std::vector<char> &dec_mode, const std::vector<char> &cropto_lib_path) {
-#ifdef ENABLE_OPENSSL
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return kLiteNullptr;
-  }
-  if (dec_key.len > 0) {
-    size_t model_size;
-    auto model_buf = lite::ReadFile(CharToString(model_path).c_str(), &model_size);
-    if (model_buf == nullptr) {
-      MS_LOG(ERROR) << "Read model file failed";
-      return kLiteError;
-    }
-    std::unique_ptr<Byte[]> decrypt_buffer;
-    size_t decrypt_len = 0;
-    Status ret = DecryptModel(CharToString(cropto_lib_path), model_buf, model_size, dec_key, CharToString(dec_mode),
-                              &decrypt_buffer, &decrypt_len);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "Decrypt model failed.";
-      delete[] model_buf;
-      return ret;
-    }
-    ret = impl_->Build(decrypt_buffer.get(), decrypt_len, model_type, model_context);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "Build model failed.";
-      delete[] model_buf;
-      return ret;
-    }
-    delete[] model_buf;
-  } else {
-    Status ret;
-#if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
-    if (lite::GetNumThreads() == lite::kSingleThread && impl_->IsEnablePreInference()) {
-      pid_t pid = fork();
-      if (pid < 0) {
-        return kLiteError;
-      } else if (pid == 0) {  // child process
-        auto impl = std::make_shared<ModelImpl>();
-        if (impl != nullptr) {
-          (void)impl->BuildAndRun(CharToString(model_path), model_type, model_context);
-          impl.reset();
-          const_cast<std::shared_ptr<Context> &>(model_context).reset();
-        } else {
-          MS_LOG(WARNING) << "new ModelImpl failed, pre inference failed.";
-        }
-        exit(lite::kProcessSuccess);
-      }
-      ret = lite::CheckPidStatus(pid);
-      if (ret != kSuccess) {
-        MS_LOG(ERROR) << "PreBuild or PreInference failed.";
-        return ret;
-      }
-    }
-#endif
-    ret = impl_->Build(CharToString(model_path), model_type, model_context);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "Build model failed.";
-      return ret;
-    }
-  }
-  return kSuccess;
-#else
-  MS_LOG(ERROR) << "The lib is not support Decrypt Model.";
+Status Model::Build(const void *model_data, size_t data_size, const void *weight_data, size_t weight_size,
+                    ModelType model_type, const std::shared_ptr<Context> &model_context) {
+  MS_LOG(ERROR) << "Build with weight buffer is only support for mindspore_lite's ascend backend.";
   return kLiteError;
-#endif
 }
 
 Status Model::Build(const std::vector<char> &model_path, ModelType model_type,
                     const std::shared_ptr<Context> &model_context) {
+  if (model_context == nullptr) {
+    return kLiteNullptr;
+  }
 #ifdef ENABLE_HI_APP_EVENT
   uint64_t begin_time = mindspore::lite::HiAppEvent::GetTimeMs();
   std::string devices;
   for (auto device : model_context->MutableDeviceInfo()) {
-    devices += std::to_string(device->GetDeviceType()) + " ";
+    if (device != nullptr) {
+      devices += std::to_string(device->GetDeviceType()) + " ";
+    }
   }
 #endif
   if (impl_ == nullptr) {
     MS_LOG(ERROR) << "Model implement is null.";
     return kLiteNullptr;
+  }
+  bool valid = VerifyDeviceInfo(model_context);
+  if (!valid) {
+    return Status(kLiteParamInvalid, "Device info is invalid");
   }
   Status ret;
 #if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
@@ -298,11 +191,16 @@ Status Model::Build(GraphCell graph, const std::shared_ptr<Context> &model_conte
     MS_LOG(ERROR) << err_msg.str();
     return Status(kLiteNullptr, err_msg.str());
   }
+  if (model_context == nullptr) {
+    return kLiteNullptr;
+  }
 #ifdef ENABLE_HI_APP_EVENT
   uint64_t begin_time = mindspore::lite::HiAppEvent::GetTimeMs();
   std::string devices;
   for (auto device : model_context->MutableDeviceInfo()) {
-    devices += std::to_string(device->GetDeviceType()) + " ";
+    if (device != nullptr) {
+      devices += std::to_string(device->GetDeviceType()) + " ";
+    }
   }
 #endif
   if (impl_ == nullptr) {
@@ -314,6 +212,10 @@ Status Model::Build(GraphCell graph, const std::shared_ptr<Context> &model_conte
     err_msg << "Invalid null graph.";
     MS_LOG(ERROR) << err_msg.str();
     return Status(kLiteNullptr, err_msg.str());
+  }
+  bool valid = VerifyDeviceInfo(model_context);
+  if (!valid) {
+    return Status(kLiteParamInvalid, "Device info is invalid");
   }
 #if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
   if (lite::GetNumThreads() == lite::kSingleThread && impl_->IsEnablePreInference()) {
@@ -456,17 +358,6 @@ bool Model::CheckModelSupport(DeviceType device_type, ModelType model_type) {
   if (device_type == kCPU) {
     return true;
   }
-#ifdef GPU_TENSORRT
-  if (device_type == kGPU) {
-    int driver_version = 0;
-    int ret = cudaDriverGetVersion(&driver_version);
-    if (ret != cudaSuccess || driver_version == 0) {
-      MS_LOG(ERROR) << "No nvidia GPU driver.";
-      return false;
-    }
-    return true;
-  }
-#endif
   return false;
 }
 

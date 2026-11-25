@@ -38,6 +38,7 @@
           "resource_management",
           "bounds_checking_function",
           "flatbuffers",
+          "json",
           "runtime_core",
           "qos_manager",
           "taihe_ffi_gen",

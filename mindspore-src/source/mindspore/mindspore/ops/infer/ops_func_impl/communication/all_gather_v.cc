@@ -29,7 +29,7 @@
 #include "ir/dtype/tensor_type.h"
 #include "ir/dtype/type.h"
 #include "mindapi/helper.h"
-#include "mindspore/ops/op_def/other_ops.h"
+#include "primitive/other_ops.h"
 #include "mindspore/ops/ops_utils/op_utils.h"
 #include "ops/primitive_c.h"
 #include "utils/check_convert_utils.h"
@@ -95,14 +95,7 @@ class AllGatherVInfer : public abstract::OpInferBase {
       MS_EXCEPTION(TypeError) << "For '" << prim_name << "', input0 must be a Tensor, but got: " << x_type->ToString()
                               << ".";
     }
-    // flag to check different valid types on ascend
-    auto is_ascend = (context_ptr->get_param<std::string>(MS_CTX_DEVICE_TARGET) == kAscendDevice);
-
-    if (!is_ascend) {
-      (void)CheckAndConvertUtils::CheckTypeValid("x", x_type, common_valid_types_with_bool, prim_name);
-    } else {
-      (void)CheckAndConvertUtils::CheckTypeValid("x", x_type, common_valid_types, prim_name);
-    }
+    (void)CheckAndConvertUtils::CheckTypeValid("x", x_type, comm_ops_valid_types_with_bool, prim_name);
     return x_type->Clone();
   }
 

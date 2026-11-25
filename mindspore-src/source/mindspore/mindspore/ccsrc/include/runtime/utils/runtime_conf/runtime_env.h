@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef MINDSPORE_CCSRC_INCLUDE_COMMON_RUNTIME_CONF_RUNTIME_ENV_H_
-#define MINDSPORE_CCSRC_INCLUDE_COMMON_RUNTIME_CONF_RUNTIME_ENV_H_
+#ifndef MINDSPORE_CCSRC_INCLUDE_RUNTIME_UTILS_RUNTIME_CONF_RUNTIME_ENV_H_
+#define MINDSPORE_CCSRC_INCLUDE_RUNTIME_UTILS_RUNTIME_CONF_RUNTIME_ENV_H_
 
 #include <memory>
 #include <utility>
@@ -45,6 +45,7 @@ const char kRuntimeSyncCopyInput[] = "sync_copy_input";
 const char kRuntimeClusterThreadNum[] = "cluster_thread_num";
 const char kRuntimeThreadLoadCache[] = "multi_thread_load_cache";
 const char kRuntimeAsyncInitComm[] = "async_init_comm";
+const char kRuntimeAsyncMcclInitComm[] = "async_mccl_init_comm";
 const char kRuntimeCpuAffinityList[] = "cpu_affinity_list";
 const char kRuntimeCpuAffinityMoudule[] = "cpu_affinity_module";
 const char kRuntimeActorThreadFixBind[] = "actor_thread_fix_bind";
@@ -53,6 +54,7 @@ const char kRuntimeCommInitLcclOnly[] = "comm_init_lccl_only";
 const char kRuntimeGraphOrder[] = "graph_order";
 const char kRuntimeSyncStreamOnDemand[] = "sync_stream_on_demand";
 const char kRuntimeGraphCaptureMaxNumber[] = "graph_capture_max_number";
+const char kRuntimeStreamPriorityMap[] = "stream_priority";
 // Runtime debug config.
 const char kRuntimeMemoryTrack[] = "memory_track";
 const char kRuntimeMemoryStat[] = "memory_statistics";
@@ -67,4 +69,4 @@ RUNTIME_UTILS_EXPORT bool IsEnableRuntimeConfig(const std::string &runtime_confi
 RUNTIME_UTILS_EXPORT bool IsDisableRuntimeConfig(const std::string &runtime_config);
 }  // namespace runtime
 }  // namespace mindspore
-#endif  // MINDSPORE_CCSRC_INCLUDE_COMMON_RUNTIME_CONF_RUNTIME_ENV_H_
+#endif  // MINDSPORE_CCSRC_INCLUDE_RUNTIME_UTILS_RUNTIME_CONF_RUNTIME_ENV_H_

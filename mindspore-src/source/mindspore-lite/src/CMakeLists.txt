@@ -98,19 +98,8 @@ file(GLOB C_API_SRCS
         )
 set(API_SRC ${CXX_API_SRCS} ${C_API_SRCS})
 if(NOT MSLITE_ENABLE_RUNTIME_CONVERT)
+#    TODO(jjfeing)
     set(API_SRC ${API_SRC} ${CORE_DIR}/utils/status.cc)
-endif()
-if(MSLITE_MINDDATA_IMPLEMENT STREQUAL "full" AND NOT
-    (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    file(GLOB CXX_API_TRAIN_SRCS
-            ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/train/model.cc
-            ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/train/model_impl.cc
-            ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/metrics/*.cc
-            ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/callback/*.cc
-            )
-    set(API_TRAIN_SRC
-            ${CXX_API_TRAIN_SRCS}
-            )
 endif()
 
 if(SUPPORT_NPU)
@@ -208,6 +197,7 @@ if(MSLITE_ENABLE_RUNTIME_GLOG)
     string(REPLACE "-fno-rtti" "" CMAKE_C_FLAGS ${CMAKE_C_FLAGS})
     string(REPLACE "-fno-rtti" "" CMAKE_CXX_FLAGS ${CMAKE_CXX_FLAGS})
     if(NOT MSLITE_ENABLE_RUNTIME_CONVERT AND NOT MSLITE_ENABLE_KERNEL_EXECUTOR)
+        #    TODO(jjfeing)
         set(LITE_SRC ${LITE_SRC}
                 ${CORE_DIR}/utils/log_adapter.cc)
     endif()
@@ -271,37 +261,15 @@ if(MSLITE_GPU_BACKEND STREQUAL cuda)
             ${CUDA_RUNTIME_SRC}
             )
 endif()
-if(MSLITE_MINDDATA_IMPLEMENT STREQUAL "full" AND NOT
-    (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    set(TRAIN_SRC_WITH_MD
-            ${CMAKE_CURRENT_SOURCE_DIR}/train/train_loop.cc
-            )
-endif()
 
-set(TRAIN_SRC
+file(GLOB TRAIN_SRC
         ${API_TRAIN_SRC}
         ${TRAIN_SRC_WITH_MD}
         ${CMAKE_CURRENT_SOURCE_DIR}/common/utils.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/tensor.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/executor/kernel_exec.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/metrics/accuracy.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/train/model_build.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/train/model_build_impl.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/train/converters.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/train/train_support.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/train_populate_parameter.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/train_session.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/graph_fusion.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/graph_dropout.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/transfer_session.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/train_utils.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/loss_monitor.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/lr_scheduler.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/accuracy_metrics.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/accuracy_monitor.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/classification_train_accuracy_monitor.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/train_export.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/train/opt_allocator.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/litert/cxx_api/train/*.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/train/*.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/train/optimizer/common/fusion_utils.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/train/optimizer/fusion/gru_fusion_pass.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/train/optimizer/fusion/matmul_activation_fusion_pass.cc
@@ -348,12 +316,12 @@ elseif(TARGET_AOS_ARM)
             ${CORE_DIR}/mindrt/src/thread/hal_adapter.cc
             ${CORE_DIR}/mindrt/src/thread/core_affinity.cc
             ${CORE_DIR}/mindrt/src/thread/threadpool.cc
-            )
+    )
 else()
     set(LITE_SRC ${LITE_SRC}
             ${CORE_DIR}/mindrt/src/thread/core_affinity.cc
             ${CORE_DIR}/mindrt/src/thread/threadpool.cc
-            )
+    )
 endif()
 
 if(NOT MSLITE_ENABLE_COREML)
@@ -365,7 +333,11 @@ add_subdirectory(litert/kernel/cpu)
 add_subdirectory(common)
 
 add_library(lite_src_mid OBJECT ${LITE_SRC})
+target_include_directories(lite_src_mid PRIVATE ${TOP_DIR})
 add_dependencies(lite_src_mid lite_src_common_mid fbs_src fbs_inner_src)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(lite_src_mid PRIVATE -Wno-stringop-overflow)
+endif()
 
 if(SUPPORT_NNRT)
     add_subdirectory(litert/delegate/nnrt)
@@ -388,7 +360,7 @@ set_target_properties(mindspore-lite PROPERTIES CLEAN_DIRECT_OUTPUT 1)
 
 if(APPLE)
     file(GLOB_RECURSE MINDSPORE_LITE_PUB_HDRS LIST_DIRECTORIES true
-            ${TOP_DIR}/mindspore-lite/mindspore/include/api/*.h)
+            ${TOP_DIR}/include/api/*.h)
     file(GLOB MINDSPORE_LITE_PUB_HDRS_IR_HDRS
             ${TOP_DIR}/mindspore-lite/mindspore/mindspor/core/include/ir/dtype/type_id.h)
     file(GLOB MINDSPORE_LITE_PUB_HDRS_MINDAPI_HDRS
@@ -425,7 +397,7 @@ endif()
 set_target_properties(mindspore-lite_static PROPERTIES OUTPUT_NAME "mindspore-lite")
 set_target_properties(mindspore-lite_static PROPERTIES CLEAN_DIRECT_OUTPUT 1)
 
-if(NOT MSVC)
+if(NOT MSVC AND NOT MSLITE_ENABLE_ACL)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-private-field")
 endif()
 
@@ -460,6 +432,52 @@ if(MSLITE_GPU_BACKEND STREQUAL opencl)
     target_link_libraries(mindspore-lite_static opencl_kernel_mid)
 endif()
 
+if(${MSLITE_REGISTRY_DEVICE}  STREQUAL "ft04" OR ${MSLITE_REGISTRY_DEVICE}  STREQUAL "ft78")
+    if(NOT DEFINED ENV{DSP_SDK_PATH})
+        message(FATAL_ERROR "DSP SDK path not found. Please set DSP_SDK_PATH environment variable.")
+    endif()
+    message(STATUS "DSP SDK path: $ENV{DSP_SDK_PATH}")
+    set(HTHREAD_LIB_PATH "$ENV{DSP_SDK_PATH}/hthread/lib/${MSLITE_REGISTRY_DEVICE}")
+    if(NOT EXISTS "${HTHREAD_LIB_PATH}")
+        message(FATAL_ERROR "HTHREAD library directory not found at: ${HTHREAD_LIB_PATH}")
+    endif()
+    find_library(HTHREAD_LIB
+                    NAMES libhthread_host.a hthread_host
+                    PATHS "${HTHREAD_LIB_PATH}"
+                    NO_DEFAULT_PATH
+                    REQUIRED)
+    add_subdirectory(litert/kernel/dsp)
+    target_link_libraries(mindspore-lite dsp_kernel_mid)
+    target_link_libraries(mindspore-lite_static dsp_kernel_mid)
+    target_link_libraries(mindspore-lite ${HTHREAD_LIB})
+    target_link_libraries(mindspore-lite_static ${HTHREAD_LIB})
+    # Link armc operator library
+    set(ARMC_LIB_PATH "$ENV{DSP_SDK_PATH}/armc/lib/${MSLITE_REGISTRY_DEVICE}/libarmc_operator.a")
+    if(EXISTS "${ARMC_LIB_PATH}")
+        target_link_libraries(mindspore-lite ${ARMC_LIB_PATH})
+        target_link_libraries(mindspore-lite_static ${ARMC_LIB_PATH})
+    else()
+        message(FATAL_ERROR "ARMC operator library not found at: ${ARMC_LIB_PATH}")
+    endif()
+    if(TARGET_FT78)
+        target_include_directories(lite_src_mid PRIVATE $ENV{DSP_SDK_PATH}/pnna_core/include)
+        set(PNNACORE_LIB_PATH "$ENV{DSP_SDK_PATH}/pnna_core/lib")
+        if(NOT EXISTS "${PNNACORE_LIB_PATH}")
+            message(FATAL_ERROR "PNNACORE library directory not found at: ${PNNACORE_LIB_PATH}")
+        endif()
+        find_library(PNNACORE_LIB
+                        NAMES libpnna_core.so pnna_core
+                        PATHS "${PNNACORE_LIB_PATH}"
+                        NO_DEFAULT_PATH
+                        REQUIRED)
+        add_subdirectory(litert/delegate/pnna)
+        target_link_libraries(mindspore-lite pnna_kernel_mid)
+        target_link_libraries(mindspore-lite_static pnna_kernel_mid)
+        target_link_libraries(mindspore-lite ${PNNACORE_LIB})
+        target_link_libraries(mindspore-lite_static ${PNNACORE_LIB})
+    endif()
+endif()
+
 if(SUPPORT_NPU)
     add_subdirectory(litert/delegate/npu)
     target_link_libraries(mindspore-lite npu_kernel_mid)
@@ -467,7 +485,8 @@ if(SUPPORT_NPU)
 endif()
 
 if(PLATFORM_ARM32 OR PLATFORM_ARM64 AND NOT TARGET_HIMIX
-        AND NOT TARGET_MIX210 AND NOT TARGET_OHOS_LITE AND NOT MACHINE_LINUX_ARM64 AND NOT TARGET_OHOS)
+        AND NOT TARGET_MIX210 AND NOT TARGET_OHOS_LITE AND NOT MACHINE_LINUX_ARM64
+        AND NOT TARGET_OHOS AND NOT TARGET_FT78 AND NOT TARGET_FT04)
     if(NOT TARGET_AOS_ARM)
         target_link_libraries(mindspore-lite log)
         target_link_libraries(mindspore-lite_static log)
@@ -479,12 +498,6 @@ if(TARGET_OHOS)
     target_link_libraries(mindspore-lite_static hilog_ndk.z.so)
 endif()
 
-if(MSLITE_MINDDATA_IMPLEMENT STREQUAL "lite" AND NOT
-    (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    target_link_libraries(mindspore-lite minddata_eager_mid minddata-lite)
-    target_link_libraries(mindspore-lite_static minddata_eager_mid)
-endif()
-
 if(SUPPORT_TRAIN)
   add_library(lite_train_src_mid OBJECT ${TRAIN_SRC})
   add_dependencies(lite_train_src_mid lite_src_train_common_mid fbs_src fbs_inner_src)
@@ -493,23 +506,14 @@ if(SUPPORT_TRAIN)
   target_link_libraries(mindspore-lite-train lite_src_train_common_mid mindspore::securec)
   set_target_properties(mindspore-lite-train PROPERTIES OUTPUT_NAME "mindspore-lite-train")
   set_target_properties(mindspore-lite-train PROPERTIES CLEAN_DIRECT_OUTPUT 1)
-  if(MSLITE_MINDDATA_IMPLEMENT STREQUAL "full" AND NOT
-    (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    target_link_libraries(mindspore-lite-train minddata-lite mindspore-lite)
-  else()
-    target_link_libraries(mindspore-lite-train mindspore-lite)
-  endif()
+  target_link_libraries(mindspore-lite-train mindspore-lite)
+
 
   add_library(mindspore-lite-train_static STATIC $<TARGET_OBJECTS:lite_train_src_mid>)
   target_link_libraries(mindspore-lite-train_static lite_src_train_common_mid)
   set_target_properties(mindspore-lite-train_static PROPERTIES OUTPUT_NAME "mindspore-lite-train")
   set_target_properties(mindspore-lite-train_static PROPERTIES CLEAN_DIRECT_OUTPUT 1)
-  if(MSLITE_MINDDATA_IMPLEMENT STREQUAL "full" AND NOT
-    (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    target_link_libraries(mindspore-lite-train_static minddata-lite mindspore-lite)
-  else()
-    target_link_libraries(mindspore-lite-train_static mindspore-lite)
-  endif()
+  target_link_libraries(mindspore-lite-train_static mindspore-lite)
 endif()
 
 if(MSLITE_ENABLE_KERNEL_EXECUTOR)
@@ -603,10 +607,6 @@ if(NOT WIN32)
     target_link_libraries(mindspore-lite dl)
 endif()
 
-if(MSLITE_ENABLE_MODEL_OBF)
-    target_link_libraries(mindspore-lite ${OBF_LIB_DIR}/libmsdeobfuscator-lite.so)
-    target_link_libraries(mindspore-lite_static ${OBF_LIB_DIR}/libmsdeobfuscator-lite.so)
-endif()
 
 if(MSLITE_ENABLE_KERNEL_EXECUTOR)
     target_link_libraries(mindspore-lite mindspore_core mindspore_ops)

@@ -1,5 +1,5 @@
 /**
- * Copyright 2022 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,8 +20,8 @@
 #include <set>
 #include "ops/primitive_c.h"
 #include "mindspore/ops/op_def/auto_generate/gen_lite_ops.h"
-#include "infer/cxx_api/scale_fusion.h"
-#include "infer/cxx_api/mat_mul_fusion.h"
+#include "src/common/ops/primitive/scale_fusion.h"
+#include "src/common/ops/primitive/mat_mul_fusion.h"
 #include "tools/converter/ops/ops_def.h"
 #include "src/common/utils.h"
 #include "nnacl_c/op_base.h"
@@ -29,7 +29,7 @@
 #include "tools/common/node_util.h"
 #include "tools/common/tensor_util.h"
 #include "mindspore/ops/op_def/array_ops.h"
-#include "mindspore/ccsrc/include/common/utils/utils.h"
+#include "tools/converter/ms_depend/utils.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_o.h"
 #include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
 

@@ -15,17 +15,21 @@
 
 """Defines gradient related operators with functional form."""
 from __future__ import absolute_import
-from functools import partial
+from functools import partial, wraps
+import warnings
 import numpy as np
+from mindspore import context
 from mindspore.common import jit, mutable
 from mindspore.common import Tensor
 from mindspore.common import dtype as mstype
+from mindspore.graph.api import _run_in_jit
 from mindspore.nn.cell import Cell
 from mindspore.nn.grad.cell_grad import _LinearizeInner
 from mindspore.ops.operations.other_ops import stop_gradient_op
 from mindspore.ops.primitive import constexpr, _primexpr
 from mindspore.ops.function.array_func import ones, expand_dims, size, reshape, broadcast_to, transpose, zeros
 from mindspore.ops.composite import _Vmap, _Grad, _TaylorOperation, GradOperation
+from mindspore.ops.composite.base import _pynative_func_grad_forward, _pynative_func_grad_backward
 from mindspore.ops import operations as P
 from mindspore.ops.operations import _inner_ops as inner
 from mindspore.ops.auto_generate.gen_ops_prim import inplace_stop_gradient_op
@@ -63,7 +67,7 @@ def _convert_grad_position_type(grad_position):
             if isinstance(gp, bool):
                 _grad_position[i] = int(gp)
             if not isinstance(gp, int):
-                raise TypeError(f"For 'F.grad', the element in 'grad_position' must be int.")
+                raise TypeError("For 'F.grad', the element in 'grad_position' must be int.")
             if gp < 0:
                 raise ValueError("The element in grad_position must be >= 0.")
         grad_position = tuple(_grad_position)
@@ -72,7 +76,7 @@ def _convert_grad_position_type(grad_position):
             raise ValueError("grad_position must be >= 0.")
         grad_position = (grad_position,)
     else:
-        raise TypeError(f"For 'F.grad', the 'grad_position' must be int or tuple.")
+        raise TypeError("For 'F.grad', the 'grad_position' must be int or tuple.")
     return grad_position
 
 
@@ -87,16 +91,16 @@ def _check_grad_position(grad_position, args_num):
 
 
 @constexpr
-def _get_grad_op(get_by_list, get_by_position, has_aux, get_value=False, return_ids=False):
-    return _Grad(get_by_list=get_by_list, get_by_position=get_by_position, has_aux=has_aux, get_value=get_value,
-                 return_ids=return_ids)
+def _get_grad_op(get_by_list, get_by_position, has_aux, get_value=False, return_ids=False, sens_param=False):
+    return _Grad(get_by_list=get_by_list, sens_param=sens_param, get_by_position=get_by_position,
+                 has_aux=has_aux, get_value=get_value, return_ids=return_ids)
 
 
-def grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=False):
+def grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=False, sens_param=False):
     """
     A wrapper function to generate the gradient function for the input function.
 
-    As for gradient, three typical cases are included:
+    For the gradient, there are three typical cases:
 
     1. gradient with respect to inputs. In this case, `grad_position` is not None while `weights` is None.
     2. gradient with respect to weights. In this case, `grad_position` is None while `weights` is not None.
@@ -109,18 +113,24 @@ def grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=False):
 
             - If int, get the gradient with respect to single input.
             - If tuple, get the gradients with respect to selected inputs. `grad_position` begins with 0.
-            - If None, none derivative of any input will be figured out, and in this case, `weights` is required.
+            - If None, no derivative of any input will be figured out, and in this case, `weights` is required.
 
         weights (Union[ParameterTuple, Parameter, list[Parameter]]): The parameters of the training network that need to
             calculate the gradient. `weights` can be got through `weights = net.trainable_params()` .
             Default: ``None`` .
         has_aux (bool): If ``True`` , only the first output of `fn` contributes the gradient of `fn`, while the other
-            outputs will be returned straightly. It means the `fn` must return more than one outputs in this case.
+            outputs will be returned directly. It means the `fn` must return more than one outputs in this case.
             Default: ``False`` .
-        return_ids(bool): Whether return the tuple made by gradients and the index to specify which inputs
+        return_ids (bool): Whether to return the tuple made by gradients and the index to specify which inputs
             to be differentiated or the name of parameters of the training network that need to calculate the gradient.
             If ``True`` , the output gradients will be replaced by the tuples made by gradients and the index to specify
             which inputs to be differentiated or the name of parameters of the training network.
+            Default: ``False`` .
+        sens_param (bool): Whether to append sensitivity (gradient with respect to output) as input.
+            If `sens_param` is ``False`` , a `ones_like(outputs)` sensitivity will be attached automatically.
+            If `sens_param` is ``True`` , a sensitivity (gradient with respect to output) needs to be transferred
+            through the positional parameter or key-value pair parameter. If the value is transferred through
+            the key-value pair parameter, the key must be sens.
             Default: ``False`` .
 
     Returns:
@@ -221,20 +231,38 @@ def grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=False):
         >>> print(output)
         ((1, Tensor(shape=[2], dtype=Float32, value=[ 0.00000000e+00,  6.00000000e+00])),
          (2, Tensor(shape=[2], dtype=Float32, value=[-2.00000000e+00,  6.00000000e+00])))
+        >>> # Append sensitivity (gradient with respect to output) as input.
+        >>> import numpy as np
+        >>> import mindspore
+        >>> from mindspore import Tensor, ops, nn, grad
+        >>>
+        >>> # Cell object to be differentiated
+        >>> class Net(nn.Cell):
+        ...     def construct(self, x, y, z):
+        ...         return x * y * z
+        >>> x = Tensor([1, 2], mindspore.float32)
+        >>> y = Tensor([-2, 3], mindspore.float32)
+        >>> z = Tensor([0, 3], mindspore.float32)
+        >>> sense = Tensor([1, 2], mindspore.float32)
+        >>> net = Net()
+        >>> output = grad(net, grad_position=(1, 2), sens_param=True)(x, y, z, sense)
+        >>> print(output)
+        (Tensor(shape=[2], dtype=Float32, value=[ 0.00000000e+00,  1.20000000e+01]),
+         Tensor(shape=[2], dtype=Float32, value=[-2.00000000e+00,  1.20000000e+01]))
     """
     if grad_position is None and weights is None:
         raise ValueError("`grad_position` and `weight` can not be None at the same time.")
 
     if grad_position is None:
-        return _get_grad_op(True, False, has_aux, False, return_ids)(fn, weights)
+        return _get_grad_op(True, False, has_aux, False, return_ids, sens_param)(fn, weights)
 
     grad_position = _convert_grad_position_type(grad_position)
     if weights is None:
-        return _get_grad_op(False, True, has_aux, False, return_ids)(fn, None, grad_position)
-    return _get_grad_op(True, True, has_aux, False, return_ids)(fn, weights, grad_position)
+        return _get_grad_op(False, True, has_aux, False, return_ids, sens_param)(fn, None, grad_position)
+    return _get_grad_op(True, True, has_aux, False, return_ids, sens_param)(fn, weights, grad_position)
 
 
-def value_and_grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=False):
+def value_and_grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=False, sens_param=False):
     """
     A wrapper function to generate the function to calculate forward output and gradient for the input function.
 
@@ -251,7 +279,7 @@ def value_and_grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=
 
             - If int, get the gradient with respect to single input.
             - If tuple, get the gradients with respect to selected inputs. `grad_position` begins with 0.
-            - If None, none derivative of any input will be solved, and in this case, `weights` is required.
+            - If None, no derivative of any input will be solved, and in this case, `weights` is required.
 
         weights (Union[ParameterTuple, Parameter, list[Parameter]], optional):
             The parameters of the training network that need to
@@ -259,12 +287,18 @@ def value_and_grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=
             Default: ``None`` .
         has_aux (bool, optional): If ``True`` , only the first output of `fn` contributes the gradient of `fn`,
             while the other
-            outputs will be returned straightly. It means the `fn` must return more than one outputs in this case.
+            outputs will be returned straightly. It means the `fn` must return more than one output in this case.
             Default: ``False`` .
-        return_ids(bool, optional): Whether the returned derivation function contains
+        return_ids (bool, optional): Whether the returned derivation function contains
             `grad_position` or `weights` information. If ``True``,
             all gradient values in the returned derivation function will be replaced
-            with: [gradient, grad_position] or [gradient, weights].
+            with [gradient, grad_position] or [gradient, weights].
+            Default: ``False`` .
+        sens_param (bool): Whether to append sensitivity (gradient with respect to output) as input.
+            If `sens_param` is ``False`` , a `ones_like(outputs)` sensitivity will be attached automatically.
+            If `sens_param` is ``True`` , a sensitivity (gradient with respect to output) needs to be transferred
+            through the positional parameter or key-value pair parameter. If the value is transferred through
+            the key-value pair parameter, the key must be sens.
             Default: ``False`` .
 
     Returns:
@@ -330,7 +364,7 @@ def value_and_grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=
         >>> weights = net.trainable_params()
         >>>
         >>> # Case 1: gradient with respect to inputs.
-        >>> # For has_aux is set True, only loss contributes to the gradient.
+        >>> # For has_aux is set to True, only loss contributes to the gradient.
         >>> grad_fn = value_and_grad(forward, grad_position=0, weights=None, has_aux=True)
         >>> (loss, logits), inputs_gradient = grad_fn(inputs, labels)
         >>> print(logits.shape)
@@ -339,7 +373,7 @@ def value_and_grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=
         (16, 10) (16, 10)
         >>>
         >>> # Case 2: gradient with respect to weights.
-        >>> # For has_aux is set True, only loss contributes to the gradient.
+        >>> # When has_aux is set to True, only loss contributes to the gradient.
         >>> grad_fn = value_and_grad(forward, grad_position=None, weights=weights, has_aux=True)
         >>> (loss, logits), params_gradient = grad_fn(inputs, labels)
         >>> print(logits.shape)
@@ -357,33 +391,55 @@ def value_and_grad(fn, grad_position=0, weights=None, has_aux=False, return_ids=
         (16, 10) (16, 10)
         >>> print(len(weights), len(params_gradient))
         2 2
+        >>> # Append sensitivity (gradient with respect to output) as input.
+        >>> import numpy as np
+        >>> import mindspore
+        >>> from mindspore import Tensor, ops, nn
+        >>> from mindspore import value_and_grad
+        >>>
+        >>> # Cell object to be differentiated
+        >>> class Net(nn.Cell):
+        ...     def construct(self, x, y, z):
+        ...         return x * y * z
+        >>> x = Tensor([1, 2], mindspore.float32)
+        >>> y = Tensor([-2, 3], mindspore.float32)
+        >>> z = Tensor([0, 3], mindspore.float32)
+        >>> sense = Tensor([1, 2], mindspore.float32)
+        >>> net = Net()
+        >>> grad_fn = value_and_grad(net, grad_position=1, sens_param=True)
+        >>> output, inputs_gradient = grad_fn(x, y, z, sense)
+        >>> print(output)
+        [-0. 18.]
+        >>> print(inputs_gradient)
+        [0. 12.]
     """
     if grad_position is None and weights is None:
         raise ValueError("`grad_position` and `weight` can not be None at the same time.")
 
     if grad_position is None:
-        return _get_grad_op(True, False, has_aux, True, return_ids)(fn, weights)
+        return _get_grad_op(True, False, has_aux, True, return_ids, sens_param)(fn, weights)
 
     grad_position = _convert_grad_position_type(grad_position)
     if weights is None:
-        return _get_grad_op(False, True, has_aux, True, return_ids)(fn, None, grad_position)
-    return _get_grad_op(True, True, has_aux, True, return_ids)(fn, weights, grad_position)
+        return _get_grad_op(False, True, has_aux, True, return_ids, sens_param)(fn, None, grad_position)
+    return _get_grad_op(True, True, has_aux, True, return_ids, sens_param)(fn, weights, grad_position)
 
 
 def get_grad(gradients, identifier):
     """
-    When `return_ids` of :func:`mindspore.grad` or :func:`mindspore.grad` is set to ``True`` ,
-    use return value of `mindspore.grad`, or the second return value of `mindspore.grad` as gradients.
+    When `return_ids` of :func:`mindspore.grad` or :func:`mindspore.value_and_grad` is set to ``True``,
+    use the return value of :func:`mindspore.grad`, or the second return value of
+    :func:`mindspore.value_and_grad` as gradients.
     Then find the specific gradient from `gradients` according to `identifier` .
 
-    As for gradient, two typical cases are included:
+    For the gradient, there are two typical cases:
 
     1. `identifier` is the position of the specific tensor to get gradient.
-    2. `identifier` is a parameter of a network.
+    2. `identifier` is a network parameter.
 
     Args:
         gradients (Union[tuple[int, Tensor], tuple[tuple, tuple]]): The return value of :func:`mindspore.grad`
-            when `return_ids` is set to True.
+            when `return_ids` is set to ``True``.
         identifier (Union[int, Parameter]): The position number of a tensor, or a parameter that is used in
             :func:`mindspore.grad`.
 
@@ -392,7 +448,7 @@ def get_grad(gradients, identifier):
 
     Raises:
         RuntimeError: If gradient value corresponding to the `identifier` is not found.
-        TypeError: If type of Args does not belong to required ones.
+        TypeError: If the type of any argument is not one of the required types.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -422,8 +478,8 @@ def _trans_jet_inputs(primals_item, series_item):
     """Trans inputs of jet"""
     value_type = [mstype.int32, mstype.int64, mstype.float32, mstype.float64]
     if not dtype(primals_item) in value_type or dtype(primals_item) != dtype(series_item):
-        raise TypeError(f"For `F.jet`, the elements' types of primals and series must be the same and belong to "
-                        f"`mstype.int32, mstype.int64, mstype.float32, mstype.float64`, but got other dtype.")
+        raise TypeError("For `F.jet`, the elements' types of primals and series must be the same and belong to "
+                        "`mstype.int32, mstype.int64, mstype.float32, mstype.float64`, but got other dtype.")
     if dtype(primals_item) in [mstype.int32, mstype.int64]:
         return cast(primals_item, mstype.float32), cast(series_item, mstype.float32)
     return primals_item, series_item
@@ -433,7 +489,7 @@ def _check_jet_inputs(primals, series):
     """Check inputs of jet"""
     if not (isinstance(primals, Tensor) and isinstance(series, Tensor)) and \
             not (isinstance(primals, tuple) and isinstance(series, tuple)):
-        raise TypeError(f"For 'F.jet', the 'primals' and `series` must be both Tensor or tuple.")
+        raise TypeError("For 'F.jet', the 'primals' and `series` must be both Tensor or tuple.")
     if isinstance(primals, Tensor):
         if primals.shape == series.shape[1:]:
             return _trans_jet_inputs(primals, series)
@@ -461,10 +517,11 @@ def _preprocess_jet(x, y):
 
 def jet(fn, primals, series):
     """
-    This function is designed to calculate the higher order differentiation of given composite function. To figure out
-    first to `n`-th order differentiations, original inputs and first to `n`-th order derivative of original inputs
-    must be provided together. Generally, it is recommended to set the values of given first order derivative to 1,
-    while the other to 0, which is like the derivative of origin input with respect to itself.
+    This function is designed to calculate the higher order differentiation of the given composite function.
+    To figure out
+    first to `n`-th order differentiations, original inputs and first to `n`-th order derivatives of original inputs
+    must be provided together. Generally, it is recommended to set the values of the given first-order derivative to 1,
+    while setting the other derivatives to 0, which is like the derivative of original input with respect to itself.
 
     Note:
         If `primals` is tensor of int type, it will be converted to Tensor of float type.
@@ -536,8 +593,8 @@ def _trans_derivative_inputs(primals_item):
     """Trans inputs of derivative"""
     value_type = [mstype.int32, mstype.int64, mstype.float32, mstype.float64]
     if not dtype(primals_item) in value_type:
-        raise TypeError(f"For `F.derivative`, the elements of primals must belong to "
-                        f"`mstype.int32, mstype.int64, mstype.float32, mstype.float64`, but got other dtype.")
+        raise TypeError("For `F.derivative`, the elements of primals must belong to "
+                        "`mstype.int32, mstype.int64, mstype.float32, mstype.float64`, but got other dtype.")
     if dtype(primals_item) in [mstype.int32, mstype.int64]:
         return cast(primals_item, mstype.float32)
     return primals_item
@@ -547,7 +604,7 @@ def _trans_derivative_inputs(primals_item):
 def _check_derivative_order(order):
     """check input order of derivative"""
     if not isinstance(order, int):
-        raise TypeError(f"For `F.derivative`, the type of order must be int.")
+        raise TypeError("For `F.derivative`, the type of order must be int.")
     if order < 1:
         raise ValueError(f"For `F.derivative`, value of order should not be less than 1, but got {order}.")
     return True
@@ -565,12 +622,13 @@ def _preprocess_derivate_order_more(x, order):
 
 def derivative(fn, primals, order):
     """
-    This function is designed to calculate the higher order differentiation of given composite function. To figure out
-    `order`-th order differentiations, original inputs and order must be provided together. In particular, the value of
-    input first order derivative is set to 1, while the other to 0.
+    This function is designed to calculate the higher-order differentiation of a given composite function.
+    To figure out
+    `order`-th order differentiation, original inputs and order must be provided together. In particular,
+    the value of the first-order derivative of the input is set to 1, while the others are set to 0.
 
     Note:
-        If `primals` is tensor of int type, it will be converted to tensor of float type.
+        If `primals` is a tensor of int type, it will be converted to a tensor of float type.
 
     Args:
         fn (Union[Cell, function]): Function to do TaylorOperation.
@@ -657,22 +715,21 @@ def jvp(fn, inputs, v, has_aux=False):
     Compute the jacobian-vector-product of the given network.
 
     Args:
-        fn (Union[Function, Cell]): The function or net that takes Tensor inputs and returns single Tensor or tuple of
+        fn (Union[Function, Cell]): The function or net that takes Tensor inputs and returns a single Tensor or tuple of
             Tensors.
         inputs (Union[Tensor, tuple[Tensor], list[Tensor]]): The inputs to `fn` .
         v (Union[Tensor, tuple[Tensor], list[Tensor]]): The vector in jacobian-vector-product. The shape and type of `v`
             should be the same as `inputs` .
-        has_aux (bool): If ``True`` , only the first output of `fn` contributes the gradient of `fn`, while the other
-            outputs will be returned straightly. It means the `fn` must return more than one outputs in this case.
+        has_aux (bool): If ``True`` , only the first output of `fn` contributes to the gradient of `fn`, while the other
+            outputs will be returned straightly. The `fn` must return more than one output in this case.
             Default: ``False`` .
 
     Returns:
-        - **net_output** (Union[Tensor, tuple[Tensor]]) - The output of `fn(inputs)` . Specially, when `has_aux` is set
-          ``True`` , `netout` is the first output of `fn(inputs)` .
+        - **net_output** (Union[Tensor, tuple[Tensor]]) - The output of `fn(inputs)` .
         - **jvp** (Union[Tensor, tuple[Tensor]]) - The result of jacobian-vector-product.
         - **aux_value** (Union[Tensor, tuple[Tensor]], optional) - Only when `has_aux` is ``True`` , `aux_value` will be
-          returned. It means the second to last outputs of `fn(inputs)` . Specially, `aux_value` does not contribute to
-          gradient.
+          returned. It means the second to last outputs of `fn(inputs)` . Specifically, `aux_value` does not contribute
+          to the gradient.
 
     Raises:
         TypeError: `inputs` or `v` does not belong to required types.
@@ -858,11 +915,18 @@ def _check_tensor(inputs):
         for item in inputs:
             if not isinstance(item, (Tensor, tuple, list)):
                 raise TypeError("The inputs type must be Tensor.")
-    return True
 
 
-_vjp_grad_op = _Grad(get_all=True, sens_param=True, merge_forward=True)
-_vjp_grad_op_with_weight = _Grad(get_all=True, get_by_list=True, sens_param=True, merge_forward=True)
+def _with_call_counter(func):
+    call_count = 0
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        return func(call_count, *args, **kwargs)
+
+    return wrapper
 
 
 def vjp(fn, *inputs, weights=None, has_aux=False):
@@ -879,19 +943,21 @@ def vjp(fn, *inputs, weights=None, has_aux=False):
             Default: ``None`` .
         has_aux (bool, optional): If True, only the first output of `fn` contributes the gradient of `fn`,
             while the other outputs
-            will be returned straightly. It means the `fn` must return more than one outputs in this case.
+            will be returned directly. It means the `fn` must return more than one output in this case.
             Default: ``False``.
 
     Returns:
         Forward outputs and function to calculate vjp.
 
         - **net_output** (Union[Tensor, tuple[Tensor]]) - The output of `fn(inputs)`.
-          Specially, when `has_aux` is set to
+          Specifically, when `has_aux` is set to
           ``True``, `net_output` is the first output of `fn(inputs)`.
         - **vjp_fn** (Function) - To calculate vector-jacobian-product. Its inputs are the vectors whose shape and
           type should be the same as `net_output` .
-        - **aux_value** (Union[Tensor, tuple[Tensor]], optional) - When `has_aux` is True, `aux_value` will be returned.
-          It means the second to last outputs of `fn(inputs)`. Specially, `aux_value` does not contribute to gradient.
+        - **aux_value** (Union[Tensor, tuple[Tensor]], optional) - When `has_aux` is ``True``,
+          `aux_value` will be returned.
+          It represents all outputs of `fn(inputs)` except the first one.
+          Specifically, `aux_value` does not contribute to gradient.
 
     Raises:
         TypeError: `inputs` or `v` does not belong to required types.
@@ -948,7 +1014,14 @@ def vjp(fn, *inputs, weights=None, has_aux=False):
         res = outputs[0]
         return res
 
-    def wrap_container(*v):
+    vjp_grad_op = _Grad(
+        get_all=True,
+        get_by_list=weights is not None,
+        sens_param=True,
+        merge_forward=True
+    )
+
+    def wrap_container_graph(*v):
         _check_tensor(v)
         if has_aux:
             fn_ = aux_fn
@@ -958,11 +1031,35 @@ def vjp(fn, *inputs, weights=None, has_aux=False):
         if len(v) == 1:
             sens = v[0]
         if weights is None:
-            return _vjp_grad_op(fn_)(*inputs, sens)
-        return _vjp_grad_op_with_weight(fn_, weights)(*inputs, sens)
+            return vjp_grad_op(fn_)(*inputs, sens)
+        return vjp_grad_op(fn_, weights)(*inputs, sens)
 
-    res = fn(*inputs)
+    @_with_call_counter
+    def wrap_container_pynative(call_count, *v):
+        _check_tensor(v)
+        if call_count > 1:
+            warnings.warn(
+                "vjp_fn has been called multiple times; "
+                "the forward pass will be recomputed.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            _pynative_func_grad_forward(fn, *inputs)
+        run_args = inputs
+        run_args += (v,) if len(v) > 1 else v
+        result = _pynative_func_grad_backward(fn, vjp_grad_op, weights, None, has_aux, *run_args)
+        return result
+
+    if _run_in_jit() or context.get_context("mode") == context.GRAPH_MODE: # @jit.cond: True
+        res = fn(*inputs)
+        wrap_container = wrap_container_graph
+    else:
+        res = _pynative_func_grad_forward(fn, *inputs)
+        wrap_container = wrap_container_pynative
+
     if has_aux:
+        if not isinstance(res, tuple) or len(res) < 2:
+            raise ValueError("When 'has_aux' is True, origin 'fn' requires more than one outputs.")
         if len(res) == 2:
             return res[0], wrap_container, res[1]
         return res[0], wrap_container, res[1:]
@@ -1075,7 +1172,7 @@ def jacfwd(fn, grad_position=0, has_aux=False):
         grad_position (Union[int, tuple[int]], optional): If int, get the gradient with respect to single input.
             If tuple, get the gradients with respect to selected inputs. 'grad_position' begins with 0. Default: ``0`` .
         has_aux (bool, optional): If ``True`` , only the first output of `fn` contributes the gradient of `fn`,
-            while the other outputs will be returned straightly. It means the `fn` must return more than one
+            while the other outputs will be returned directly. It means the `fn` must return more than one
             outputs in this case. Default: ``False`` .
 
     Returns:
@@ -1084,7 +1181,7 @@ def jacfwd(fn, grad_position=0, has_aux=False):
         outputs like `(Jacobian, out2)` and `out2` does not contribute to the differentiation, otherwise `Jacobian` .
 
     Raises:
-        TypeError: `grad_position` or `has_aux` does not belong to required types.
+        TypeError: `grad_position` or `has_aux` does not match the required types.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -1241,11 +1338,12 @@ def jacrev(fn, grad_position=0, has_aux=False):
 
     Args:
         fn (Union[Cell, Function]): Function to do GradOperation.
+            Takes a Tensor as an input and returns a Tensor or an array of Tensors.
         grad_position (Union[int, tuple[int]], optional): If int, get the gradient with respect to single input.
-            If tuple, get the gradients with respect to selected inputs. 'grad_position' begins with 0. Default: ``0`` .
-        has_aux (bool, optional): If ``True`` , only the first output of `fn` contributes the gradient of `fn`,
-            while the other outputs will be returned straightly. It means the `fn` must return more than
-            one outputs in this case. Default: ``False`` .
+            If tuple, get the gradients with respect to selected inputs. `grad_position` begins with 0. Default: ``0`` .
+        has_aux (bool, optional): If ``True`` , only the first output of `fn` contributes to the gradient of `fn`,
+            while the other outputs will be returned directly. It means the `fn` must return more than
+            one output in this case. Default: ``False`` .
 
     Returns:
         Function, returns the Jacobian function for the input function or cell.
@@ -1253,7 +1351,7 @@ def jacrev(fn, grad_position=0, has_aux=False):
         outputs like `(Jacobian, out2)` and `out2` does not contribute to the differentiation, otherwise `Jacobian` .
 
     Raises:
-        TypeError: `grad_position` or `has_aux` does not belong to required types.
+        TypeError: `grad_position` or `has_aux` does not match the required types.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -1340,7 +1438,7 @@ def custom_vjp(fn=None):
             """
 
             def __init__(self, fwd):
-                super(CustomVjp, self).__init__()
+                super().__init__()
                 self.fwd = fwd
                 self.bwd = None
                 self.add_flags(custom_vjp=True)
@@ -1369,7 +1467,7 @@ def stop_gradient(value):
     <https://www.mindspore.cn/tutorials/en/master/beginner/autograd.html#stop-gradient>`_.
 
     Args:
-        value (Any): The value whose effect on the gradient to be eliminated.
+        value (Any): The value whose effect on the gradient is to be eliminated.
 
     Returns:
         The same as `value`.

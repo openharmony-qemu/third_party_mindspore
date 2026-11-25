@@ -34,7 +34,7 @@ from mindspore.parallel._auto_parallel_context import _set_auto_parallel_context
 from mindspore.parallel._ps_context import _set_ps_context, _get_ps_context, _reset_ps_context, \
     _need_reset_device_target_for_ps
 from mindspore.hal.device import is_initialized
-from mindspore.common import api
+from mindspore.graph import api
 
 __all__ = ['GRAPH_MODE', 'PYNATIVE_MODE', 'STRICT', 'COMPATIBLE', 'LAX', 'set_context', 'get_context',
            'set_auto_parallel_context', 'get_auto_parallel_context', 'reset_auto_parallel_context', 'ParallelMode',
@@ -73,7 +73,7 @@ def _make_directory(path):
             logger.debug("The directory(%s) already exist.", path)
         except PermissionError as e:
             logger.critical(f"No write permission on the directory '{path}'', error = {e}")
-            raise ValueError(e.__str__() + f"\nNo write permission on the directory '{path}'.")
+            raise ValueError(e.__str__() + f"\nNo write permission on the directory '{path}'.") from e
     return path
 
 
@@ -93,7 +93,7 @@ class _ThreadLocalInfo(threading.local):
     """
 
     def __init__(self):
-        super(_ThreadLocalInfo, self).__init__()
+        super().__init__()
         self._reserve_class_name_in_scope = True
         self.debug_runtime = False
 
@@ -121,7 +121,7 @@ class _ContextSwitchInfo(threading.local):
     """
 
     def __init__(self, is_pynative):
-        super(_ContextSwitchInfo, self).__init__()
+        super().__init__()
         self.context_stack = []
         if is_pynative:
             self.push(True, None)
@@ -156,9 +156,8 @@ class _Context:
 
     def __new__(cls, *args, **kwargs):
         if cls._instance is None:
-            cls._instance_lock.acquire()
-            cls._instance = object.__new__(cls)
-            cls._instance_lock.release()
+            with cls._instance_lock:
+                cls._instance = object.__new__(cls)
         return cls._instance
 
     def __init__(self):
@@ -277,13 +276,17 @@ class _Context:
         hccl_deterministic = os.getenv("HCCL_DETERMINISTIC")
         te_parallel_compiler = os.getenv("TE_PARALLEL_COMPILER")
         if deterministic == "ON":
-            if hccl_deterministic and hccl_deterministic != "true":
-                logger.warning(f"Environment 'HCCL_DETERMINISTIC' should be 'true' when set deterministic='ON', but "
-                               f"got '{hccl_deterministic}'. 'HCCL_DETERMINISTIC' will be set to 'true'.")
+            if hccl_deterministic == "strict":
+                os.environ["HCCL_DETERMINISTIC"] = "strict"
+            else:
+                if hccl_deterministic and hccl_deterministic != "true":
+                    logger.warning(f"Environment 'HCCL_DETERMINISTIC' should be 'true' or 'strict' "
+                                   f"when set deterministic='ON', but got '{hccl_deterministic}'. "
+                                   f"HCCL_DETERMINISTIC' will be set to 'true'.")
+                os.environ["HCCL_DETERMINISTIC"] = "true"
             if te_parallel_compiler and te_parallel_compiler != "1":
                 logger.warning(f"Environment 'TE_PARALLEL_COMPILER' should be '1' when set deterministic='ON', but "
                                f"got '{te_parallel_compiler}'. 'TE_PARALLEL_COMPILER' will be set to '1'.")
-            os.environ["HCCL_DETERMINISTIC"] = "true"
             os.environ["TE_PARALLEL_COMPILER"] = "1"
         if deterministic == "OFF":
             if hccl_deterministic and hccl_deterministic != "false":
@@ -439,7 +442,9 @@ class _Context:
         Args:
             jit_config (dict):
 
-                - jit_level (str): "O0", "O1" or "O2" to control the compilation optimization level.
+                - jit_level (str): "O0" or "O1" to control the compilation optimization level.
+                - infer_boost (str): The `infer_boost` sub-parameter of `set_context` is deprecated from version
+                  2.10.0 and will be removed in a future version.
         """
         jit_cfgs = {'jit_level': ["O0", "O1", "O2"], 'infer_boost': ["on", "off"]}
         key_args_map = {'jit_level': ms_ctx_param.jit_level, 'infer_boost': ms_ctx_param.infer_boost}
@@ -451,12 +456,14 @@ class _Context:
             if jit_config[jit_key] not in supported_value:
                 raise ValueError(f"For 'jit_config', the value of argument {jit_key} must be one of "
                                  f"{supported_value}, but got {jit_config[jit_key]}.")
+            if jit_key == "infer_boost":
+                api._warn_infer_boost_interface_deprecated("context.set_context")
             self.set_param(key_args_map[jit_key], jit_config[jit_key])
         self.jit_config = jit_config
 
         jit_level = jit_config.get("jit_level", None)
         if jit_config.get("infer_boost", None) == "on" and (jit_level == "O1" or jit_level == "O2"):
-            raise ValueError(f"Only jit_level set O0 can set infer_boost to on.")
+            raise ValueError("Only jit_level set O0 can set infer_boost to on.")
 
     def set_backend_policy(self, policy):
         success = self._context_handle.set_backend_policy(policy)
@@ -625,7 +632,7 @@ class _Context:
             raise ValueError("For 'context.set_context', the 'env_config_path' file %r is not exists, "
                              "please check whether 'env_config_path' is correct." % env_config_path)
         try:
-            with open(env_config_path, 'r') as f:
+            with open(env_config_path, 'r', encoding='utf-8') as f:
                 json.load(f)
         except (TypeError, ValueError) as exo:
             raise ValueError(str(exo) + "\nFor 'context.set_context', open or load the 'env_config_path' file {} "
@@ -720,7 +727,8 @@ class _Context:
             self.set_param(ms_ctx_param.__members__[ascend_key], trans_fn(ascend_value))
 
         if trans_fn is None:
-            trans_fn = lambda x: x
+            def trans_fn(x):
+                return x
         return _config_setter
 
     def _set_op_debug_option(self, option_value):
@@ -892,7 +900,7 @@ class _Context:
                 "compute_communicate_fusion_level": "computation_communication_fusion_level",
                 "dataset_broadcast_opt_level": "dataset_broadcast_opt_level",
                 "bias_add_comm_swap": "allreduce_and_biasadd_swap"}
-            with open(speedup_config_real_path, 'r') as f:
+            with open(speedup_config_real_path, 'r', encoding='utf-8') as f:
                 speedup_config = json.load(f)
                 for key, value in speedup_config.items():
                     if not isinstance(key, str):
@@ -956,7 +964,7 @@ def set_auto_parallel_context(**kwargs):
     :class:`mindspore.parallel.auto_parallel.AutoParallel` instead.
 
     Note:
-        CPU only support data parallel.
+        CPU only supports data parallel.
 
     Some configurations are parallel mode specific, see the below table for details:
 
@@ -986,10 +994,10 @@ def set_auto_parallel_context(**kwargs):
         device_num (int): Available device number, the value must be in [1, 4096]. Default: ``1`` .
         global_rank (int): Global rank id, the value must be in [0, 4095]. Default: ``0`` .
         gradients_mean (bool): Whether to perform mean operator after allreduce of gradients.
-                     "stand_alone" do not support gradients_mean. Default: ``False`` .
+                     "stand_alone" does not support gradients_mean. Default: ``False`` .
         gradient_fp32_sync (bool): Run allreduce of gradients in fp32. "stand_alone", "data_parallel"
                      and "hybrid_parallel" do not support gradient_fp32_sync. Default: ``True`` .
-        loss_repeated_mean (bool) - Indicates whether the mean operator is executed backwards when the
+        loss_repeated_mean (bool): Indicates whether the mean operator is executed backwards when the
                      calculation is repeated. Default: ``True`` .
         parallel_mode (str): There are five kinds of parallel modes, ``"stand_alone"`` , ``"data_parallel"`` ,
                      ``"hybrid_parallel"`` , ``"semi_auto_parallel"`` and ``"auto_parallel"`` . Note the pynative mode
@@ -1021,24 +1029,24 @@ def set_auto_parallel_context(**kwargs):
                      for forward compatibility, and this attribute will be deleted in a future MindSpore version.
         parameter_broadcast (bool): Whether to broadcast parameters before training. Before training, in order to have
                      the same network initialization parameter values for all devices, broadcast the parameters
-                     on device 0 to other devices. Parameter broadcasting in different parallel modes is different,
-                     ``data_parallel`` mode, all parameters are broadcast except for the parameter whose attribute
-                     layerwise_parallel is ``True`` . ``Hybrid_parallel`` , ``semi_auto_parallel``  and
-                     ``auto_parallel mode`` , the segmented parameters do not participate in broadcasting.
+                     on device 0 to other devices. Parameter broadcasting in different parallel modes is different.
+                     In ``data_parallel`` mode, all parameters are broadcast except for the parameter whose attribute
+                     layerwise_parallel is ``True`` . ``Hybrid_parallel`` , ``semi_auto_parallel`` and
+                     ``auto_parallel`` mode , the segmented parameters do not participate in broadcasting.
                      Default: ``False`` .
         strategy_ckpt_load_file (str): The path to load parallel strategy checkpoint. The parameter is not to be
-                       recommended currently, it is better using 'strategy_ckpt_config' to replace it. Default: ``''``
+                       recommended currently, it is better using 'strategy_ckpt_config' to replace it. Default: ``''``.
         strategy_ckpt_save_file (str): The path to save parallel strategy checkpoint. The parameter is not to be
-                       recommended currently, it is better using 'strategy_ckpt_config' to replace it. Default: ``''``
+                       recommended currently, it is better using 'strategy_ckpt_config' to replace it. Default: ``''``.
         full_batch (bool): If you load whole batch datasets in ``auto_parallel`` mode, this parameter
                        should be set as ``True`` . Default: ``False`` . The interface is not to be recommended
                        currently, it is better using 'dataset_strategy' to replace it.
         dataset_strategy (Union[str, tuple]): Dataset sharding strategy. Default: ``"data_parallel"`` .
                        dataset_strategy="data_parallel" is equal to full_batch=False, dataset_strategy="full_batch" is
                        equal to full_batch=True. For execution mode is 'GRAPH_MODE' and dataset load into net by model
-                       parallel strategy likes ds_stra ((1, 8), (1, 8)), it requires using
+                       parallel strategy like ds_stra ((1, 8), (1, 8)), it requires using
                        set_auto_parallel_context(dataset_strategy=ds_stra). The dataset sharding strategy is not
-                       affected by the currently configured parallel mode. parallel strategy also supports tuple of
+                       affected by the currently configured parallel mode. Parallel strategy also supports tuple of
                        Layout.
         enable_parallel_optimizer (bool): This is a developing feature, which shards the weight update computation for
                        data parallel training in the benefit of time and memory saving. Currently, auto and semi auto
@@ -1050,19 +1058,19 @@ def set_auto_parallel_context(**kwargs):
         enable_alltoall (bool): A switch that allows AllToAll operators to be generated during communication. If its
                         value is ``False`` , there will be a combination of operators such as AllGather, Split and
                         Concat instead of AllToAll. Default: ``False`` .
-        all_reduce_fusion_config (list): Set allreduce fusion strategy by parameters indices. Only support ReduceOp.SUM
+        all_reduce_fusion_config (list): Set allreduce fusion strategy by parameters indices. Only supports ReduceOp.SUM
                        and HCCL_WORLD_GROUP/NCCL_WORLD_GROUP. No Default, if it is not set, the fusion is closed.
         pipeline_stages (int): Set the stage information for pipeline parallel. This indicates how the devices are
-                        distributed alone in the pipeline. The total devices will be divided into 'pipeline_stags'
+                        distributed across the pipeline. The total devices will be divided into 'pipeline_stages'
                         stages.
                         Default: ``1`` .
-        pipeline_result_broadcast (bool): A switch that broadcast the last stage result to all other stage in pipeline
+        pipeline_result_broadcast (bool): A switch that broadcasts the last stage result to all other stages in pipeline
                         parallel inference. Default: ``False`` .
         pipeline_config (dict): A dict contains the keys and values for setting the pipeline parallelism configuration.
                         It supports the following keys:
 
                         - pipeline_interleave(bool): Indicates whether to enable the interleaved execution mode.
-                        - pipeline_scheduler(str): Indicates the scheduling mode for pipeline parallelism. Only support
+                        - pipeline_scheduler(str): Indicates the scheduling mode for pipeline parallelism. Only supports
                           ``gpipe/1f1b/seqpipe/seqvpp/seqsmartvpp/zero_bubble_v``. When applying seqsmartvpp,
                           the pipeline parallel must be an even number.
         parallel_optimizer_config (dict): A dict contains the keys and values for setting the parallel optimizer
@@ -1071,9 +1079,9 @@ def set_auto_parallel_context(**kwargs):
                         mindspore.set_auto_parallel_context(enable_parallel_optimizer=True).
                         It supports the following keys.
 
-                        - gradient_accumulation_shard(bool): Please using optimizer_level: ``level2`` to replace
+                        - gradient_accumulation_shard(bool): Please use optimizer_level: ``level2`` to replace
                           this config.
-                          If ``true`` , the accumulation gradient parameters will be
+                          If ``True`` , the accumulation gradient parameters will be
                           sharded across the data parallel devices. This will
                           introduce additional communication(ReduceScatter) at
                           each step when accumulate the gradients, but saves a
@@ -1107,7 +1115,8 @@ def set_auto_parallel_context(**kwargs):
                           allgather communication to release the memory used by the forward pass allgather.
                           It must be one of [``level1``, ``level2``, ``level3``]. Default: ``level1``.
 
-        comm_fusion (dict): A dict contains the types and configurations for setting the communication fusion. each
+        comm_fusion (dict): A dict contains the types and configurations for setting the communication fusion. The input
+                        format is ``{"communication_type": {"mode": str, "config": None, int, or list}}``. Each
                         communication fusion config has two keys: "mode" and "config".
                         It supports following communication fusion types and configurations:
 
@@ -1131,18 +1140,18 @@ def set_auto_parallel_context(**kwargs):
 
         strategy_ckpt_config (dict): A dict contains the configurations for setting the parallel strategy file. This
                         interface contains the functions of parameter `strategy_ckpt_load_file` and
-                        `strategy_ckpt_save_file`, it is recommonded to use this parameter to replace those two
+                        `strategy_ckpt_save_file`, it is recommended to use this parameter to replace those two
                         parameters.
                         It contains following configurations:
 
                         - load_file (str): The path to load parallel strategy checkpoint. If the file name extension is
                           `.json`, the file is loaded in JSON format. Otherwise, the file is loaded in ProtoBuf
                           format.
-                          Default: ``''``
+                          Default: ``''``.
 
                         - save_file (str): The path to save parallel strategy checkpoint. If the file name extension is
                           `.json`, the file is saved in JSON format. Otherwise, the file is saved in ProtoBuf format.
-                          Default: ``''``
+                          Default: ``''``.
 
                         - only_trainable_params (bool): Only save/load the strategy information for trainable parameter.
                           Default: ``True`` .
@@ -1160,7 +1169,7 @@ def set_auto_parallel_context(**kwargs):
                         Default: ``False`` .
 
     Raises:
-        ValueError: If input key is not attribute in auto parallel context.
+        ValueError: If input key is not an attribute in auto parallel context.
 
     Examples:
         >>> import mindspore as ms
@@ -1193,17 +1202,17 @@ def set_auto_parallel_context(**kwargs):
 
 def get_auto_parallel_context(attr_key):
     """
-    Get auto parallel context attribute value according to the key, this api will be deprecated and removed in future
-    versions.
+    Get the auto parallel context attribute value according to the key. This API will be deprecated and removed in
+    future versions.
 
     Args:
         attr_key (str): The key of the attribute.
 
     Returns:
-        Returns attribute value according to the key.
+        Attribute value according to the key.
 
     Raises:
-        ValueError: If input key is not attribute in auto parallel context.
+        ValueError: If input key is not an attribute in auto parallel context.
 
     Examples:
         >>> import mindspore as ms
@@ -1215,8 +1224,8 @@ def get_auto_parallel_context(attr_key):
 
 def reset_auto_parallel_context():
     """
-    Reset auto parallel context attributes to the default values, this api will be deprecated and removed in future
-    versions, please use the api :class:`mindspore.parallel.auto_parallel.AutoParallel` instead.
+    Reset auto parallel context attributes to the default values. This API will be deprecated and removed in future
+    versions. Please use the API :class:`mindspore.parallel.auto_parallel.AutoParallel` instead.
 
     - device_num: 1.
     - global_rank: 0.
@@ -1276,7 +1285,7 @@ def _check_ascend_device_context_initialized(device_target, settings):
     if device_target == 'Ascend' and is_initialized(device_target):
         for key, _ in settings.items():
             if key in ('ascend_config', 'deterministic', 'jit_compile', 'device_id'):
-                logger.warning(f"For 'context.set_context' in Ascend backend, the backend is already initialized, "
+                logger.warning("For 'context.set_context' in Ascend backend, the backend is already initialized, "
                                "please set it before the definition of any Tensor and Parameter, and the "
                                "instantiation and execution of any operation and net, otherwise the settings may not "
                                "take effect. ")
@@ -1293,10 +1302,8 @@ def _check_context_deprecated(key):
     """Checking whether a context key will be deprecated."""
     deprecated_context_dict = {'save_graphs': 'env MS_DEV_SAVE_GRAPHS',
                                'save_graphs_path': 'env MS_DEV_SAVE_GRAPHS_PATH',
-                               'precompile_only': 'env MS_DEV_PRECOMPILE_ONLY',
                                'check_bprop': '',
                                'max_call_depth': 'api mindspore.set_recursion_limit()',
-                               'grad_for_scalar': 'tensor derivative',
                                'enable_compile_cache': 'env MS_COMPILER_CACHE_ENABLE',
                                'enable_cache_path': 'env MS_COMPILER_CACHE_PATH',
                                'debug_level': '',
@@ -1325,7 +1332,9 @@ def _check_context_deprecated(key):
                                                      mindspore.device_context.gpu.op_precision.conv_dgrad_algo()''',
                                'runtime_num_threads': 'api mindspore.device_context.cpu.op_tuning.threads_num()'}
     invalid_context_dict = {
-        'exception_dump': {'version': '2.6', 'interface': 'device_context.ascend.op_debug.aclinit_config()'}
+        'exception_dump': {'version': '2.6', 'interface': 'device_context.ascend.op_debug.aclinit_config()'},
+        'precompile_only': {'version': '2.10', 'interface': 'env MS_DEV_PRECOMPILE_ONLY'},
+        'grad_for_scalar': {'version': '2.10', 'interface': 'tensor derivative'}
     }
     if key in deprecated_context_dict:
         log = f"For 'context.set_context', the parameter '{key}' will be deprecated and removed in a future version."
@@ -1343,82 +1352,83 @@ def _check_context_deprecated(key):
             log += f" Please use the {new_interface} instead."
         raise ValueError(log)
 
-@args_type_check(mode=int, precompile_only=bool, device_target=str, device_id=int, save_graphs=(bool, int),
+
+@args_type_check(mode=int, device_target=str, device_id=int, save_graphs=(bool, int),
                  save_graphs_path=str, aoe_tune_mode=str, aoe_config=dict,
                  enable_reduce_precision=bool, variable_memory_max_size=str,
                  enable_auto_mixed_precision=bool, inter_op_parallel_num=int,
                  enable_graph_kernel=bool, reserve_class_name_in_scope=bool, check_bprop=bool,
                  max_device_memory=str, print_file_path=str, max_call_depth=int, env_config_path=str,
                  graph_kernel_flags=str, save_compile_cache=bool, runtime_num_threads=int, load_compile_cache=bool,
-                 grad_for_scalar=bool, pynative_synchronize=bool, mempool_block_size=str, disable_format_transform=bool,
+                 pynative_synchronize=bool, mempool_block_size=str, disable_format_transform=bool,
                  op_timeout=int, deterministic=str, ascend_config=dict, jit_syntax_level=int, debug_level=int,
                  jit_enable_inplace_ops=bool, gpu_config=dict, jit_config=dict, enable_compile_cache=bool)
 def set_context(**kwargs):
     r"""
-    Set context for running environment, this interface will be deprecated in future versions, and its
+    Set context for running environment. This interface will be deprecated in future versions, and its
     parameter-related functionalities will be provided through new APIs.
 
     Args:
         mode (int): GRAPH_MODE(0) or PYNATIVE_MODE(1). Default ``PYNATIVE_MODE`` .
         device_id (int): ID of the target device. Default ``0`` . This parameter will be deprecated
-            and removed in future versions. Please use the api :func:`mindspore.set_device` instead.
-        device_target (str): The target device to run, support ``"Ascend"``, ``"GPU"``, and ``"CPU"``. This parameter
-            will be deprecated and removed in future versions. Please use the api :func:`mindspore.set_device` instead.
+            and removed in future versions. Please use the API :func:`mindspore.set_device` instead.
+        device_target (str): The target device to run, supports ``"Ascend"``, ``"GPU"``, and ``"CPU"``. This parameter
+            will be deprecated and removed in future versions. Please use the API :func:`mindspore.set_device` instead.
         deterministic (str): Deterministic computation of operators. Default ``"OFF"`` .
-            This parameter will be deprecated and removed in future versions. Please use the api
+            This parameter will be deprecated and removed in future versions. Please use the API
             :func:`mindspore.set_deterministic` instead.
         max_call_depth (int): The maximum depth of function call. Default ``1000`` .
-            This parameter will be deprecated and removed in a future version. Please use the api
+            This parameter will be deprecated and removed in a future version. Please use the API
             :func:`mindspore.set_recursion_limit` instead.
         variable_memory_max_size (str): This parameter will be deprecated and removed in future versions.
-            Please use the api :func:`mindspore.runtime.set_memory` instead.
+            Please use the API :func:`mindspore.runtime.set_memory` instead.
         mempool_block_size (str): Set the size of the memory pool block for devices. Default ``"1GB"`` .
             This parameter will be deprecated and removed in future versions. Please use
-            the api :func:`mindspore.runtime.set_memory` instead.
+            the API :func:`mindspore.runtime.set_memory` instead.
         memory_optimize_level (str): The memory optimize level. Default ``"O0"``.
             This parameter will be deprecated and removed in future versions. Please use
-            the api :func:`mindspore.runtime.set_memory` instead.
+            the API :func:`mindspore.runtime.set_memory` instead.
         max_device_memory (str): Set the maximum memory available for devices.
             Default ``"1024GB"`` . This parameter will be deprecated and removed in future versions. Please use
-            the api :func:`mindspore.runtime.set_memory` instead.
+            the API :func:`mindspore.runtime.set_memory` instead.
         pynative_synchronize (bool): Whether to enable synchronous execution of the device in PyNative mode.
-            Default ``False`` . This parameter will be deprecated and removed in future versions.Please use
-            the api :func:`mindspore.runtime.launch_blocking` instead.
+            Default ``False`` . This parameter will be deprecated and removed in future versions. Please use
+            the API :func:`mindspore.runtime.launch_blocking` instead.
         compile_cache_path (str): Path to save the compile cache. Default ``"."``.
             This parameter will be deprecated and removed in a future version. Please use the environment variable
             `MS_COMPILER_CACHE_PATH` instead.
-        inter_op_parallel_num(int): The thread number of op parallel at the same time.
+        inter_op_parallel_num (int): The thread number of op parallel at the same time.
             Default ``0`` . This parameter will be deprecated and removed in future versions.
-            Please use the api :func:`mindspore.runtime.dispatch_threads_num` instead.
+            Please use the API :func:`mindspore.runtime.dispatch_threads_num` instead.
         disable_format_transform (bool): Whether to disable the automatic format transform function from NCHW
             to NHWC. Default ``False`` . This parameter will be deprecated and removed in future versions. Please
             use the related parameter of :func:`mindspore.jit` instead.
         jit_syntax_level (int): Set JIT syntax support level. Default ``LAX`` . This parameter is deprecated
-            and removed in future versions. Please use the related parameter of :func:`mindspore.jit` instead.
+            and removed in future versions. Please use the `fullgraph` parameter of :func:`mindspore.jit` instead.
+            Setting the `fullgraph` parameter to True is equivalent to setting the `jit_syntax_level` parameter to
+            ``STRICT``, and setting the `fullgraph` parameter to False is equivalent to setting the `jit_syntax_level`
+            parameter to ``LAX``.
         jit_config (dict): Set the global jit config for compile. This parameter is deprecated
             and removed in future versions. Please use the related parameter of :func:`mindspore.jit` instead.
         exec_order (str): The sorting method for operator execution. This parameter is deprecated
             and removed in future versions. Please use the related parameter of :func:`mindspore.jit` instead.
         op_timeout (int): Set the maximum duration of executing an operator in seconds. Default ``900`` .
             This parameter will be deprecated and removed in future versions. Please use the
-            api :func:`mindspore.device_context.ascend.op_debug.execute_timeout` instead.
+            API :func:`mindspore.device_context.ascend.op_debug.execute_timeout` instead.
         aoe_tune_mode (str): AOE tuning mode.
             This parameter will be deprecated and removed in future versions. Please use the
-            api :func:`mindspore.device_context.ascend.op_tuning.aoe_tune_mode` instead.
+            API :func:`mindspore.device_context.ascend.op_tuning.aoe_tune_mode` instead.
         aoe_config (dict): AOE-specific parameters. This parameter will be deprecated and removed in future
-            versions. Please use the api :func:`mindspore.device_context.ascend.op_tuning.aoe_job_type` instead.
-        runtime_num_threads(int): The thread pool number of cpu kernel used in runtime. Default ``30`` .
+            versions. Please use the API :func:`mindspore.device_context.ascend.op_tuning.aoe_job_type` instead.
+        runtime_num_threads (int): The thread pool number of cpu kernel used in runtime. Default ``30`` .
             This parameter will be deprecated and removed in future versions. Please use the
-            api :func:`mindspore.device_context.cpu.op_tuning.threads_num` instead.
+            API :func:`mindspore.device_context.cpu.op_tuning.threads_num` instead.
         save_graphs (bool or int): Whether to save intermediate compilation graphs. Default ``0`` .
             This parameter will be deprecated and removed in a future version. Please use the environment variable
             `MS_DEV_SAVE_GRAPHS` instead.
         save_graphs_path (str): Path to save graphs. Default ``"."``.
             This parameter will be deprecated and removed in a future version. Please use the environment variable
             `MS_DEV_SAVE_GRAPHS_PATH` instead.
-        precompile_only (bool): Whether to only precompile the network. Default ``False`` .
-            This parameter will be deprecated and removed in a future version. Please use the environment variable
-            `MS_DEV_PRECOMPILE_ONLY` instead.
         enable_compile_cache (bool): Whether to save or load the compiled cache of the graph.
             Default ``False`` . This is an experimental prototype that is subject to change and/or deletion.
             This parameter will be deprecated and removed in a future version. Please use the environment variable
@@ -1427,22 +1437,22 @@ def set_context(**kwargs):
 
             - precision_mode (str): Mixed precision mode setting. Default ``"force_fp16"`` .
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.ascend.op_precision.precision_mode` instead.
+              API :func:`mindspore.device_context.ascend.op_precision.precision_mode` instead.
             - jit_compile (bool): Whether to select online compilation. This parameter will be deprecated and removed
-              in future versions. Please use the api :func:`mindspore.device_context.ascend.op_tuning.op_compile`
+              in future versions. Please use the API :func:`mindspore.device_context.ascend.op_tuning.op_compile`
               instead.
             - matmul_allow_hf32 (bool): Whether to convert FP32 to HF32 for Matmul operators. Default ``False``.
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.ascend.op_precision.matmul_allow_hf32` instead.
+              API :func:`mindspore.device_context.ascend.op_precision.matmul_allow_hf32` instead.
             - conv_allow_hf32 (bool): Whether to convert FP32 to HF32 for Conv operators. Default ``True``.
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.ascend.op_precision.conv_allow_hf32` instead.
+              API :func:`mindspore.device_context.ascend.op_precision.conv_allow_hf32` instead.
             - op_precision_mode (str): Path to config file of op precision mode.
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.ascend.op_precision.op_precision_mode` instead.
+              API :func:`mindspore.device_context.ascend.op_precision.op_precision_mode` instead.
             - op_debug_option (str): Enable debugging options for Ascend operators.
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.ascend.op_debug.debug_option` instead.
+              API :func:`mindspore.device_context.ascend.op_debug.debug_option` instead.
             - ge_options (dict): Set options for CANN. This parameter will be deprecated and removed in future versions.
               Please use the related parameter of :func:`mindspore.jit` instead.
             - atomic_clean_policy (int): The policy for cleaning memory occupied by atomic operators in the network.
@@ -1450,51 +1460,49 @@ def set_context(**kwargs):
               centrally. This parameter will be deprecated and removed in future versions. Please
               use the related parameter of :func:`mindspore.jit` instead.
             - exception_dump (str): Enable Ascend operator exception dump. Default ``"2"`` . This parameter has been
-              deprecated and removed. Please use the api
+              deprecated and removed. Please use the API
               :func:`mindspore.device_context.ascend.op_debug.aclinit_config` instead.
-            - host_scheduling_max_threshold(int): The max threshold to control whether the dynamic shape process is
+            - host_scheduling_max_threshold (int): The max threshold to control whether the dynamic shape process is
               used when run the static graph. Default ``0`` . This parameter will be deprecated and removed in future
               versions. Please use the related parameter of :func:`mindspore.jit` instead.
-            - parallel_speed_up_json_path(Union[str, None]): The path to the parallel speed up json file.
+            - parallel_speed_up_json_path (Union[str, None]): The path to the parallel speed up json file.
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.parallel.auto_parallel.AutoParallel.transformer_opt` instead.
+              API :func:`mindspore.parallel.auto_parallel.AutoParallel.transformer_opt` instead.
             - hccl_watchdog (bool): Enable a thread to monitor the failure of collective communication.
               Default ``True`` . This parameter will be deprecated and removed in future versions. Please use the
               environment variable `MS_ENABLE_THM="{HCCL_WATCHDOG:1}"` instead.
 
-        gpu_config (dict): Set the parameters specific to gpu hardware platform. It is not set by default.
+        gpu_config (dict): Set the parameters specific to GPU hardware platform. It is not set by default.
 
             - conv_fprop_algo (str): Specifies convolution forward algorithm. Default ``"normal"`` .
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.gpu.op_tuning.conv_fprop_algo` instead.
+              API :func:`mindspore.device_context.gpu.op_tuning.conv_fprop_algo` instead.
             - conv_dgrad_algo (str): Specifies convolution data grad algorithm. Default ``"normal"`` .
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.gpu.op_tuning.conv_dgrad_algo` instead.
+              API :func:`mindspore.device_context.gpu.op_tuning.conv_dgrad_algo` instead.
             - conv_wgrad_algo (str): Specifies convolution filter grad algorithm. Default ``"normal"`` .
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.gpu.op_tuning.conv_wgrad_algo` instead.
+              API :func:`mindspore.device_context.gpu.op_tuning.conv_wgrad_algo` instead.
             - conv_allow_tf32 (bool): Controls to allow Tensor core TF32 computation on CUDNN.
               Default ``True``.
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.gpu.op_precision.conv_allow_tf32` instead.
+              API :func:`mindspore.device_context.gpu.op_precision.conv_allow_tf32` instead.
             - matmul_allow_tf32 (bool): Controls to allow Tensor core TF32 computation on CUBLAS.
               Default ``False``.
               This parameter will be deprecated and removed in future versions. Please use the
-              api :func:`mindspore.device_context.gpu.op_precision.matmul_allow_tf32` instead.
+              API :func:`mindspore.device_context.gpu.op_precision.matmul_allow_tf32` instead.
         print_file_path (str): This parameter will be deprecated and removed in future versions.
         env_config_path (str): This parameter will be deprecated and removed in future versions.
         debug_level (int): This parameter will be deprecated and removed in future versions.
         reserve_class_name_in_scope (bool): This parameter will be deprecated and removed in future versions.
         check_bprop (bool): This parameter will be deprecated and removed in future versions.
-        enable_reduce_precision (bool): This parameter will be deprecated and removed in a future versions.
-        grad_for_scalar (bool): This parameter will be deprecated and removed in future versions.
+        enable_reduce_precision (bool): This parameter will be deprecated and removed in future versions.
         support_binary (bool): Whether to support run .pyc or .so in graph mode. This parameter will be deprecated and
-            removed in a future version. Please use the environment variable `MS_SUPPORT_BINARY` instead.
+            removed in future versions. Please use the environment variable `MS_SUPPORT_BINARY` instead.
 
     Examples:
         >>> import mindspore as ms
         >>> ms.set_context(mode=ms.PYNATIVE_MODE)
-        >>> ms.set_context(precompile_only=True)
         >>> ms.set_context(device_target="Ascend")
         >>> ms.set_context(device_id=0)
         >>> ms.set_context(save_graphs=True, save_graphs_path="./model.ms")
@@ -1509,7 +1517,6 @@ def set_context(**kwargs):
         >>> ms.set_context(print_file_path="print.pb")
         >>> ms.set_context(max_call_depth=80)
         >>> ms.set_context(env_config_path="./env_config.json")
-        >>> ms.set_context(grad_for_scalar=True)
         >>> ms.set_context(enable_compile_cache=True, compile_cache_path="./cache.ms")
         >>> ms.set_context(pynative_synchronize=True)
         >>> ms.set_context(runtime_num_threads=10)
@@ -1598,8 +1605,8 @@ def set_context(**kwargs):
 def get_context(attr_key):
 
     """
-    Get context attribute value according to the input key, this api will be deprecated and removed in future versions,
-    please use :func:`mindspore.get_current_device` instead.
+    Get the context attribute value according to the input key. This API will be deprecated and removed in future
+    versions. Please use :func:`mindspore.get_current_device` instead.
 
     If some attributes are not set, they will be automatically obtained.
 
@@ -1607,10 +1614,11 @@ def get_context(attr_key):
         attr_key (str): The key of the attribute.
 
     Returns:
-        Object, The value of given attribute key.
+        Object, the value of given attribute key.
 
     Raises:
         ValueError: If input key is not an attribute in context.
+
     Examples:
         >>> import mindspore as ms
         >>> ms.get_context("device_target")
@@ -1677,7 +1685,7 @@ class ParallelMode:
 @args_type_check(enable_ps=bool)
 def set_ps_context(**kwargs):
     """
-    Set parameter server training mode context, this api will be deprecated and removed in future versions.
+    Set parameter server training mode context. This API will be deprecated and removed in future versions.
 
     Note:
         Parameter server mode is only supported in graph mode.
@@ -1696,9 +1704,10 @@ def set_ps_context(**kwargs):
 
     Args:
         enable_ps (bool): Whether to enable parameter server training mode.
-                          Only after enable_ps is set True, the environment variables will be effective.
+                          Only after `enable_ps` is set ``True``, the environment variables will be effective.
                           Default: ``False`` .
-        config_file_path (str): Configuration file path used by recovery, parameter server training mode only
+        config_file_path (str): Configuration file path used by recovery,
+                                   parameter server training mode only
                                    supports Server disaster recovery currently. Default: ``''`` .
         enable_ssl (bool): Set PS SSL mode enabled or disabled. Default: ``False``.
                            When set to False, users need to review and confirm the security of network environment
@@ -1707,7 +1716,7 @@ def set_ps_context(**kwargs):
         server_password (str): Password to decrypt the secret key stored in the server certificate. Default: ``''`` .
 
     Raises:
-        ValueError: If input key is not the attribute in parameter server training mode context.
+        ValueError: If input key is not an attribute in parameter server training mode context.
 
     Examples:
         >>> import mindspore as ms
@@ -1718,8 +1727,8 @@ def set_ps_context(**kwargs):
 
 def get_ps_context(attr_key):
     """
-    Get parameter server training mode context attribute value according to the key, this api will be deprecated and
-    removed in future versions.
+    Get the parameter server training mode context attribute value according to the key. This API will be deprecated
+    and removed in future versions.
 
     Args:
         attr_key (str): The key of the attribute:
@@ -1733,10 +1742,10 @@ def get_ps_context(attr_key):
               where the distributed job is located.
 
     Returns:
-        Returns attribute value according to the key.
+        Attribute value according to the key.
 
     Raises:
-        ValueError: If input key is not attribute in auto parallel context.
+        ValueError: If input key is not an attribute in parameter server training mode context.
 
     Examples:
         >>> import mindspore as ms
@@ -1747,10 +1756,10 @@ def get_ps_context(attr_key):
 
 def reset_ps_context():
     """
-    Reset parameter server training mode context attributes to the default values, this api will be deprecated and
+    Reset parameter server training mode context attributes to the default values. This API will be deprecated and
     removed in future versions.
 
-    Meaning of each field and its default value refer to :func:`mindspore.set_ps_context`.
+    For the meaning of each field and its default value, refer to :func:`mindspore.set_ps_context`.
 
     Examples:
         >>> import mindspore as ms

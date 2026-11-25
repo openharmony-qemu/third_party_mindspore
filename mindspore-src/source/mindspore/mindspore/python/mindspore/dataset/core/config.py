@@ -97,8 +97,8 @@ def _init_device_info():
             try:
                 rank_size = int(env_rank_size.strip())
                 rank_id = int(env_rank_id.strip())
-            except ValueError:
-                raise ValueError("rank_size or rank_id is not int.")
+            except ValueError as exc:
+                raise ValueError("rank_size or rank_id is not int.") from exc
         if rank_size > 1:
             if numa_enable:
                 _config.set_numa_enable(True)
@@ -117,7 +117,7 @@ def set_seed(seed):
         and `mindspore.dataset` modules to the specified value at the same time.
 
     Args:
-        seed (int): The desired seed. Must be non-negative.
+        seed (int): The desired seed value. Must be non-negative.
 
     Raises:
         TypeError: If `seed` is not of type int.
@@ -142,7 +142,7 @@ def set_seed(seed):
 
 def get_seed():
     """
-    Get random number seed. If the seed has been set, then will
+    Get random number seed. If the seed has been set, then it will
     return the set value, otherwise it will return the default seed value
     which equals to `std::mt19937::default_seed <http://www.cplusplus.com/reference/random/mt19937/>`_ .
 
@@ -151,7 +151,8 @@ def get_seed():
 
     Examples:
         >>> # Get the global configuration of seed.
-        >>> # If set_seed() is never called before, the default value(std::mt19937::default_seed) will be returned.
+        >>> # If set_seed() has never been called before, the default value(std::mt19937::default_seed) will be
+        >>> # returned.
         >>> import mindspore.dataset as ds
         >>> seed = ds.config.get_seed()
     """
@@ -198,15 +199,15 @@ def set_prefetch_size(size):
 
 def get_prefetch_size():
     """
-    Get the prefetch size as for number of rows.
-    If `set_prefetch_size` is never called before, the default value 16 will be returned.
+    Get the prefetch size as the number of rows.
+    If `set_prefetch_size` has never been called before, the default value ``16`` will be returned.
 
     Returns:
         int, total number of rows to be prefetched.
 
     Examples:
         >>> # Get the global configuration of prefetch size.
-        >>> # If set_prefetch_size() is never called before, the default value(16) will be returned.
+        >>> # If set_prefetch_size() has never been called before, the default value (16) will be returned.
         >>> import mindspore.dataset as ds
         >>> prefetch_size = ds.config.get_prefetch_size()
     """
@@ -216,7 +217,7 @@ def get_prefetch_size():
 def set_num_parallel_workers(num):
     """
     Set a new global configuration default value for the number of parallel workers.
-    This setting will affect the parallelism of all dataset operation.
+    This setting will affect the parallelism of all dataset operations.
 
     Args:
         num (int): Number of parallel workers to be used as a default for each operation.
@@ -241,16 +242,16 @@ def set_num_parallel_workers(num):
 
 def get_num_parallel_workers():
     """
-    Get the global configuration of number of parallel workers.
-    This is the DEFAULT num_parallel_workers value used for each operation.
-    If `set_num_parallel_workers` is never called before, the default value(8) will be returned.
+    Get the global configuration of the number of parallel workers.
+    This is the default num_parallel_workers value used for each operation.
+    If `set_num_parallel_workers` has never been called before, the default value (8) will be returned.
 
     Returns:
         int, number of parallel workers to be used as a default for each operation.
 
     Examples:
         >>> # Get the global configuration of parallel workers.
-        >>> # If set_num_parallel_workers() is never called before, the default value(8) will be returned.
+        >>> # If set_num_parallel_workers() has never been called before, the default value (8) will be returned.
         >>> import mindspore.dataset as ds
         >>> num_parallel_workers = ds.config.get_num_parallel_workers()
     """
@@ -259,7 +260,7 @@ def get_num_parallel_workers():
 
 def set_numa_enable(numa_enable):
     """
-    Set the default state of numa enabled. If `numa_enable` is ``True``, need to
+    Set the default state of numa enabled. If `numa_enable` is ``True``, you need to
     ensure `numa library <http://rpmfind.net/linux/rpm2html/search.php?query=libnuma-devel>`_ is installed.
 
     Args:
@@ -282,7 +283,7 @@ def set_numa_enable(numa_enable):
 def get_numa_enable():
     """
     Get the state of numa to indicate enabled/disabled.
-    This is the numa config used for all processes, it is disabled by default.
+    This is the numa config used for all processes. It is disabled by default.
 
     Returns:
         bool, the default state of numa enabled.
@@ -303,7 +304,7 @@ def set_monitor_sampling_interval(interval):
         interval (int): Interval (in milliseconds) to be used for performance monitor sampling.
 
     Raises:
-        TypeError: If `interval` is not type int.
+        TypeError: If `interval` is not of type int.
         ValueError: If `interval` <= 0 or `interval` > INT32_MAX(2147483647).
 
     Examples:
@@ -321,15 +322,16 @@ def set_monitor_sampling_interval(interval):
 
 def get_monitor_sampling_interval():
     """
-    Get the global configuration of sampling interval of performance monitor.
-    If `set_monitor_sampling_interval` is never called before, the default value(1000) will be returned.
+    Get the global configuration of the sampling interval of the performance monitor.
+    If `set_monitor_sampling_interval` has never been called before, the default value (1000) will be returned.
 
     Returns:
         int, interval (in milliseconds) for performance monitor sampling.
 
     Examples:
         >>> # Get the global configuration of monitor sampling interval.
-        >>> # If set_monitor_sampling_interval() is never called before, the default value(1000) will be returned.
+        >>> # If set_monitor_sampling_interval() has never been called before, the default value (1000) will be
+        >>> # returned.
         >>> import mindspore.dataset as ds
         >>> sampling_interval = ds.config.get_monitor_sampling_interval()
     """
@@ -338,24 +340,24 @@ def get_monitor_sampling_interval():
 
 def set_auto_num_workers(enable):
     """
-    Set num_parallel_workers for each op automatically(This feature is turned off by default).
+    Set num_parallel_workers for each op automatically (This feature is turned off by default).
 
     If turned on, the num_parallel_workers in each op will be adjusted automatically, possibly overwriting the
     num_parallel_workers passed in by user or the default value (if user doesn't pass anything) set by
     :func:`mindspore.dataset.config.set_num_parallel_workers`.
 
-    For now, this function is only optimized for YoloV3 dataset with per_batch_map (running map in batch).
+    For now, this function is only optimized for the YoloV3 dataset with per_batch_map (running map in batch).
     This feature aims to provide a baseline for optimized num_workers assignment for each operation.
-    Operation whose num_parallel_workers is adjusted to a new value will be logged.
+    Operations whose num_parallel_workers is adjusted to a new value will be logged.
 
     Args:
         enable (bool): Whether to enable auto num_workers feature or not.
 
     Raises:
-        TypeError: If `enable` is not of boolean type.
+        TypeError: If `enable` is not of type bool.
 
     Examples:
-        >>> # Enable auto_num_worker feature, this might override the num_parallel_workers passed in by user
+        >>> # Enable auto_num_worker feature. This might override the num_parallel_workers passed in by user
         >>> import mindspore.dataset as ds
         >>> ds.config.set_auto_num_workers(True)
     """
@@ -392,7 +394,7 @@ def _set_auto_workers_config(option):
 
 def get_auto_num_workers():
     """
-    Get the setting (turned on or off) automatic number of workers, it is disabled by default.
+    Get the setting of automatic number of workers (turned on or off). It is disabled by default.
 
     Returns:
         bool, whether auto number worker feature is turned on.
@@ -414,7 +416,7 @@ def set_callback_timeout(timeout):
             in case of a deadlock. The `timeout` must be greater than 0.
 
     Raises:
-        TypeError: If `timeout` is not type int.
+        TypeError: If `timeout` is not of type int.
         ValueError: If `timeout` is not a positive number.
 
     Examples:
@@ -503,7 +505,7 @@ def set_enable_autotune(enable, filepath_prefix=None):
             file is saved.
 
     Raises:
-        TypeError: If `enable` is not of type boolean.
+        TypeError: If `enable` is not of type bool.
         TypeError: If `filepath_prefix` is not of type str.
         RuntimeError: If `filepath_prefix` is an empty string.
         RuntimeError: If `filepath_prefix` is a directory.
@@ -515,10 +517,11 @@ def set_enable_autotune(enable, filepath_prefix=None):
           return a data processing pipeline object of optimal parameters.
         - The parameter tuning process can be viewed by turning on INFO level logging.
 
-    An example of the generated configuration file is as follows, the "remark" field describes whether or not data
-    processing parameter tuning has been performed, the "summary" field briefly shows each operation in the data
-    processing pipeline and its corresponding optimal configuration, and the "tree" field provides complete
-    information about the structure of the data processing pipeline.
+    An example of the generated configuration file is as follows.
+    The "remark" field describes whether or not data processing parameter tuning has been performed.
+    The "summary" field briefly shows each operation
+    in the data processing pipeline and its corresponding optimal configuration.
+    The "tree" field provides complete information about the structure of the data processing pipeline.
 
     .. code-block::
 
@@ -573,7 +576,7 @@ def set_enable_autotune(enable, filepath_prefix=None):
 
 def get_enable_autotune():
     """
-    Get whether AutoTune is currently enabled, it is disabled by default.
+    Get whether AutoTune is currently enabled. It is disabled by default.
 
     Returns:
         bool, whether AutoTune is currently enabled.
@@ -598,7 +601,7 @@ def set_autotune_interval(interval):
 
     Raises:
         TypeError: If `interval` is not of type int.
-        ValueError: If `interval` is not non-negative.
+        ValueError: If `interval` is negative.
 
     Examples:
         >>> # set a new interval for AutoTune
@@ -634,15 +637,24 @@ def get_enable_shared_mem():
     Get the default state of shared mem enabled variable.
 
     Note:
-        `get_enable_shared_mem` is not supported on Windows and MacOS platforms yet.
+        - `get_enable_shared_mem` is not supported on Windows and MacOS platforms yet.
+        - The `get_enable_shared_mem` interface will be deprecated in a future version.
 
     Returns:
-        bool, the state of shared mem enabled variable.
+        bool, whether shared memory is enabled.
 
     Examples:
         >>> # Get the flag of shared memory feature.
         >>> import mindspore.dataset as ds
         >>> shared_mem_flag = ds.config.get_enable_shared_mem()
+    """
+    logger.warning("'get_enable_shared_mem' is deprecated from version 2.8.0 and will be removed in a future version.")
+    return _get_enable_shared_mem()
+
+
+def _get_enable_shared_mem():
+    """
+    Get the default state of shared mem enabled variable.
     """
     # For Windows and MacOS we forbid shared mem function temporarily
     enable_shared_mem = _config.get_enable_shared_mem()
@@ -661,7 +673,8 @@ def set_enable_shared_mem(enable):
     Shared memory is used by default.
 
     Note:
-        Windows and MacOS systems are not supported yet.
+        - Windows and MacOS systems are not supported yet.
+        - The `set_enable_shared_mem` interface will be deprecated in a future version.
 
     Args:
         enable (bool): Whether to use shared memory for interprocess communication.
@@ -674,6 +687,7 @@ def set_enable_shared_mem(enable):
         >>> import mindspore.dataset as ds
         >>> ds.config.set_enable_shared_mem(True)
     """
+    logger.warning("'set_enable_shared_mem' is deprecated from version 2.8.0 and will be removed in a future version.")
     if not isinstance(enable, bool):
         raise TypeError("enable must be of type bool.")
     if enable:
@@ -717,14 +731,14 @@ def set_sending_batches(batch_num):
 
 def set_auto_offload(offload):
     """
-    Set the automatic offload flag of the dataset. If set_auto_offload is True,
+    Set the automatic offload flag of the dataset. If `offload` is True,
     automatically offload as many dataset operations from the CPU to the Device (GPU or Ascend).
 
     Args:
         offload (bool): Whether to use the automatic offload feature.
 
     Raises:
-        TypeError: If offload is not a boolean data type.
+        TypeError: If `offload` is not of type bool.
 
     Examples:
         >>> # Enable automatic offload feature
@@ -763,7 +777,7 @@ def set_enable_watchdog(enable):
         enable (bool): Whether to launch a watchdog Python thread.
 
     Raises:
-        TypeError: If `enable` is not a boolean data type.
+        TypeError: If `enable` is not of type bool.
 
     Examples:
         >>> # Set a new global configuration value for the state of watchdog Python thread as enabled.
@@ -778,10 +792,10 @@ def set_enable_watchdog(enable):
 def get_enable_watchdog():
     """
     Get the state of watchdog Python thread to indicate enabled or disabled state.
-    This is a Python watchdog thread used for all processes, it is enabled by default.
+    This is a Python watchdog thread used for all processes. It is enabled by default.
 
     Returns:
-        bool, the default state of watchdog Python thread enabled.
+        bool, whether the watchdog Python thread is enabled.
 
     Examples:
         >>> # Get the global configuration of watchdog Python thread.
@@ -793,12 +807,13 @@ def get_enable_watchdog():
 
 def set_multiprocessing_timeout_interval(interval):
     """
-    Set the default interval (in seconds) for multiprocessing/multithreading timeout when main process/thread gets
-    data from subprocesses/child threads.
+    In a multi-process/multi-threaded environment, the default interval (in seconds) at which an alert log is printed
+    when the main process/main thread times out while retrieving data.
 
     Args:
-        interval (int): Interval (in seconds) to be used for multiprocessing/multithreading timeout when main
-            process/thread gets data from subprocess/child threads.
+        interval (int): Specifies the interval (in seconds) at which an alert log is printed
+            when the main process or main thread times out while retrieving data
+            in a multi-process or multi-threaded environment.
 
     Raises:
         TypeError: If `interval` is not of type int.
@@ -824,13 +839,13 @@ def get_multiprocessing_timeout_interval():
 
     Returns:
         int, interval (in seconds) for multiprocessing/multithreading timeout when main process/thread gets data from
-        subprocesses/child threads. If `set_multiprocessing_timeout_interval` is never called before,
-        the default value(300) will be returned.
+        subprocesses/child threads. If `set_multiprocessing_timeout_interval` has never been called before,
+        the default value (300) will be returned.
 
     Examples:
         >>> # Get the global configuration of multiprocessing/multithreading timeout when main process/thread gets data
-        >>> # from subprocesses/child threads. If set_multiprocessing_timeout_interval() is never called before, the
-        >>> # default value(300) will be returned.
+        >>> # from subprocesses/child threads. If set_multiprocessing_timeout_interval() has never been called before,
+        >>> # the default value (300) will be returned.
         >>> import mindspore.dataset as ds
         >>> multiprocessing_timeout_interval = ds.config.get_multiprocessing_timeout_interval()
     """
@@ -873,13 +888,13 @@ def get_dynamic_shape():
 def set_fast_recovery(fast_recovery):
     """
     Set whether dataset pipeline should recover in fast mode during failover
-    (In fast mode, random augmentations may not get same results as before the failure occurred).
+    (In fast mode, random augmentations may not get the same results as before the failure occurred).
 
     Args:
         fast_recovery (bool): Whether the dataset pipeline recovers in fast mode.
 
     Raises:
-        TypeError: If `fast_recovery` is not a boolean data type.
+        TypeError: If `fast_recovery` is not of type bool.
 
     Examples:
         >>> import mindspore.dataset as ds
@@ -896,7 +911,7 @@ def get_fast_recovery():
     It is set to True by default.
 
     Returns:
-        bool, whether the dataset recovers fast in failover reset.
+        bool, whether fast recovery mode is enabled for failover reset.
 
     Examples:
         >>> import mindspore.dataset as ds
@@ -913,8 +928,8 @@ def set_debug_mode(debug_mode_flag: bool, debug_hook_list: list = None):
     Note:
         When debug_mode is enabled,
 
-        - If random seed has not been set, will internally set the seed to 1.
-          So that debug mode execution of the dataset pipeline can produce deterministic results.
+        - If random seed has not been set, the system will internally set the seed to 1
+          so that debug mode execution of the dataset pipeline can produce deterministic results.
 
         - The following configuration settings are ignored:
 
@@ -930,14 +945,14 @@ def set_debug_mode(debug_mode_flag: bool, debug_hook_list: list = None):
     Args:
         debug_mode_flag (bool): Whether dataset pipeline debug mode is enabled, which forces the pipeline
             to run synchronously and sequentially.
-        debug_hook_list (list[DebugHook]): a list of debug hook objects to be inserted before and after each
+        debug_hook_list (list[DebugHook], optional): A list of debug hook objects to be inserted before and after each
             transform operation in map operation. Default: ``None``, which means to use basic print hook,
             which prints shape/size/type of each input/output data of each transformation.
 
     Raises:
-        TypeError: If `debug_mode_flag` is not a boolean data type.
-        TypeError: If `debug_hook_list` is not a list type.
-        TypeError: If any item in `debug_hook_list` is not DebugHook type.
+        TypeError: If `debug_mode_flag` is not of type bool.
+        TypeError: If `debug_hook_list` is not of type list.
+        TypeError: If any item in `debug_hook_list` is not of type DebugHook.
 
     Examples:
         >>> import mindspore.dataset as ds
@@ -1019,9 +1034,9 @@ class ErrorSamplesMode(IntEnum):
 
     Possible enumeration values are: ErrorSamplesMode.RETURN, ErrorSamplesMode.REPLACE, ErrorSamplesMode.SKIP.
 
-    - ErrorSamplesMode.RETURN: means erroneous sample results in error raised and returned.
-    - ErrorSamplesMode.REPLACE: means erroneous sample is replaced with an internally determined sample.
-    - ErrorSamplesMode.SKIP: means erroneous sample is skipped.
+    - ErrorSamplesMode.RETURN: means an erroneous sample results in an error being raised and returned.
+    - ErrorSamplesMode.REPLACE: means an erroneous sample is replaced with an internally determined sample.
+    - ErrorSamplesMode.SKIP: means an erroneous sample is skipped.
     """
 
     RETURN = 0
@@ -1051,8 +1066,8 @@ def set_error_samples_mode(error_samples_mode):
     Note:
         - This error samples feature is only applicable to the Map operation in a dataset pipeline.
         - For ``ErrorSamplesMode.REPLACE`` mode, a cache of other samples will be used.
-        - If ``ErrorSamplesMode.SKIP`` mode is used in a distributed setting, beware to manually ensure the
-          number of valid samples are the same for each shard (otherwise one may encounter hangs).
+        - If ``ErrorSamplesMode.SKIP`` mode is used in a distributed setting, make sure to manually ensure the
+          number of valid samples is the same for each shard (otherwise one may encounter hangs).
           One technique is to manually concat a dataset of all valid samples plus a
           take operation for the number of skipped erroneous samples.
 
@@ -1060,11 +1075,11 @@ def set_error_samples_mode(error_samples_mode):
         error_samples_mode (ErrorSamplesMode): The method in which erroneous samples should be processed in a dataset
             pipeline. It can be any of [ErrorSamplesMode.RETURN, ErrorSamplesMode.REPLACE, ErrorSamplesMode.SKIP].
 
-            - ``ErrorSamplesMode.RETURN``: means erroneous sample results in error raised and returned.
+            - ``ErrorSamplesMode.RETURN``: means an erroneous sample results in an error being raised and returned.
 
-            - ``ErrorSamplesMode.REPLACE``: means erroneous sample is replaced with a correct sample.
+            - ``ErrorSamplesMode.REPLACE``: means an erroneous sample is replaced with a correct sample.
 
-            - ``ErrorSamplesMode.SKIP``: means erroneous sample is skipped.
+            - ``ErrorSamplesMode.SKIP``: means an erroneous sample is skipped.
 
     Raises:
         TypeError: If `error_samples_mode` is not of type ErrorSamplesMode.
@@ -1079,15 +1094,15 @@ def set_error_samples_mode(error_samples_mode):
 
 def get_error_samples_mode():
     """
-    Get the current configuration for strategy for processing erroneous samples in a dataset pipeline.
-    If `set_error_samples_mode` is never called before, the default setting is ErrorSamplesMode.RETURN.
+    Get the current strategy for processing erroneous samples in a dataset pipeline.
+    If `set_error_samples_mode` has never called before, the default setting is ErrorSamplesMode.RETURN.
 
     Returns:
-        ErrorSamplesMode, The method in which erroneous samples should be processed in a dataset pipeline.
+        ErrorSamplesMode. The method in which erroneous samples should be processed in a dataset pipeline.
 
-        - ErrorSamplesMode.RETURN: means erroneous sample results in error raised and returned.
-        - ErrorSamplesMode.REPLACE: means erroneous sample is replaced with an internally determined sample.
-        - ErrorSamplesMode.SKIP: means erroneous sample is skipped.
+        - ErrorSamplesMode.RETURN: means an erroneous sample results in an error being raised and returned.
+        - ErrorSamplesMode.REPLACE: means an erroneous sample is replaced with an internally determined sample.
+        - ErrorSamplesMode.SKIP: means an erroneous sample is skipped.
 
     Examples:
         >>> import mindspore.dataset as ds
@@ -1160,7 +1175,7 @@ def set_multiprocessing_start_method(start_method='fork'):
 def get_multiprocessing_start_method():
     """
     Get the global configuration of multiprocessing start method.
-    If `set_multiprocessing_start_method` is never called before, the default start method is ``'fork'`` .
+    If `set_multiprocessing_start_method` has never been called before, the default start method is ``'fork'`` .
 
     Returns:
         str, multiprocessing start method.

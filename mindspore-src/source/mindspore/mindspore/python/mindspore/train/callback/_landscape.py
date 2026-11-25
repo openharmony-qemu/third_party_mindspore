@@ -66,7 +66,6 @@ def nptype_to_prototype(np_value):
         np.uint32: 'DT_UINT32',
         np.uint64: 'DT_UINT64',
         np.float16: 'DT_FLOAT16',
-        np.float_: 'DT_FLOAT64',
         np.float32: 'DT_FLOAT32',
         np.float64: 'DT_FLOAT64',
         None: 'DT_UNDEFINED'
@@ -166,7 +165,7 @@ class Landscape:
 
 class SummaryLandscape:
     """
-    SummaryLandscape can help you to collect loss landscape information.
+    SummaryLandscape can help collect loss landscape information.
     It can create landscape in PCA direction or random direction by calculating loss.
 
     Note:
@@ -186,15 +185,15 @@ class SummaryLandscape:
         ...     # If the device_target is Ascend, set the device_target to "Ascend"
         ...     ms.set_context(mode=ms.GRAPH_MODE, device_target="GPU")
         ...     # Create the dataset taking MNIST as an example. Refer to
-        ...     # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        ...     # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         ...     ds_train = create_dataset()
         ...     # Define the network structure of LeNet5. Refer to
-        ...     # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        ...     # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         ...     network = LeNet5()
         ...     net_loss = nn.SoftmaxCrossEntropyWithLogits(sparse=True, reduction="mean")
         ...     net_opt = nn.Momentum(network.trainable_params(), 0.01, 0.9)
         ...     model = Model(network, net_loss, net_opt, metrics={"Accuracy": Accuracy()})
-        ...     # Simple usage for collect landscape information:
+        ...     # Simple usage for collecting landscape information:
         ...     interval_1 = [1, 2, 3, 4, 5]
         ...     summary_collector = SummaryCollector(summary_dir='./summary/lenet_interval_1',
         ...                                          collect_specified_data={'collect_landscape':{"landscape_size": 4,
@@ -206,16 +205,16 @@ class SummaryLandscape:
         ...                                                                    })
         ...     model.train(1, ds_train, callbacks=[summary_collector], dataset_sink_mode=False)
         ...
-        ...     # Simple usage for visualization landscape:
+        ...     # Simple usage for visualizing landscape:
         ...     def callback_fn():
         ...         # Define the network structure of LeNet5. Refer to
-        ...         # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        ...         # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         ...         network = LeNet5()
         ...         net_loss = nn.SoftmaxCrossEntropyWithLogits(sparse=True, reduction="mean")
         ...         metrics = {"Loss": Loss()}
         ...         model = Model(network, net_loss, metrics=metrics)
         ...         # Create the dataset taking MNIST as an example. Refer to
-        ...         # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        ...         # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         ...         ds_eval = create_dataset()
         ...         return model, network, ds_eval, metrics
         ...
@@ -262,15 +261,15 @@ class SummaryLandscape:
     def gen_landscapes_with_multi_process(self, callback_fn, collect_landscape=None,
                                           device_ids=None, output=None):
         """
-        Use the multi process to generate landscape.
+        Use the multiple processes to generate landscape.
 
         Args:
-            callback_fn (python function): A python function object. User needs to write a function,
-                it has no input, and the return requirements are as follows.
+            callback_fn (python function): A python function object. User needs to write a function.
+                It has no input, and the return requirements are as follows.
 
                 - mindspore.train.Model: User's model object.
                 - mindspore.nn.Cell: User's network object.
-                - mindspore.dataset: User's dataset object for create loss landscape.
+                - mindspore.dataset: User's dataset object for creating loss landscape.
                 - mindspore.train.Metrics: User's metrics object.
             collect_landscape (Union[dict, None]): The meaning of the parameters
                 when creating loss landscape is consistent with the fields
@@ -292,7 +291,7 @@ class SummaryLandscape:
                   in which the loss landscape. For example: If the user wants to
                   create loss landscape of two training processes, they are 1-5 epoch
                   and 6-10 epoch respectively. They can set [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]].
-                  Note: Each interval have at least three epochs.
+                  Note: Each interval has at least three epochs.
             device_ids (List(int)): Specifies which devices are used to create loss landscape.
                 For example: [0, 1] refers to creating loss landscape with device 0 and device 1.
                 Default: ``None`` .
@@ -320,7 +319,7 @@ class SummaryLandscape:
                 summary_record.close()
                 raise FileNotFoundError(f'For "{self.__class__.__name__}", '
                                         f'train_metadata.json file path of {json_path} not exists.')
-            with open(json_path, 'r') as file:
+            with open(json_path, 'r', encoding='utf-8') as file:
                 data = json.load(file)
             for key, value in collect_landscape.items():
                 if key in data.keys():
@@ -329,7 +328,7 @@ class SummaryLandscape:
             if "intervals" in collect_landscape.keys():
                 self._create_epoch_group(collect_landscape.get("intervals"))
                 data["epoch_group"] = self._epoch_group
-            with open(json_path, 'w') as file:
+            with open(json_path, 'w', encoding='utf-8') as file:
                 json.dump(data, file)
             os.chmod(json_path, stat.S_IRUSR)
 
@@ -347,13 +346,16 @@ class SummaryLandscape:
             raise FileNotFoundError(f'For "{self.__class__.__name__}", train_metadata.json file does not exist '
                                     f'under the path, please use summary_collector to collect information to '
                                     f'create the json file')
-        with open(os.path.join(self._ckpt_dir, 'train_metadata.json'), 'r') as file:
+        with open(os.path.join(self._ckpt_dir, 'train_metadata.json'), 'r', encoding='utf-8') as file:
             data = json.load(file)
         self._check_json_file_data(data)
 
         self._epoch_group = data['epoch_group']
         self._model_params_file_map = data['model_params_file_map']
-        kwargs = dict(proz=0.2, landscape_size=data['landscape_size'], device_ids=device_ids, callback_fn=callback_fn)
+        kwargs = {"proz": 0.2,
+                "landscape_size": data['landscape_size'],
+                "device_ids": device_ids,
+                "callback_fn": callback_fn}
 
         start = time.time()
         kwargs['executor'] = executor
@@ -420,7 +422,7 @@ class SummaryLandscape:
             param_matrixs.append(parlis)
         param_matrixs = np.vstack(param_matrixs)
         param_matrixs = param_matrixs[:-1] - param_matrixs[-1]
-        # Only 2 are needed, as we have to reduce high dimensions into 2D.And we reserve one for loss value.
+        # Only 2 are needed, as we have to reduce high dimensions into 2D. And we reserve one for loss value.
         pca = _PCA(n_comps=2)
         principal_components = pca.compute(param_matrixs.T)
         v_ori, w_ori = np.array(principal_components[:, 0]), np.array(principal_components[:, -1])
@@ -455,7 +457,7 @@ class SummaryLandscape:
                              max(coefs_y[0]) + proz * (max(coefs_y[0]) - min(coefs_y[0])), landscape_size)
         x_points, y_points = np.meshgrid(x_axis, y_axis)
 
-        test_final_params = dict()
+        test_final_params = {}
         for param in final_params:
             test_final_params[param.name] = param.data.asnumpy()
 
@@ -507,7 +509,7 @@ class SummaryLandscape:
                            v_ndarray, w_ndarray, x_points, y_points, coefs=None):
         """Compute loss wrapper."""
         model, network, valid_dataset, metrics = callback_fn()
-        with open(os.path.join(self._ckpt_dir, 'train_metadata.json'), 'r') as file:
+        with open(os.path.join(self._ckpt_dir, 'train_metadata.json'), 'r', encoding='utf-8') as file:
             data = json.load(file)
         self._check_json_file_data(data)
         num_samples = data['num_samples']
@@ -527,13 +529,13 @@ class SummaryLandscape:
                 print("Drawing landscape path total progress is %s/%s, landscape path loss is %s."
                       % (i+1, len(coefs), loss_data[0]))
         # Start to calc loss landscape
-        z_points = list()
+        z_points = []
 
         # Compute loss landscape
-        for i, _ in enumerate(y_points):
+        for i, y_point in enumerate(y_points):
             print("Drawing landscape total progress: %s/%s." % (i+1, len(y_points)))
             vals = self._cont_loss(valid_dataset, network, model, metrics, final_params,
-                                   final_params_numpy, x_points[i], y_points[i][0],
+                                   final_params_numpy, x_points[i], y_point[0],
                                    v_ndarray, w_ndarray)
             z_points.append(vals)
 
@@ -558,7 +560,7 @@ class SummaryLandscape:
         x_axis = np.linspace(-proz * boundaries_x, proz * boundaries_x, landscape_size)
         y_axis = np.linspace(-proz * boundaries_y, proz * boundaries_y, landscape_size)
         x_points, y_points = np.meshgrid(x_axis, y_axis)
-        test_final_params = dict()
+        test_final_params = {}
         for param in final_params:
             test_final_params[param.name] = param.data.asnumpy()
         if executor is not None:
@@ -607,7 +609,7 @@ class SummaryLandscape:
     @staticmethod
     def _reshape_vector(vector, parameters):
         """Reshape vector into model shape."""
-        ndarray = list()
+        ndarray = []
         index = 0
         for param in parameters:
             data = param.data.asnumpy()
@@ -622,8 +624,8 @@ class SummaryLandscape:
 
     @staticmethod
     def _reshape_random_vector(vector, params_numpy):
-        """ Reshape random vector into model shape."""
-        ndarray = list()
+        """Reshape random vector into model shape."""
+        ndarray = []
         index = 0
         for param in params_numpy:
             len_p = np.size(param)
@@ -669,9 +671,9 @@ class SummaryLandscape:
         matris = matris.T
 
         pas = self._flat_ndarray(final_param_ndarray)
-        coefs = list()
+        coefs = []
         for parameters in parameter_group:
-            testi = list()
+            testi = []
             for param in parameters:
                 # Here as MindSpore ckpt has hyperparameters,
                 # we should skip them to make sure PCA calculation is correct
@@ -693,13 +695,13 @@ class SummaryLandscape:
         Changes the internal state of model. Executes model.
         """
         logger.info("start to cont loss")
-        vals = list()
+        vals = []
 
         al_item = 0
         for i, _ in enumerate(alph):
             # calculate new parameters for model
 
-            parameters_dict = dict()
+            parameters_dict = {}
             for j, param in enumerate(parameters):
                 parameters_dict[param.name] = self._change_parameter(j, param, final_params_numpy,
                                                                      alph[al_item], beta,
@@ -761,7 +763,7 @@ class SummaryLandscape:
 
     def _get_metrics(self):
         """Get metrics local values."""
-        metrics = dict()
+        metrics = {}
         for key, value in self._metric_fns.items():
             metrics[key] = value.eval()
         return metrics

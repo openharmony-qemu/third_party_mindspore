@@ -15,18 +15,24 @@
  */
 
 #include "kernel/ascend/aclnn/pyboost_impl/customize/non_zero.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 #include "kernel/ascend/aclnn/pyboost_impl/aclnn_utils.h"
 #include "plugin/ascend/res_manager/stream_manager/ascend_stream_manager.h"
-#include "mindspore/ccsrc/pyboost/customize/op_common.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
-#include "mindspore/ccsrc/pyboost/op_runner.h"
-#include "runtime/pipeline/pipeline.h"
+#include "include/pynative/utils/pyboost/customize/op_common.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/op_runner.h"
+#include "include/runtime/pipeline/pipeline.h"
+#include "include/pynative/utils/runtime/op_runner.h"
+#include "utils/current_state.h"
+#include "primitive/auto_generate/gen_ops_primitive_n.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
-tensor::TensorPtr NonZeroAscendCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &input_tensor) {
+tensor::TensorPtr NonZeroAscendCustomize(const tensor::TensorPtr &input_tensor) {
+  auto op =
+    std::make_shared<OpRunner>(prim::kPrimNonZero, runtime::OpRunner::GetDeviceContext(device::DeviceType::kAscend));
+  op->set_stream_id(CurrentStream::id());
   MS_LOG(DEBUG) << "NonZero Ascend start";
   OpRunner::InferOpOutput(op, input_tensor);
 

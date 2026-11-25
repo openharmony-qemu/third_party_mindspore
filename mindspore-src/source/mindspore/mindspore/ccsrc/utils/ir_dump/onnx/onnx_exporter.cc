@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2024 Huawei Technologies Co., Ltd
+ * Copyright 2020-2025 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include "include/utils/ir_dump/onnx/onnx_exporter.h"
+
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -24,36 +26,37 @@
 #include "ir/func_graph.h"
 #include "ir/tensor.h"
 #include "ir/graph_utils.h"
-#include "mindspore/ops/op_def/array_ops.h"
-#include "mindspore/ops/op_def/comparison_ops.h"
-#include "mindspore/ops/op_def/conv_pool_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/image_ops.h"
-#include "mindspore/ops/op_def/math_ops.h"
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/nn_optimizer_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
+#include "primitive/array_ops.h"
+#include "primitive/comparison_ops.h"
+#include "primitive/conv_pool_ops.h"
+#include "primitive/framework_ops.h"
+#include "primitive/image_ops.h"
+#include "primitive/math_ops.h"
+#include "primitive/nn_ops.h"
+#include "primitive/nn_optimizer_ops.h"
+#include "primitive/sequence_ops.h"
 #include "proto/onnx.pb.h"
 #include "utils/check_convert_utils.h"
 #include "utils/hash_map.h"
 #include "utils/ms_context.h"
+#include "utils/convert_utils.h"
 #include "ops_utils/op_utils.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_e.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_f.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_n.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_o.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_u.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_e.h"
+#include "primitive/auto_generate/gen_ops_primitive_f.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_n.h"
+#include "primitive/auto_generate/gen_ops_primitive_o.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_u.h"
 
 namespace mindspore {
 const int ONNX_VERSION = 11;
@@ -155,6 +158,7 @@ void SetAttrValueToProto(const ValuePtr &value, onnx::AttributeProto_AttributeTy
 template <size_t beg_idx = 0>
 void SetAttrTupleValueToProto(const ValuePtr &value, onnx::AttributeProto_AttributeType attr_type,
                               onnx::AttributeProto *const attr_proto, const PrimitivePtr &) {
+  MS_EXCEPTION_IF_NULL(value);
   auto tuple_ptr = dyn_cast<ValueTuple>(value);
   if (tuple_ptr == nullptr) {
     MS_LOG(EXCEPTION) << "Cast value from type " << value->type_name() << " to ValueTuple failed.";
@@ -953,6 +957,13 @@ class OpNameInfo {
     return *this;
   }
 
+  const std::vector<std::vector<int>> &dtype_groups() const { return dtype_groups_; }
+
+  OpNameInfo &DtypeGroup(const std::vector<std::vector<int>> &dtype_groups) {
+    dtype_groups_ = dtype_groups;
+    return *this;
+  }
+
   int num_outputs() const { return num_outputs_; }
 
   OpNameInfo &set_num_outputs(int n) {
@@ -966,6 +977,7 @@ class OpNameInfo {
   std::vector<OpAttrInfo> op_attrs_;            // operator attributes map info
   std::vector<InputConversion> input_casts_;    // if input input_index has type input_type, cast it to target_type
   std::vector<OutputConversion> output_casts_;  // cast output output_index to fixed type or input type
+  std::vector<std::vector<int>> dtype_groups_;  // type promote for inputs
   int num_outputs_ = 1;
 };
 
@@ -981,14 +993,15 @@ OPERATOR_ONNX_CONVERT_DEFINE(Mod, Mod,
                                                }))
 
 OPERATOR_ONNX_CONVERT_DEFINE(Add, Add, OpNameInfo())
-OPERATOR_ONNX_CONVERT_DEFINE(Mul, Mul, OpNameInfo())
+OPERATOR_ONNX_CONVERT_DEFINE(Mul, Mul, OpNameInfo().DtypeGroup({{kZeroNum, kOneNum}}))
 OPERATOR_ONNX_CONVERT_DEFINE(Pow, Pow, OpNameInfo())
 
 OPERATOR_ONNX_CONVERT_DEFINE(ReLU, Relu, OpNameInfo())
 OPERATOR_ONNX_CONVERT_DEFINE(Sigmoid, Sigmoid, OpNameInfo())
 OPERATOR_ONNX_CONVERT_DEFINE(Sin, Sin, OpNameInfo())
 OPERATOR_ONNX_CONVERT_DEFINE(Round, Round, OpNameInfo())
-OPERATOR_ONNX_CONVERT_DEFINE(Div, Div, OpNameInfo())
+OPERATOR_ONNX_CONVERT_DEFINE(Div, Div, OpNameInfo().DtypeGroup({{kZeroNum, kOneNum}}))
+OPERATOR_ONNX_CONVERT_DEFINE(Divs, Div, OpNameInfo().DtypeGroup({{kZeroNum, kOneNum}}))
 
 OPERATOR_ONNX_CONVERT_DEFINE(Flatten, Flatten, OpNameInfo())
 
@@ -1111,6 +1124,7 @@ OPERATOR_ONNX_CONVERT_DEFINE(LogSoftmax, LogSoftmax,
 OPERATOR_ONNX_CONVERT_DEFINE(Softsign, Softsign, OpNameInfo())
 OPERATOR_ONNX_CONVERT_DEFINE(Sqrt, Sqrt, OpNameInfo())
 OPERATOR_ONNX_CONVERT_DEFINE(Equal, Equal, OpNameInfo())
+OPERATOR_ONNX_CONVERT_DEFINE(EqScalar, Equal, OpNameInfo().DtypeGroup({{kZeroNum, kOneNum}}))
 OPERATOR_ONNX_CONVERT_DEFINE(Floor, Floor, OpNameInfo())
 OPERATOR_ONNX_CONVERT_DEFINE(ACos, Acos, OpNameInfo())
 
@@ -1130,6 +1144,7 @@ OPERATOR_ONNX_CONVERT_DEFINE(ReverseSequence, ReverseSequence,
                                      SetAttrValueToProto<Int64Imm>)
                                .CastInput(1, onnx::TensorProto_DataType_INT32, onnx::TensorProto_DataType_INT64))
 OPERATOR_ONNX_CONVERT_DEFINE(Less, Less, OpNameInfo())
+OPERATOR_ONNX_CONVERT_DEFINE(LessScalar, Less, OpNameInfo().DtypeGroup({{kZeroNum, kOneNum}}))
 OPERATOR_ONNX_CONVERT_DEFINE(TensorScatterUpdate, ScatterND,
                              OpNameInfo().CastInput(1, onnx::TensorProto_DataType_INT32,
                                                     onnx::TensorProto_DataType_INT64))
@@ -1175,6 +1190,7 @@ void RegisterOpConverters(const std::function<void(OpNameInfo &&)> &fn) {
   fn(OP_CONVERT_FUNCTION_NAME(Softsign)());
   fn(OP_CONVERT_FUNCTION_NAME(Sqrt)());
   fn(OP_CONVERT_FUNCTION_NAME(Equal)());
+  fn(OP_CONVERT_FUNCTION_NAME(EqScalar)());
   fn(OP_CONVERT_FUNCTION_NAME(Floor)());
   fn(OP_CONVERT_FUNCTION_NAME(ACos)());
 
@@ -1182,6 +1198,7 @@ void RegisterOpConverters(const std::function<void(OpNameInfo &&)> &fn) {
   fn(OP_CONVERT_FUNCTION_NAME(Select)());
   fn(OP_CONVERT_FUNCTION_NAME(Log)());
   fn(OP_CONVERT_FUNCTION_NAME(Less)());
+  fn(OP_CONVERT_FUNCTION_NAME(LessScalar)());
   fn(OP_CONVERT_FUNCTION_NAME(Greater)());
   fn(OP_CONVERT_FUNCTION_NAME(LogicalAnd)());
   fn(OP_CONVERT_FUNCTION_NAME(LogicalOr)());
@@ -1193,6 +1210,7 @@ void RegisterOpConverters(const std::function<void(OpNameInfo &&)> &fn) {
   fn(OP_CONVERT_FUNCTION_NAME(Atan2)());
   fn(OP_CONVERT_FUNCTION_NAME(Round)());
   fn(OP_CONVERT_FUNCTION_NAME(Div)());
+  fn(OP_CONVERT_FUNCTION_NAME(Divs)());
 }
 
 class OpConvertRegistry {
@@ -1250,6 +1268,10 @@ class OnnxExporter {
   std::string ExportPrimitive(const FuncGraphPtr &func_graph, std::map<AnfNodePtr, std::string> *node_map_ptr,
                               const PrimitivePtr &prim, const std::vector<AnfNodePtr> &inputs,
                               onnx::GraphProto *graph_proto);
+
+  void PromoteType(const OpNameInfo &op_convert_info, const std::vector<AnfNodePtr> &inputs,
+                   const std::string &node_name, onnx::GraphProto *const graph_proto,
+                   std::vector<std::string> *input_list);
 
   static onnx::TensorProto_DataType GetOnnxDataType(TypeId type_id);
   static onnx::TensorProto_DataType GetOutputType(const AnfNodePtr &node, int64_t output_index = -1);
@@ -5232,8 +5254,9 @@ void OnnxExporter::ExportPrimTensorCopySlices(const FuncGraphPtr &, const CNodeP
                        std::back_inserter(end_inclusive), [](auto x) { return x - 1; });
   int64_t flat_end_index = RavelIndex(end_inclusive, x_shape) + 1;
 
-  int64_t x_size = std::accumulate(x_shape.begin(), x_shape.end(), 1, std::multiplies<int64_t>());
-  int64_t value_size = std::accumulate(value_shape.begin(), value_shape.end(), 1, std::multiplies<int64_t>());
+  int64_t x_size = std::accumulate(x_shape.begin(), x_shape.end(), static_cast<int64_t>(1), std::multiplies<int64_t>());
+  int64_t value_size =
+    std::accumulate(value_shape.begin(), value_shape.end(), static_cast<int64_t>(1), std::multiplies<int64_t>());
   MS_EXCEPTION_IF_CHECK_FAIL(value_size == flat_end_index - flat_begin_index, "Cannot copy 'value' to target slice");
 
   auto flat_x_name = node_name + "_flat_x";
@@ -5788,6 +5811,37 @@ void OnnxExporter::AddOutputWithCast(onnx::NodeProto *node_proto, const std::str
   }
 }
 
+void OnnxExporter::PromoteType(const OpNameInfo &op_convert_info, const std::vector<AnfNodePtr> &inputs,
+                               const std::string &node_name, onnx::GraphProto *const graph_proto,
+                               std::vector<std::string> *input_list) {
+  for (const auto &dtype_group : op_convert_info.dtype_groups()) {
+    std::vector<TypeId> type_id_group;
+    std::transform(dtype_group.begin(), dtype_group.end(), std::back_inserter(type_id_group), [&inputs](int index) {
+      auto dtype = inputs[index]->Type();
+      MS_EXCEPTION_IF_NULL(dtype);
+      if (dtype->isa<TensorType>()) {
+        auto tensor_type = dyn_cast<TensorType>(dtype);
+        return tensor_type->element()->type_id();
+      }
+      return dtype->type_id();
+    });
+    TypeId promote_type_id = type_id_group[kZeroNum];
+    for (size_t i = 1; i < type_id_group.size(); ++i) {
+      promote_type_id = ConvertTypeForTensorsOrScalars(type_id_group[i], promote_type_id);
+    }
+    MS_LOG(DEBUG) << "Type promote for " << node_name << " with type_id: " << TypeIdToString(promote_type_id);
+    auto promote_type = GetOnnxDataType(promote_type_id);
+    for (const auto &index : dtype_group) {
+      auto current_type_id = type_id_group[index];
+      if (current_type_id != promote_type_id) {
+        auto promote_input_name = node_name + "_promote_type_" + std::to_string(index);
+        AddCastOp(input_list->at(index), promote_input_name, promote_type, graph_proto);
+        input_list->at(index) = promote_input_name;
+      }
+    }
+  }
+}
+
 std::string OnnxExporter::ExportPrimitive(const FuncGraphPtr &, std::map<AnfNodePtr, std::string> *node_map_ptr,
                                           const PrimitivePtr &prim, const std::vector<AnfNodePtr> &inputs,
                                           onnx::GraphProto *const graph_proto) {
@@ -5810,6 +5864,10 @@ std::string OnnxExporter::ExportPrimitive(const FuncGraphPtr &, std::map<AnfNode
 
   std::vector<onnx::TensorProto_DataType> output_cast_types(op_convert_info.num_outputs(),
                                                             onnx::TensorProto_DataType_UNDEFINED);
+
+  // Do type promotion.
+  PromoteType(op_convert_info, inputs, node_name, graph_proto, &input_list);
+
   // Cast inputs if needed
   for (const auto &rule : op_convert_info.input_casts()) {
     auto original_type = GetOutputType(inputs[static_cast<size_t>(rule.input_index)]);
@@ -6477,6 +6535,18 @@ void OnnxExporter::SetTensorData(const ValuePtr &value, onnx::TensorProto *tenso
     auto attr_value = dyn_cast<Int64Imm>(value)->value();
     tensor_proto->set_data_type(onnx::TensorProto_DataType_INT64);
     tensor_proto->add_int64_data(attr_value);
+  } else if (value->isa<FP32Imm>()) {
+    auto attr_value = dyn_cast<FP32Imm>(value)->value();
+    tensor_proto->set_data_type(onnx::TensorProto_DataType_FLOAT);
+    tensor_proto->add_float_data(attr_value);
+  } else if (value->isa<FP64Imm>()) {
+    auto attr_value = dyn_cast<FP64Imm>(value)->value();
+    tensor_proto->set_data_type(onnx::TensorProto_DataType_DOUBLE);
+    tensor_proto->add_double_data(attr_value);
+  } else if (value->isa<BoolImm>()) {
+    auto attr_value = dyn_cast<BoolImm>(value)->value();
+    tensor_proto->set_data_type(onnx::TensorProto_DataType_BOOL);
+    tensor_proto->add_int32_data(attr_value);
   } else if (value->isa<tensor::Tensor>()) {
     auto data = dyn_cast<tensor::Tensor>(value)->cpu();
     if (extra_save_params) {
@@ -6507,11 +6577,11 @@ void OnnxExporter::SetTensorData(const ValuePtr &value, onnx::TensorProto *tenso
   }
 }
 
-std::string GetOnnxProtoString(const FuncGraphPtr &func_graph, const std::vector<std::string> &input_names = {},
-                               const std::vector<std::string> &outputs_names = {}, const int &opset_version = 11,
-                               const bool &export_params = true, const bool &keep_initializers_as_inputs = false,
-                               const std::map<std::string, std::map<int, std::string>> &dynamic_axes = {},
-                               const bool &extra_save_params = false, const std::string &save_file_dir = "") {
+std::string GetOnnxProtoString(const FuncGraphPtr &func_graph, const std::vector<std::string> &input_names,
+                               const std::vector<std::string> &outputs_names, int opset_version, bool export_params,
+                               bool keep_initializers_as_inputs,
+                               const std::map<std::string, std::map<int, std::string>> &dynamic_axes,
+                               bool extra_save_params, const std::string &save_file_dir) {
   OnnxExporter exporter;
   exporter.SetRenameInputNames(input_names);
   exporter.SetRenameOutputNames(outputs_names);

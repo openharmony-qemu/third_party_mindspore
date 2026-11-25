@@ -16,7 +16,7 @@
 
 #include "infer/ops_func_impl/reduce_arithmetic.h"
 #include "ops/ops_func_impl/simple_infer.h"
-#include "mindspore/ops/op_def/op_name.h"
+#include "primitive/op_name.h"
 #include "mindspore/ops/ops_utils/op_utils.h"
 #include "utils/check_convert_utils.h"
 #include "utils/log_adapter.h"
@@ -156,6 +156,14 @@ ShapeArray NormInferShape(const PrimitivePtr &primitive, const InferInfoPtrList 
 }
 
 BaseShapePtr ReduceExtandInferShape(const PrimitivePtr &primitive, const std::vector<AbstractBasePtr> &input_args) {
+  if (input_args.size() < kReduceInputAtLeastLen) {
+    MS_LOG(EXCEPTION) << "For " << primitive->name() << ", the input length should be at least "
+                      << kReduceInputAtLeastLen << " but got " << input_args.size();
+  }
+  for (size_t i = 0; i < kReduceInputAtLeastLen; ++i) {
+    MS_EXCEPTION_IF_NULL(input_args[i]);
+  }
+
   auto keep_dims_value = input_args[kInputIndex2]->GetValue();
   auto keep_dims_opt = GetScalarValue<bool>(keep_dims_value);
   if (MS_UNLIKELY(!keep_dims_opt.has_value())) {

@@ -30,14 +30,15 @@ class BackupAndRestore(Callback):
     Callback to back up and restore the parameters during training.
 
     Note:
-        This function can only use in training.
+        This function can only be used in training.
 
     Args:
         backup_dir (str): Path to store and load the checkpoint file.
-        save_freq (Union["epoch", int]): When set to ``"epoch"`` the callback saves the checkpoint at the end of
+        save_freq (Union["epoch", int], optional): When set to ``"epoch"``,
+                                        the callback saves the checkpoint at the end of
                                         each epoch. When set to an integer, the callback saves the checkpoint
                                         every `save_freq` epoch. Default: ``"epoch"`` .
-        delete_checkpoint (bool): If `delete_checkpoint=True`, the checkpoint will be deleted after
+        delete_checkpoint (bool, optional): If `delete_checkpoint=True`, the checkpoint will be deleted after
                                         training is finished. Default: ``True`` .
 
     Raises:
@@ -50,19 +51,19 @@ class BackupAndRestore(Callback):
         >>> from mindspore.train import Model, BackupAndRestore, RunContext
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> loss = nn.SoftmaxCrossEntropyWithLogits(sparse=True, reduction='mean')
         >>> optim = nn.Momentum(net.trainable_params(), 0.01, 0.9)
         >>> model = Model(net, loss_fn=loss, optimizer=optim)
         >>> # Create the dataset taking MNIST as an example. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         >>> dataset = create_dataset()
         >>> backup_ckpt = BackupAndRestore("backup")
         >>> model.train(10, dataset, callbacks=backup_ckpt)
     """
     def __init__(self, backup_dir, save_freq="epoch", delete_checkpoint=True):
-        super(BackupAndRestore, self).__init__()
+        super().__init__()
         ckpt_dir = _make_directory(backup_dir)
         self.backup_file = os.path.join(ckpt_dir, 'backup.ckpt')
         if save_freq != "epoch":
@@ -102,7 +103,7 @@ class BackupAndRestore(Callback):
 
     def on_train_end(self, run_context):
         """
-        Deleted checkpoint file at the end of train.
+        Delete checkpoint file at the end of train.
 
         Args:
             run_context (RunContext): Context of the process running. For more details,

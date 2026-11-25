@@ -15,13 +15,14 @@
  */
 
 #include "pynative/forward/pyboost/comm_handle_py.h"
-#include "runtime/pynative/op_executor.h"
-#include "runtime/pynative/task/device_task.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include <sstream>
+#include "include/pynative/utils/runtime/task/device_task.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 #include "utils/ms_context.h"
-#include "include/common/pybind_api/api_register.h"
-#include "pynative/forward/pyboost/forward_task.h"
-#include "pynative/utils/pynative_utils.h"
+#include "include/pynative/forward/pyboost/forward_task.h"
+#include "include/pynative/utils/pynative_utils.h"
+#include "pybind_api/runtime/runtime_api.h"
+#include "utils/current_state.h"
 
 namespace mindspore {
 namespace hal {
@@ -34,7 +35,7 @@ void CommHandlePy::Wait() {
   }
 
   MS_EXCEPTION_IF_NULL(device_ctx_);
-  auto cur_stream_id = device_ctx_->device_res_manager_->GetCurrentStreamId();
+  auto cur_stream_id = CurrentStream::id();
   auto ret = wait_streams_.insert(cur_stream_id);
   if (!ret.second) {
     MS_LOG(INFO) << "Event already wait on stream " << cur_stream_id << ". Skip wait.";
@@ -42,15 +43,25 @@ void CommHandlePy::Wait() {
   }
 
   // Wait event async.
-  pynative::DispatchOp(
-    std::make_shared<pynative::PassthroughFrontendTask>([comm_handle = comm_handle_]() { WaitTaskFunc(comm_handle); }));
+  pynative::DispatchOp(std::make_shared<pynative::PassthroughFrontendTask>(
+    [comm_handle = comm_handle_, cur_stream_id]() { WaitTaskFunc(comm_handle, cur_stream_id); }));
   MS_LOG(DEBUG) << "release handle after wait";
+}
+
+std::string CommHandlePy::GetCommHandlePtrStr() const {
+  if (comm_handle_ == nullptr) {
+    return "nullptr";
+  }
+  std::ostringstream oss;
+  oss << comm_handle_.get();
+  return oss.str();
 }
 
 void RegCommHandle(py::module *m) {
   (void)py::class_<CommHandlePy, std::shared_ptr<CommHandlePy>>(*m, "CommHandle")
     .def(py::init<>())
-    .def("wait", &CommHandlePy::Wait);
+    .def("wait", &CommHandlePy::Wait)
+    .def("get_comm_handle_ptr_str", &CommHandlePy::GetCommHandlePtrStr);
 }
 }  // namespace hal
 }  // namespace mindspore

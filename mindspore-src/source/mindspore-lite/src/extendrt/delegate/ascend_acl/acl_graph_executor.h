@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Huawei Technologies Co., Ltd
+ * Copyright 2024-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,42 +28,44 @@
 #include "common/config_infos.h"
 #include "src/common/common.h"
 #include "extendrt/delegate/ascend_acl/model_infer.h"
+#include "mindspore/mindspore/core/include/ir/primitive.h"
+#include "mindspore/mindspore/core/include/ir/anf.h"
 
 namespace mindspore {
 class AclGraphExecutor : public LiteGraphExecutor {
  public:
-  AclGraphExecutor(const std::shared_ptr<mindspore::Context> &context, const ConfigInfos &config_info) {
-    context_ = context;
-    config_info_ = config_info;
-  }
+  AclGraphExecutor(const std::shared_ptr<mindspore::Context> &context, const ConfigInfos &config_info);
+
   ~AclGraphExecutor();
 
-  bool CompileGraph(const FuncGraphPtr &graph, const std::map<string, string> &compile_options,
-                    uint32_t *graph_id) override;
-  bool CompileGraph(const void *model_data, size_t data_size, const std::map<string, string> &compile_options,
-                    uint32_t *graph_id) override;
-  bool RunGraph(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
-                std::vector<mindspore::MSTensor> *outputs, const std::map<string, string> &compile_options) override;
+  Status CompileGraph(const FuncGraphPtr &graph, const std::map<std::string, std::string> &compile_options,
+                      uint32_t *graph_id) override;
+  Status CompileGraph(const void *model_data, size_t data_size,
+                      const std::map<std::string, std::string> &compile_options, uint32_t *graph_id) override;
+  Status RunGraph(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
+                  std::vector<mindspore::MSTensor> *outputs,
+                  const std::map<std::string, std::string> &compile_options) override;
 
-  bool Resize(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
-              const std::vector<ShapeVector> &dims) override;
+  Status Resize(uint32_t graph_id, const std::vector<mindspore::MSTensor> &inputs,
+                const std::vector<ShapeVector> &dims) override;
 
   std::vector<mindspore::MSTensor> GetInputInfos(uint32_t graph_id) override;
 
   std::vector<mindspore::MSTensor> GetOutputInfos(uint32_t graph_id) override;
 
-  const std::vector<TypeId> GetOutputDataType() { return model_infer_->GetOutputDataType(); }
+  const std::vector<TypeId> GetOutputDataType() override { return model_infer_->GetOutputDataType(); }
 
-  bool UpdateWeights(const std::vector<std::vector<MSTensor>> &inputs);
+  bool UpdateWeights(const std::vector<std::vector<MSTensor>> &inputs) override;
 
-  Status Init();
   std::string GetConfigOption(const std::string &section_name, const std::string &option_name);
 
  private:
   Status BuildCustomAscendKernel(const CNodePtr &cnode);
   void GetShareMemInfos(std::shared_ptr<AclModelOptions> acl_options_ptr);
+  Status GetExecConfig(const std::shared_ptr<AclModelOptions> &acl_options_ptr);
   std::shared_ptr<AclModelOptions> GenAclOptions();
-  bool GetDeviceID(int32_t *device_id);
+  Status CreateAndInitModelInfer(const std::shared_ptr<AclModelOptions> &acl_options, const void *data, size_t size);
+  int32_t GetDeviceID();
   Status GetOutputTensors(const std::vector<std::string> &output_names, std::vector<MSTensor> *output_tensors);
   std::shared_ptr<mindspore::Context> context_ = nullptr;
   ConfigInfos config_info_;
@@ -73,6 +75,8 @@ class AclGraphExecutor : public LiteGraphExecutor {
   std::vector<std::string> input_names_;
   std::vector<std::string> output_names_;
   bool load_model_ = false;
+  bool is_dynamic_ = false;
+  std::vector<MSTensor> origin_tensor_;
 };
 
 }  // namespace mindspore

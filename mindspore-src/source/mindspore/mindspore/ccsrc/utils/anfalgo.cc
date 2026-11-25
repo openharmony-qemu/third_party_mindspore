@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "include/common/utils/anfalgo.h"
+#include "include/utils/anfalgo.h"
 #include <memory>
 #include <algorithm>
 #include <map>
@@ -22,19 +22,19 @@
 #include <set>
 #include <complex>
 #include "mindapi/base/shape_vector.h"
-#include "mindspore/ops/op_def/ascend_op_name.h"
-#include "mindspore/ops/op_def/nn_optimizer_op_name.h"
-#include "mindspore/ops/op_def/lite_op_name.h"
-#include "mindspore/ops/op_def/math_op_name.h"
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/sparse_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/math_ops.h"
-#include "mindspore/ops/op_def/array_ops.h"
-#include "mindspore/ops/op_def/arithmetic_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
+#include "primitive/ascend_op_name.h"
+#include "primitive/nn_optimizer_op_name.h"
+#include "primitive/lite_op_name.h"
+#include "primitive/math_op_name.h"
+#include "primitive/structure_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/sparse_ops.h"
+#include "primitive/other_ops.h"
+#include "primitive/nn_ops.h"
+#include "primitive/math_ops.h"
+#include "primitive/array_ops.h"
+#include "primitive/arithmetic_ops.h"
+#include "primitive/framework_ops.h"
 #include "base/float8_e4m3fn.h"
 #include "ops_utils/op_utils.h"
 #include "ops/op_def.h"
@@ -42,35 +42,32 @@
 #include "ir/func_graph.h"
 #include "ir/tensor_new.h"
 #include "ir/graph_utils.h"
-#include "include/common/utils/convert_utils.h"
-#include "include/common/utils/utils.h"
+#include "utils/convert_utils.h"
+#include "include/utils/utils.h"
 #include "utils/shape_utils.h"
 #include "utils/trace_base.h"
 #include "utils/anf_utils.h"
 #include "utils/phase.h"
-#include "include/common/utils/parallel_context.h"
 #include "utils/ms_context.h"
-#include "frontend/operator/primitive_py.h"
-#include "frontend/ir/tensor_py.h"
-#include "include/runtime/hardware_abstract/kernel_base/kernel_build_info.h"
+#include "include/frontend/operator/primitive_py.h"
 #include "include/runtime/hardware_abstract/kernel_base/kernel_info.h"
-#include "include/backend/anf_runtime_algorithm.h"
 #include "abstract/ops/primitive_infer_map.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_e.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_f.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_i.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_n.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_u.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_e.h"
+#include "primitive/auto_generate/gen_ops_primitive_f.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_i.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_n.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_u.h"
+#include "primitive/conv_pool_op_name.h"
 #include "ir/func_graph_flag.h"
 
 namespace mindspore {
@@ -741,20 +738,6 @@ bool AnfAlgo::IsAKGSparseOP(const AnfNodePtr &cnode) {
   return IsOneOfPrimitiveCNode(cnode, prims);
 }
 
-bool AnfAlgo::IsPrevNodeHasTupleGetItem(const AnfNodePtr &anf_node, size_t input_idx, bool skip_nop_node) {
-  if (!anf_node->isa<CNode>()) {
-    MS_LOG(INTERNAL_EXCEPTION) << anf_node->DebugString() << "anf_node is not CNode."
-                               << trace::DumpSourceLines(anf_node);
-  }
-  auto input_node = AnfAlgo::GetInputNode(anf_node->cast<CNodePtr>(), input_idx);
-  MS_EXCEPTION_IF_NULL(input_node);
-  auto res = VisitKernelWithReturnType(input_node, 0, skip_nop_node, {prim::kPrimTupleGetItem});
-  if (CheckPrimitiveType(res.first, prim::kPrimTupleGetItem)) {
-    return true;
-  }
-  return false;
-}
-
 KernelWithIndex AnfAlgo::GetPrevNodeOutput(const AnfNodePtr &anf_node, size_t input_idx, bool skip_nop_node) {
   MS_EXCEPTION_IF_NULL(anf_node);
   if (!anf_node->isa<CNode>()) {
@@ -986,6 +969,13 @@ void SetScalarToTensor(const std::vector<ValuePtr> &values, const tensor::Tensor
                                  << " for scalar to tensor.";
     }
   }
+}
+
+bool IsOneOfPosteriorOperator(const std::string &name) {
+  static const std::set<std::string> kPosteriorOperatorSet = {kPullOpName};
+
+  auto iter = kPosteriorOperatorSet.find(name);
+  return iter != kPosteriorOperatorSet.end();
 }
 }  // namespace
 
@@ -1293,40 +1283,77 @@ bool AnfAlgo::IsNodeInGraphKernel(const AnfNodePtr &node) {
   return AnfUtils::IsNodeInGraphKernel(node);
 }
 
-AnfNodePtr AnfAlgo::GetOutputOfGraphkernel(const KernelWithIndex &kernel_with_index) {
-  auto func_graph = GetCNodeFuncGraph(kernel_with_index.first);
-  if (func_graph == nullptr) {
-    return kernel_with_index.first;
-  }
-  auto output = func_graph->output();
-  if (CheckPrimitiveType(output, prim::kPrimMakeTuple)) {
-    return output->cast<CNodePtr>()->input(kernel_with_index.second + 1);
-  }
-  return output;
-}
-
 bool AnfAlgo::IsParameterWeight(const ParameterPtr &node) {
   MS_EXCEPTION_IF_NULL(node);
   return node->has_default();
 }
 
-bool AnfAlgo::IsLabelIndexInNode(const AnfNodePtr &node, size_t label_index) {
-  MS_EXCEPTION_IF_NULL(node);
-  if (!node->isa<CNode>()) {
-    return false;
-  }
-  auto cnode = node->cast<CNodePtr>();
-  MS_EXCEPTION_IF_NULL(cnode);
-  if (AnfAlgo::GetCNodeName(cnode) == kLabelGotoOpName &&
-      (AnfAlgo::GetNodeAttr<uint32_t>(cnode, kAttrLabelIndex) == label_index)) {
-    return true;
-  } else if (AnfAlgo::GetCNodeName(cnode) == kLabelSwitchOpName) {
-    auto label_list = AnfAlgo::GetNodeAttr<std::vector<uint32_t>>(cnode, kAttrLabelSwitchList);
-    if (std::find(label_list.begin(), label_list.end(), label_index) != label_list.end()) {
-      return true;
-    }
-  }
-  return false;
+bool AnfAlgo::IsOneOfOperator(const std::string &name) {
+  static const std::set<std::string> kOptOperatorSet = {kMomentumOpName,
+                                                        kApplyMomentumOpName,
+                                                        kApplyMomentumDOpName,
+                                                        kApplyAdadeltaOpName,
+                                                        kApplyAdadeltaDOpName,
+                                                        kApplyAdagradOpName,
+                                                        kApplyAdagradDOpName,
+                                                        kApplyAdagradDAOpName,
+                                                        kApplyAdagradDADOpName,
+                                                        kAdamOpName,
+                                                        kApplyAdamDOpName,
+                                                        kApplyAdamOpName,
+                                                        kApplyAdaMaxOpName,
+                                                        kApplyAdaMaxDOpName,
+                                                        kApplyAddSignOpName,
+                                                        kApplyAddSignDOpName,
+                                                        kApplyCenteredRMSPOpName,
+                                                        kApplyFtrlOpName,
+                                                        kApplyFtrlDOpName,
+                                                        kApplyFtrlV2OpName,
+                                                        kApplyFtrlV2DOpName,
+                                                        kApplyGradientDescentOpName,
+                                                        kApplyPowerSignOpName,
+                                                        kApplyPowerSignDOpName,
+                                                        kApplyProximalAdagradOpName,
+                                                        kApplyProximalAdagradDOpName,
+                                                        kApplyProximalGradientDescentOpName,
+                                                        kApplyRMSPropOpName,
+                                                        kApplyRMSPropDOpName,
+                                                        kAdamApplyOneWithDecayOpName,
+                                                        kAdamApplyOneWithDecayAssignOpName,
+                                                        kFusedAdamWeightDecayOpName,
+                                                        kAdamWeightDecayOpName,
+                                                        kFusedCastAdamWeightDecayOpName,
+                                                        kFusedAdamOpName,
+                                                        kFusedAdaFactorOpName,
+                                                        kFusedAdaFactorWithGlobalNormOpName,
+                                                        kFusedSparseAdamOpName,
+                                                        kFusedMulApplyMomentumOpName,
+                                                        kFusedWeightScaleApplyMomentumOpName,
+                                                        kFusedScaleApplyMomentumOpName,
+                                                        kApplyCenteredRMSPropOpName,
+                                                        kApplyCenteredRMSPropDOpName,
+                                                        kFusedSparseFtrlOpName,
+                                                        kFusedSparseProximalAdagradOpName,
+                                                        kFusedSparseLazyAdamOpName,
+                                                        kSparseApplyFtrlOpName,
+                                                        kSparseApplyFtrlDOpName,
+                                                        kSparseApplyFtrlV2OpName,
+                                                        kSparseApplyFtrlV2DOpName,
+                                                        kSGDOpName,
+                                                        kLARSUpdateOpName,
+                                                        kLarsV2UpdateOpName,
+                                                        kCombineWeightDecayScaleMomentumOpName,
+                                                        kCombineScaleMomentumOpName,
+                                                        kCombineMomentumOpName,
+                                                        kScatterAddOpName,
+                                                        kScatterUpdateOpName,
+                                                        kSparseApplyProximalAdagradOpName,
+                                                        kSparseApplyProximalAdagradDOpName,
+                                                        kAdaptiveMaxPool2dOpName,
+                                                        kApplyKerasMomentumDOpName};
+
+  auto iter = kOptOperatorSet.find(name);
+  return iter != kOptOperatorSet.end();
 }
 
 bool AnfAlgo::IsUpdateParameterKernel(const CNodePtr &node) {
@@ -1457,11 +1484,39 @@ bool AnfAlgo::IsCommunicationFusionOp(const AnfNodePtr &node) {
 }
 
 bool AnfAlgo::IsNaiveCommunicationOp(const std::string &kernel_name) {
-  static const std::set<std::string> kCommunicationOpNames = {
-    kAllReduceOpName,         kAllGatherOpName,        kBroadcastOpName,       kReduceScatterOpName, kSendOpName,
-    kReceiveOpName,           kAlltoAllOpName,         kAllToAllOpName,        kAllToAllvOpName,     kBarrierOpName,
-    kCollectiveScatterOpName, kCollectiveGatherOpName, kBatchISendIRecvOpName, kAlltoAllVOpName,     kAlltoAllVGEOpName,
-    kAllGatherVOpName,        kReduceScatterVOpName,   kReduceOpName,          kAlltoAllVCOpName};
+  static const std::set<std::string> kCommunicationOpNames = {kAllReduceOpName,
+                                                              kAllGatherOpName,
+                                                              kBroadcastOpName,
+                                                              kReduceScatterOpName,
+                                                              kSendOpName,
+                                                              kReceiveOpName,
+                                                              kAlltoAllOpName,
+                                                              kAllToAllOpName,
+                                                              kAllToAllvOpName,
+                                                              kBarrierOpName,
+                                                              kCollectiveScatterOpName,
+                                                              kCollectiveGatherOpName,
+                                                              kBatchISendIRecvOpName,
+                                                              kAlltoAllVOpName,
+                                                              kAlltoAllVGEOpName,
+                                                              kAllGatherVOpName,
+                                                              kReduceScatterVOpName,
+                                                              kReduceOpName,
+                                                              kAlltoAllVCOpName,
+                                                              kInnerCommAllGatherOpName,
+                                                              kDistCommAllGatherIntoTensorOpName,
+                                                              kDistCommAllGatherOpName,
+                                                              kInnerCommReduceScatterOpName,
+                                                              kDistCommReduceScatterTensorOpName,
+                                                              kDistCommReduceScatterOpName,
+                                                              kInnerCommAllToAllVOpName,
+                                                              kDistCommAllToAllVSingleOpName,
+                                                              kInnerCommAllReduceOpName,
+                                                              kDistCommAllReduceOpName,
+                                                              kInnerCommIRecvOpName,
+                                                              kDistCommIRecvOpName,
+                                                              kDistCommISendOpName,
+                                                              kInnerCommISendOpName};
   return kCommunicationOpNames.find(kernel_name) != kCommunicationOpNames.end();
 }
 
@@ -1475,16 +1530,6 @@ bool AnfAlgo::IsNaiveCommunicationOp(const AnfNodePtr &node) {
   }
   auto kernel_name = AnfAlgo::GetCNodeName(node);
   return IsNaiveCommunicationOp(kernel_name);
-}
-
-bool AnfAlgo::IsDtypeFormatSensitiveOp(const AnfNodePtr &node) {
-  static const std::set<std::string> kDtypeFormatSensitiveOpNames = {kCastOpName};
-  MS_EXCEPTION_IF_NULL(node);
-  if (!node->isa<CNode>()) {
-    return false;
-  }
-  auto kernel_name = AnfAlgo::GetCNodeName(node);
-  return (kDtypeFormatSensitiveOpNames.find(kernel_name) != kDtypeFormatSensitiveOpNames.end());
 }
 
 bool AnfAlgo::IsFusedCommunicationOp(const AnfNodePtr &node) {
@@ -1538,25 +1583,6 @@ bool AnfAlgo::IsNeedSkipNopOpAddr(const AnfNodePtr &node) {
   return GetValue<bool>(skip_nop_op_addr_attr);
 }
 
-bool AnfAlgo::IsNeedSkipNopOpExecution(const AnfNodePtr &node) {
-  MS_EXCEPTION_IF_NULL(node);
-  if (!node->isa<CNode>()) {
-    return false;
-  }
-
-  auto primitive = AnfAlgo::GetCNodePrimitive(node);
-  if (primitive == nullptr) {
-    return false;
-  }
-
-  auto skip_nop_execution_attr = primitive->GetAttr(kAttrSkipNopOpExecution);
-  if (skip_nop_execution_attr == nullptr) {
-    return false;
-  }
-
-  return GetValue<bool>(skip_nop_execution_attr);
-}
-
 FuncGraphPtr AnfAlgo::GetValueNodeFuncGraph(const AnfNodePtr &node) {
   MS_EXCEPTION_IF_NULL(node);
   auto value_node = node->cast<ValueNodePtr>();
@@ -1569,23 +1595,6 @@ FuncGraphPtr AnfAlgo::GetValueNodeFuncGraph(const AnfNodePtr &node) {
   }
   auto func_graph = value->cast<FuncGraphPtr>();
   return func_graph;
-}
-
-bool AnfAlgo::IsSwitchCall(const CNodePtr &call_node) {
-  MS_EXCEPTION_IF_NULL(call_node);
-  if (!CheckPrimitiveType(call_node, prim::kPrimCall)) {
-    MS_LOG(INTERNAL_EXCEPTION) << "Call node should be a 'call', but is a " << call_node->DebugString() << "."
-                               << trace::DumpSourceLines(call_node);
-  }
-  auto input1 = call_node->input(1);
-  MS_EXCEPTION_IF_NULL(input1);
-  if (input1->isa<ValueNode>()) {
-    return false;
-  } else if (input1->isa<CNode>() && AnfAlgo::CheckPrimitiveType(input1, prim::kPrimSwitch)) {
-    return true;
-  }
-  MS_LOG(INTERNAL_EXCEPTION) << "Unexpected input1 of call node,input1:" << input1->DebugString() << "."
-                             << trace::DumpSourceLines(call_node);
 }
 
 bool AnfAlgo::IsScalarInput(const CNodePtr &cnode, size_t index) {
@@ -1678,101 +1687,10 @@ tensor::TensorPtr AnfAlgo::SequenceToTensor(const ValuePtr &value) {
   MS_EXCEPTION_IF_NULL(tensor);
   SetScalarToTensor(values, tensor);
   // Build the tuple shape and set into tensor.
-  const auto &element_shape = std::make_shared<abstract::Shape>(ShapeVector({}));
+  const auto &element_shape = std::make_shared<abstract::NoShape>();
   const auto &element_shapes = std::vector<abstract::BaseShapePtr>(values.size(), element_shape);
   tensor->set_base_shape(std::make_shared<abstract::TupleShape>(element_shapes));
   return tensor;
-}
-
-namespace {
-void FindDelayExecPosition(const std::vector<CNodePtr> &nodes, size_t current_index, std::set<size_t> *invalid_position,
-                           std::map<size_t, std::vector<CNodePtr>> *insert_nodes) {
-  MS_EXCEPTION_IF_NULL(invalid_position);
-  MS_EXCEPTION_IF_NULL(insert_nodes);
-  if (current_index >= nodes.size()) {
-    return;
-  }
-  auto &node = nodes[current_index];
-  for (size_t j = current_index + 1; j < nodes.size(); ++j) {
-    auto &child = nodes[j];
-    auto child_name = AnfAlgo::GetCNodeName(child);
-    if (child_name == kAssignAddOpName || child_name == kAssignSubOpName || child_name == kAssignOpName ||
-        IsOneOfOperator(child_name)) {
-      return;
-    }
-
-    auto input_size = child->size() - 1;
-    for (size_t k = 0; k < input_size; ++k) {
-      auto kernel_index = AnfAlgo::GetPrevNodeOutput(child, k, true);
-      if (kernel_index.first != node) {
-        continue;
-      }
-      (void)invalid_position->insert(current_index);
-      auto iter = insert_nodes->find(j);
-      if (iter != insert_nodes->end()) {
-        iter->second.emplace_back(node);
-      } else {
-        (*insert_nodes)[j] = {node};
-      }
-      return;
-    }
-  }
-}
-
-std::vector<CNodePtr> DelayExecNode(const std::vector<CNodePtr> &nodes, const std::string &node_name, bool only_seed) {
-  std::map<size_t, std::vector<CNodePtr>> insert_nodes;
-  std::set<size_t> invalid_position;
-  for (size_t i = 0; i < nodes.size(); ++i) {
-    auto &node = nodes[i];
-    if (AnfAlgo::GetCNodeName(node) != node_name) {
-      continue;
-    }
-    if (only_seed) {
-      bool is_seed = true;
-      auto input_size = node->size() - 1;
-      for (size_t k = 0; k < input_size; ++k) {
-        auto input = AnfAlgo::GetPrevNodeOutput(node, k, true).first;
-        if (input != nullptr && input->isa<CNode>()) {
-          is_seed = false;
-          break;
-        }
-      }
-      if (!is_seed) {
-        continue;
-      }
-    }
-    FindDelayExecPosition(nodes, i, &invalid_position, &insert_nodes);
-  }
-  std::vector<CNodePtr> result;
-  for (size_t i = 0; i < nodes.size(); ++i) {
-    auto iter = insert_nodes.find(i);
-    if (iter != insert_nodes.end()) {
-      (void)result.insert(result.end(), iter->second.rbegin(), iter->second.rend());
-    }
-    if (invalid_position.find(i) != invalid_position.end()) {
-      continue;
-    }
-    result.emplace_back(nodes[i]);
-  }
-  return result;
-}
-}  // namespace
-
-void AnfAlgo::ReorderExecList(NotNull<std::vector<CNodePtr> *> node_list) {
-  std::vector<CNodePtr> result;
-  std::copy(node_list->begin(), node_list->end(), std::back_inserter(result));
-  result = DelayExecNode(result, kTransDataOpName, true);
-  result = DelayExecNode(result, kCastOpName, true);
-  result = DelayExecNode(result, kAdamApplyOneWithDecayOpName, false);
-  result = DelayExecNode(result, kAdamApplyOneOpName, false);
-  result = DelayExecNode(result, kQuantDTypeCastOpName, false);
-  result = DelayExecNode(result, kFSEDecodeOpName, false);
-  if (parallel::ParallelContext::GetInstance()->pipeline_stage_split_num() > 1) {
-    result = DelayExecNode(result, kDropoutGenMaskOpName, true);
-    result = DelayExecNode(result, kStatelessDropOutGenMaskOpName, true);
-  }
-  node_list->clear();
-  std::copy(result.begin(), result.end(), std::back_inserter(*node_list));
 }
 
 void AnfAlgo::ReorderPosteriorExecList(NotNull<std::vector<CNodePtr> *> node_list) {
@@ -1790,49 +1708,6 @@ void AnfAlgo::ReorderPosteriorExecList(NotNull<std::vector<CNodePtr> *> node_lis
   node_list->clear();
   std::copy(ordinary_node_list.begin(), ordinary_node_list.end(), std::back_inserter(*node_list));
   std::copy(posterior_node_list.begin(), posterior_node_list.end(), std::back_inserter(*node_list));
-}
-
-TypeId AnfAlgo::GetCNodeOutputPrecision(const AnfNodePtr &node) {
-  MS_EXCEPTION_IF_NULL(node);
-  auto prim = AnfAlgo::GetCNodePrimitive(node);
-  if (prim == nullptr) {
-    return kTypeUnknown;
-  }
-
-  TypeId except_type = kTypeUnknown;
-  if (prim->GetAttr(kAttrOutputPrecision) != nullptr) {
-    auto output_type_str = GetValue<std::string>(prim->GetAttr(kAttrOutputPrecision));
-    if (output_type_str == "float16") {
-      except_type = kNumberTypeFloat16;
-    } else if (output_type_str == "float32") {
-      except_type = kNumberTypeFloat32;
-    } else {
-      MS_LOG(INTERNAL_EXCEPTION) << "The fix precision must be float16 or float32, but got " << output_type_str << "."
-                                 << trace::DumpSourceLines(node);
-    }
-  }
-
-  return except_type;
-}
-
-TypeId AnfAlgo::GetPrevNodeOutputPrecision(const AnfNodePtr &node, size_t input_idx) {
-  MS_EXCEPTION_IF_NULL(node);
-  if (!node->isa<CNode>()) {
-    MS_LOG(INTERNAL_EXCEPTION) << node->DebugString() << ", input node is not CNode." << trace::DumpSourceLines(node);
-  }
-  auto cnode = node->cast<CNodePtr>();
-  MS_EXCEPTION_IF_NULL(cnode);
-  if (input_idx + 1 >= cnode->size()) {
-    MS_LOG(INTERNAL_EXCEPTION) << "Input index " << input_idx << " is larger than input number "
-                               << GetInputTensorNum(cnode) << "." << trace::DumpSourceLines(node);
-  }
-  auto input_node = cnode->input(input_idx + 1);
-  MS_EXCEPTION_IF_NULL(input_node);
-  auto kernel_with_index = VisitKernel(input_node, 0);
-  if (!kernel_with_index.first->isa<CNode>()) {
-    return kTypeUnknown;
-  }
-  return GetCNodeOutputPrecision(kernel_with_index.first);
 }
 
 bool AnfAlgo::IsCondControlKernel(const CNodePtr &node) {
@@ -1902,18 +1777,6 @@ bool AnfAlgo::IsDynamicRankNode(const AnfNodePtr &node) {
   }
   return GetBooleanAttr(node, kAttrInputIsDynamicRank) || GetBooleanAttr(node, kAttrOutputIsDynamicRank) ||
          GetBooleanAttr(node, kAttrIsDynamicRank);
-}
-
-bool AnfAlgo::IsInputAnchorDynamicRank(const AnfNodePtr &node, size_t idx) {
-  MS_EXCEPTION_IF_NULL(node);
-  if (!node->isa<CNode>()) {
-    MS_LOG(INTERNAL_EXCEPTION) << "Only cnode has inputs, node: " << node->fullname_with_scope();
-  }
-  const auto &in_shape = common::AnfAlgo::GetPrevNodeOutputInferShape(node, idx);
-  if (mindspore::IsDynamicRank(in_shape)) {
-    return true;
-  }
-  return false;
 }
 
 bool AnfAlgo::IsOutputAnchorDynamicRank(const AnfNodePtr &node, size_t idx) {
@@ -2020,16 +1883,6 @@ bool AnfAlgo::IsDynamicValue(const AnfNodePtr &node) {
   return false;
 }
 
-void AnfAlgo::GetRealDynamicShape(const std::vector<size_t> &shape, NotNull<std::vector<int64_t> *> dynamic_shape) {
-  for (auto size : shape) {
-    if (size == SIZE_MAX) {
-      dynamic_shape->push_back(-1);
-    } else {
-      dynamic_shape->push_back(SizeToLong(size));
-    }
-  }
-}
-
 static ShapeVector GetShapeFromSequenceShape(const abstract::SequenceShapePtr &sequeue_shape_ptr, size_t index) {
   MS_EXCEPTION_IF_NULL(sequeue_shape_ptr);
   auto shape_list = sequeue_shape_ptr->shape();
@@ -2133,72 +1986,6 @@ std::string AnfAlgo::GetGraphSplitGroup(const AnfNodePtr &node) {
            : "DefaultGroup";
 }
 
-void AnfAlgo::GetAllVisitedCNode(const CNodePtr &node, std::vector<AnfNodePtr> *used_kernels,
-                                 std::set<AnfNodePtr> *visited) {
-  MS_EXCEPTION_IF_NULL(node);
-  MS_EXCEPTION_IF_NULL(used_kernels);
-  MS_EXCEPTION_IF_NULL(visited);
-  if (visited->find(node) != visited->end()) {
-    MS_LOG(INFO) << "Node:" << node->fullname_with_scope() << " has already been visited";
-    return;
-  }
-  (void)visited->insert(node);
-  auto input_size = node->size() - 1;
-  for (size_t i = 0; i < input_size; ++i) {
-    auto input = AnfAlgo::GetInputNode(node, i);
-    if (!input->isa<CNode>()) {
-      continue;
-    }
-    if (!AnfUtils::IsRealKernel(input) || IsNopNode(input)) {
-      GetAllVisitedCNode(input->cast<CNodePtr>(), used_kernels, visited);
-    } else {
-      used_kernels->push_back(input);
-    }
-  }
-}
-
-void AnfAlgo::GetAllFatherRealNode(const AnfNodePtr &anf_node, std::vector<AnfNodePtr> *result,
-                                   std::set<AnfNodePtr> *visited) {
-  MS_EXCEPTION_IF_NULL(anf_node);
-  MS_EXCEPTION_IF_NULL(result);
-  MS_EXCEPTION_IF_NULL(visited);
-  if (visited->find(anf_node) != visited->end()) {
-    MS_LOG(INFO) << "Node:" << anf_node->fullname_with_scope() << " has already been visited";
-    return;
-  }
-  visited->insert(anf_node);
-  if (AnfUtils::IsRealKernel(anf_node)) {
-    result->emplace_back(anf_node);
-    return;
-  }
-  if (!anf_node->isa<CNode>()) {
-    return;
-  }
-  auto cnode = anf_node->cast<CNodePtr>();
-  MS_EXCEPTION_IF_NULL(cnode);
-  if (cnode->inputs().empty()) {
-    MS_LOG(INTERNAL_EXCEPTION) << "Illegal null input of cnode(%s)" << anf_node->DebugString() << "."
-                               << trace::DumpSourceLines(cnode);
-  }
-  auto input0 = cnode->input(0);
-  if (IsPrimitive(input0, prim::kPrimMakeTuple)) {
-    for (size_t i = 1; i < cnode->size(); ++i) {
-      GetAllFatherRealNode(cnode->input(i), result, visited);
-    }
-  } else if (IsPrimitive(input0, prim::kPrimTupleGetItem)) {
-    if (cnode->size() != kTupleGetItemInputSize) {
-      MS_LOG(INTERNAL_EXCEPTION) << "The node tuple_get_item must have 2 inputs!";
-    }
-    GetAllFatherRealNode(cnode->input(kRealInputNodeIndexInTupleGetItem), result, visited);
-  } else if (IsPrimitive(input0, prim::kPrimDepend)) {
-    if (cnode->size() != kDependInputSize) {
-      MS_LOG(INTERNAL_EXCEPTION) << "Depend node must have 2 inputs!" << trace::DumpSourceLines(cnode);
-    }
-    GetAllFatherRealNode(cnode->input(kRealInputIndexInDepend), result, visited);
-    GetAllFatherRealNode(cnode->input(kDependAttachNodeIndex), result, visited);
-  }
-}
-
 bool AnfAlgo::IsHostKernel(const CNodePtr &kernel_node) {
   static const std::map<std::string, std::pair<size_t, size_t>> host_kernel_input_output_num = {
     {prim::kPrimDynamicShape->name(), {1, 1}},
@@ -2219,25 +2006,6 @@ bool AnfAlgo::IsHostKernel(const CNodePtr &kernel_node) {
     return false;
   }
   return true;
-}
-
-void AnfAlgo::AddArgList(AbstractBasePtrList *args_spec_list, const AnfNodePtr &real_input, size_t real_input_index) {
-  MS_EXCEPTION_IF_NULL(args_spec_list);
-  MS_EXCEPTION_IF_NULL(real_input);
-
-  // cppcheck-suppress unreadVariable
-  auto lock = AnfUtils::GetAbstractLock(real_input.get());
-  auto real_abs = real_input->abstract();
-  MS_EXCEPTION_IF_NULL(real_abs);
-  if (real_abs->isa<abstract::AbstractTuple>() && (!common::AnfAlgo::IsDynamicSequence(real_input))) {
-    auto abs_tuple = real_abs->Clone()->cast<abstract::AbstractTuplePtr>();
-    MS_EXCEPTION_IF_NULL(abs_tuple);
-    MS_EXCEPTION_IF_CHECK_FAIL((real_input_index < abs_tuple->elements().size()), "Index is out of range.");
-    auto abs_index = abs_tuple->elements()[real_input_index];
-    (void)args_spec_list->emplace_back(abs_index);
-  } else {
-    (void)args_spec_list->emplace_back(real_abs->Clone());
-  }
 }
 
 AnfNodeIndexSet AnfAlgo::GetUpdateStateUsers(const FuncGraphManagerPtr &manager, const AnfNodePtr &node) {
@@ -2269,18 +2037,6 @@ bool AnfAlgo::IsBpropCutOpExecInBackend(const AnfNodePtr &node) {
   return bprop_cut_ops_exec_in_backend.find(AnfAlgo::GetCNodeName(node)) != bprop_cut_ops_exec_in_backend.end();
 }
 
-bool AnfAlgo::IsNodeInputContainMonad(const AnfNodePtr &node) {
-  MS_EXCEPTION_IF_NULL(node);
-  auto input_size = GetInputTensorNum(node);
-  for (size_t i = 0; i < input_size; ++i) {
-    auto input_with_index = GetPrevNodeOutput(node, i);
-    if (HasAbstractMonad(input_with_index.first)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 bool AnfAlgo::HasMonadInput(const AnfNodePtr &node) {
   MS_EXCEPTION_IF_NULL(node);
   if (!node->isa<CNode>()) {
@@ -2300,12 +2056,6 @@ bool AnfAlgo::HasMonadInput(const AnfNodePtr &node) {
     }
   }
   return false;
-}
-
-bool AnfAlgo::IsNonTaskOp(const CNodePtr &node) {
-  auto op_name = GetCNodeName(node);
-  return (op_name == kSplitOpName || op_name == kSplitDOpName || op_name == kSplitVDOpName) &&
-         AnfAlgo::HasNodeAttr(kAttrNonTask, node);
 }
 
 bool AnfAlgo::IsNoneInput(const AnfNodePtr &node, size_t index) {
@@ -2641,31 +2391,6 @@ std::string AnfAlgo::GetTensorValueString(const tensor::TensorPtr &tensor) {
     MS_LOG(INTERNAL_EXCEPTION) << "The dtype of the constant input is " << dtype->ToString();
   }
   return buf.str();
-}
-
-abstract::AbstractBasePtr AnfAlgo::FrontendGetNodeAbstractByIndex(const AnfNodePtr &node, size_t index) {
-  MS_EXCEPTION_IF_NULL(node);
-  const auto &abstract = node->abstract();
-  if (abstract == nullptr) {
-    return abstract;
-  }
-
-  // Return output abstract directly for : 1.not sequence type, 2.dynamic sequence type, 3.real tuple/list type.
-  if (!abstract->isa<abstract::AbstractSequence>() || common::AnfAlgo::IsDynamicSequence(node)) {
-    MS_EXCEPTION_IF_CHECK_FAIL((index == 0),
-                               "Cannot get " + std::to_string(index) + " child abstract from " + abstract->ToString());
-    return abstract;
-  }
-
-  // Return element abstract by index for tuple type.
-  const auto &abstract_tuple = abstract->cast<abstract::AbstractSequencePtr>();
-  MS_EXCEPTION_IF_NULL(abstract_tuple);
-  const auto &elements = abstract_tuple->elements();
-  if (elements.size() <= index) {
-    const auto sub_abstract = FetchAbstractByIndex(node->abstract(), index);
-    return sub_abstract;
-  }
-  return elements[index];
 }
 
 bool AnfAlgo::IsNodeMutableScalar(const AnfNodePtr &node) {
@@ -3296,7 +3021,8 @@ bool AnfAlgo::IsNeededShape(const CNodePtr &cnode) {
     return true;
   }
   auto a2a_shape = cnode->input(kIndex1)->abstract()->GetShape()->GetShapeVector();
-  auto a2a_size = std::accumulate(a2a_shape.begin(), a2a_shape.end(), 1, std::multiplies<int64_t>());
+  auto a2a_size =
+    std::accumulate(a2a_shape.begin(), a2a_shape.end(), static_cast<int64_t>(1), std::multiplies<int64_t>());
   if (std::find(a2a_shape.begin(), a2a_shape.end(), -1) != a2a_shape.end()) {
     auto input_node = GetInputNode(cnode->input(kIndex1), [&](const CNodePtr &cnode) {
       bool filter = IsPrimitiveCNode(cnode, prim::kPrimDepend) || IsPrimitiveCNode(cnode, prim::kPrimLoad) ||
@@ -3310,8 +3036,8 @@ bool AnfAlgo::IsNeededShape(const CNodePtr &cnode) {
     if (input_cnode->input(kIndex1)->abstract() && input_cnode->input(kIndex1)->abstract()->isa<AbstractTensor>() &&
         input_cnode->input(kIndex1)->abstract()->GetShape()) {
       auto a2a_input_shape = input_cnode->input(kIndex1)->abstract()->GetShape()->GetShapeVector();
-      auto a2a_input_size =
-        std::accumulate(a2a_input_shape.begin(), a2a_input_shape.end(), 1, std::multiplies<int64_t>());
+      auto a2a_input_size = std::accumulate(a2a_input_shape.begin(), a2a_input_shape.end(), static_cast<int64_t>(1),
+                                            std::multiplies<int64_t>());
       if (std::find(a2a_input_shape.begin(), a2a_input_shape.end(), -1) != a2a_input_shape.end()) {
         return true;
       }

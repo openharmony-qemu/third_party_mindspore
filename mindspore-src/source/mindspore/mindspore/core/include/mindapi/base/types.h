@@ -131,7 +131,8 @@ enum PaddingMode : int64_t {
   CONSTANT = 0,
   REFLECT = 1,
   SYMMETRIC = 2,
-  MODE_RESERVED = 3,
+  EDGE = 3,
+  MODE_RESERVED = 9,
 };
 
 enum PoolMode : int64_t {
@@ -148,6 +149,7 @@ enum Device : int64_t {
   DEVICE_NPU_LOWER = 1,
   DEVICE_CPU = 2,
   DEVICE_CPU_LOWER = 3,
+  DEVICE_META_LOWER = 4
 };
 
 // float is a float64 in python. But for some historical reason, python float is converted to float32 in

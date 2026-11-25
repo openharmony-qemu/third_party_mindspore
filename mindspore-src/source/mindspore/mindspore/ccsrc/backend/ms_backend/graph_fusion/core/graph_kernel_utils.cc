@@ -26,18 +26,18 @@
 #include "ir/tensor_new.h"
 #include "ir/graph_utils.h"
 #include "backend/ms_backend/graph_fusion/model/graph_builder.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/graph_kernel/node.h"
+#include "backend/ms_backend/graph_fusion/model/node.h"
 #include "backend/ms_backend/graph_fusion/model/op_node.h"
-#include "include/common/callback.h"
-#include "mindspore/ops/op_def/conv_pool_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/utils/callback.h"
+#include "primitive/conv_pool_ops.h"
+#include "primitive/sequence_ops.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
 #include "utils/anf_utils.h"
 #include "utils/ms_context.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_b.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_b.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 #include "ir/func_graph_flag.h"
 
 namespace mindspore::graphkernel {
@@ -139,6 +139,7 @@ std::vector<PrimitivePtr> GkUtils::GetValidOps(const std::vector<OpWithLevel> &o
 }
 
 std::vector<PrimitivePtr> GkUtils::FilterExcludedOps(const std::vector<PrimitivePtr> &ops) {
+#ifndef ENABLE_TEST
   if (Callback::Instance()->GetTargetFromContext() != kGPUDevice) {
     return ops;
   }
@@ -169,6 +170,9 @@ std::vector<PrimitivePtr> GkUtils::FilterExcludedOps(const std::vector<Primitive
     }
   }
   return dst_ops;
+#else
+  return ops;
+#endif
 }
 
 void GkUtils::CheckOpLevel(const AnfNodePtr &node, const std::vector<OpWithLevel> &ops_with_level,

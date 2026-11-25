@@ -3,9 +3,9 @@
     "Name": "MindSpore Lite",
     "License": "Apache License 2.0",
     "License File": "LICENSE",
-    "Version Number": "v2.7.0",
+    "Version Number": "v2.10.0",
     "Owner": "zhuguodong8@huawei.com",
-    "Upstream URL": "https://raw.gitcode.com/mindspore/mindspore-lite/archive/refs/heads/v2.7.0.tar.gz",
+    "Upstream URL": "https://raw.atomgit.com/mindspore/mindspore-lite/archive/refs/heads/v2.10.0.zip",
     "Description": "MindSpore Lite delivers lightweight AI inference acceleration capabilities for diverse hardware devices, empowering smart applications. It provides developers with an end-to-end solution and offers algorithm engineers and data scientists a user-friendly development experience characterized by efficient execution and flexible deployment."
   }
 ]

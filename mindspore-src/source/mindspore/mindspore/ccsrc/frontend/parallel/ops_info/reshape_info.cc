@@ -28,10 +28,10 @@
 #include "frontend/parallel/step_parallel.h"
 #include "frontend/parallel/step_parallel_utils.h"
 #include "frontend/parallel/graph_util/graph_utils.h"
-#include "frontend/parallel/tensor_layout/tensor_transform.h"
-#include "frontend/parallel/auto_parallel/graph_costmodel.h"
+#include "include/frontend/parallel/tensor_layout/tensor_transform.h"
+#include "include/frontend/parallel/graph_costmodel.h"
 #include "utils/log_adapter.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
 #include "ir/core_ops_primitive.h"
 
 namespace mindspore {
@@ -126,7 +126,7 @@ bool OnlyOneDimDynamicShape(const Shape &shape) {
 }
 
 int64_t AccumulateShape(const Shape &shape) {
-  return std::accumulate(shape.cbegin(), shape.cend(), 1, std::multiplies<int64_t>());
+  return std::accumulate(shape.cbegin(), shape.cend(), static_cast<int64_t>(1), std::multiplies<int64_t>());
 }
 
 size_t DynamicShapeIndex(const Shape &shape) {

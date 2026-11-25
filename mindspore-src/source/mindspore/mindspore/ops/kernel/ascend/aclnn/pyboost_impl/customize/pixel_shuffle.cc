@@ -15,15 +15,13 @@
  */
 
 #include "kernel/ascend/aclnn/pyboost_impl/customize/pixel_shuffle.h"
-#include "mindspore/ccsrc/pyboost/customize/pixel_shuffle.h"
+#include "include/pynative/utils/pyboost/customize/pixel_shuffle.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
-tensor::TensorPtr PixelShuffleAscendCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &input,
-                                              const Int64ImmPtr &upscale_factor) {
-  PixelShuffleCustomize(op, input, upscale_factor);
-  return op->output(0);
+tensor::TensorPtr PixelShuffleAscendCustomize(const tensor::TensorPtr &input, const Int64ImmPtr &upscale_factor) {
+  return PixelShuffleCustomize(input, upscale_factor);
 }
 }  // namespace pyboost
 }  // namespace kernel

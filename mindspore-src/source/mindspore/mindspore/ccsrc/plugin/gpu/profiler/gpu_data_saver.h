@@ -23,7 +23,6 @@
 #include <string>
 #include <memory>
 #include "plugin/gpu/profiler/gpu_profiling.h"
-#include "plugin/cpu/profiler/cpu_data_saver.h"
 #include "tools/profiler/data_saver.h"
 namespace mindspore {
 namespace profiler {
@@ -85,8 +84,6 @@ class GpuDataSaver : public DataSaver {
   void AddKernelEventToDevice(const Event &event, DeviceActivityInfos *device_activity_infos);
 
   void WriteActivity(const std::string &saver_base_dir);
-
-  void WriteStepTrace(const std::string &saver_base_dir);
 
   void WriteStepTraceAsyncLaunchKernel(const std::string &saver_base_dir);
 

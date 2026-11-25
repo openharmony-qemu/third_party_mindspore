@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2023 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,16 +15,23 @@
  */
 
 #include "utils/ms_context.h"
+
+#include <iostream>
+#include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <atomic>
 #include <fstream>
 #include <algorithm>
 #include <utility>
+#include <vector>
 #include <nlohmann/json.hpp>
 #include "utils/ms_utils.h"
 #include "utils/convert_utils_base.h"
 #include "utils/phase.h"
+#include "utils/ascend_soc_traits.h"
 
 #if defined(_WIN32) || defined(_WIN64)
 #include <windows.h>
@@ -47,6 +54,21 @@ constexpr auto kAttrJitLevelO2 = "O2";
 constexpr auto kBackendMSBackend = "ms_backend";
 constexpr auto kBackendGE = "GE";
 std::once_flag ascend_soc_flag;
+
+// Single init path for ascend_soc_name_ / ascend_soc_version_ (avoid duplicate call_once lambdas).
+void InitAscendSocOnce() {
+  std::call_once(ascend_soc_flag, []() {
+    auto context = MsContext::GetInstance();
+    if (context == nullptr) {
+      return;
+    }
+    auto ascend_soc_func = context->ascend_soc_func();
+    if (ascend_soc_func == nullptr) {
+      return;
+    }
+    ascend_soc_func(context.get());
+  });
+}
 }  // namespace
 std::atomic<bool> thread_1_must_end(false);
 
@@ -152,29 +174,19 @@ std::string MsContext::backend_policy() const {
 void MsContext::set_ascend_soc_name(const std::string &soc_name) { ascend_soc_name_ = soc_name; }
 
 std::string MsContext::ascend_soc_name() const {
-  std::call_once(ascend_soc_flag, []() {
-    auto context = GetInstance();
-    auto ascend_soc_func = context->ascend_soc_func();
-    if (ascend_soc_func == nullptr) {
-      return;
-    }
-    ascend_soc_func(context.get());
-  });
+  InitAscendSocOnce();
   return ascend_soc_name_;
 }
 
 void MsContext::set_ascend_soc_version(const std::string &soc_version) { ascend_soc_version_ = soc_version; }
 
 std::string MsContext::ascend_soc_version() const {
-  std::call_once(ascend_soc_flag, []() {
-    auto context = GetInstance();
-    auto ascend_soc_func = context->ascend_soc_func();
-    if (ascend_soc_func == nullptr) {
-      return;
-    }
-    ascend_soc_func(context.get());
-  });
+  InitAscendSocOnce();
   return ascend_soc_version_;
+}
+
+bool MsContext::AscendSocSupportsFeature(const std::string &feature_name) const {
+  return ascend_soc::SocSupportsAscendFeatureForSocVersion(ascend_soc_version(), feature_name);
 }
 
 void MsContext::set_ascend_soc_func(const std::function<void(MsContext *)> &ascend_soc_func) {
@@ -261,7 +273,7 @@ void MsContext::SetDefaultDeviceTarget() {
 
 void MsContext::SetDeviceTargetFromInner(const std::string &device_target) {
   if (seter_ != nullptr) {
-    if (!InitFuncMap().empty()) {
+    if (!InitFuncMap().empty() && device_target != kMetaDevice) {
       if (auto iter = InitFuncMap().find(device_target); iter == InitFuncMap().end()) {
         CheckEnv(device_target);
         std::string device_list = "[";
@@ -513,7 +525,8 @@ std::string MsContext::GetJitLevel() const {
     if (!global_jit_level.empty()) {
       jit_level = global_jit_level;
     } else if (device_target == kAscendDevice && is_jit) {
-      jit_level = ascend_soc_version() == kAscendVersion910 ? kAttrJitLevelO2 : kAttrJitLevelO0;
+      jit_level = AscendSocSupportsFeature(ascend_soc::kAscendFeatureJitLevelO2DefaultAscendJit) ? kAttrJitLevelO2
+                                                                                                 : kAttrJitLevelO0;
     } else {
       jit_level = kAttrJitLevelO0;
     }
@@ -527,7 +540,8 @@ std::string MsContext::GetJitLevel() const {
   }
 
   // If use rank table startup method, set jit level to O2.
-  if (device_target == kAscendDevice && !common::UseDynamicCluster() && !common::GetEnv("RANK_TABLE_FILE").empty() &&
+  if (device_target == kAscendDevice && !common::UseDynamicCluster() &&
+      (!common::GetEnv("RANK_TABLE_FILE").empty() || !common::GetEnv("MINDSPORE_HCCL_CONFIG_PATH").empty()) &&
       jit_level != kAttrJitLevelO2) {
     if (first_call) {
       MS_LOG(WARNING) << "Set jit level to O2 for rank table startup method.";
@@ -579,6 +593,22 @@ bool MsContext::IsKByKExecutorMode() {
   return false;
 }
 
+void MsContext::SetJitInferBoost(const std::string &infer_boost) {
+  std::map<std::string, std::string> jit_config = PhaseManager::GetInstance().jit_config();
+  jit_config["infer_boost"] = infer_boost;
+  PhaseManager::GetInstance().set_jit_config(jit_config);
+
+  string_params_[MS_CTX_INFER_BOOST - MS_CTX_TYPE_STRING_BEGIN] = infer_boost;
+
+  if (infer_boost == "on") {
+    enable_infer_boost_ = true;
+  }
+
+  if (infer_boost == "off") {
+    enable_infer_boost_ = false;
+  }
+}
+
 void MsContext::SetAscendConfig() {
   set_param<std::string>(MS_CTX_PRECISION_MODE, "");
   set_param<std::string>(MS_CTX_ENABLE_JIT_COMPILE, "");
@@ -598,15 +628,12 @@ void MsContext::InitBoolTypeDefaultValue() {
   set_param<bool>(MS_CTX_IR_FUSION_FLAG, true);
   set_param<bool>(MS_CTX_ENABLE_HCCL, false);
   set_param<bool>(MS_CTX_ENABLE_GPU_SUMMARY, true);
-  set_param<bool>(MS_CTX_PRECOMPILE_ONLY, false);
   set_param<bool>(MS_CTX_ENABLE_PYNATIVE_INFER, false);
   set_param<bool>(MS_CTX_ENABLE_PYNATIVE_HOOK, false);
   set_param<bool>(MS_CTX_ENABLE_DYNAMIC_MEM_POOL, true);
   set_param<bool>(MS_CTX_ENABLE_GRAPH_KERNEL, false);
   set_param<bool>(MS_CTX_ENABLE_PARALLEL_SPLIT, false);
   set_param<bool>(MS_CTX_ENABLE_INFER_OPT, false);
-  set_param<bool>(MS_CTX_GRAD_FOR_SCALAR, false);
-  set_param<bool>(MS_CTX_ENABLE_MINDRT, false);
   set_param<bool>(MS_CTX_ENABLE_PYNATIVE_SYNCHRONIZE, false);
   set_param<bool>(MS_CTX_ENABLE_PYNATIVE_OP_GRAPH_CACHE, true);
   set_param<bool>(MS_CTX_ENABLE_PROF_MEM, false);
@@ -697,6 +724,12 @@ inline std::string SetToString(const std::set<std::string> &kernel_list) {
 }
 
 void MsContext::SetMsInternalEnableCustomKernelList() {
+  static std::atomic<bool> internal_list_inited = false;
+  bool expected = false;
+  if (!internal_list_inited.compare_exchange_strong(expected, true)) {
+    return;
+  }
+
   const std::string kDefaultEnabledOpList =
     "MatMul,RmsNorm,Add,Sub,FlashAttentionScore,PagedAttention,PagedAttentionMask,AddRmsNorm,AddLayerNorm,"
     "MatMulAllReduce,InferenceMatmulSplit,AddRmsNormQuantV2,InferenceSwiGLU,QbmmAllReduceAdd,QbmmAdd,"
@@ -707,7 +740,7 @@ void MsContext::SetMsInternalEnableCustomKernelList() {
     "QbmmAllReduceConvertBias,TransposeBatchMatmulTranspose";
   auto internal_op_boost_env = common::GetEnv("MS_ENABLE_INTERNAL_BOOST");
   bool is_enable_internal_op = true;
-  bool is_310p = ascend_soc_version() == "ascend310p";
+  bool is_310p = AscendSocSupportsFeature(ascend_soc::kAscendFeatureInternalOpListDefaultInfer310p);
 
   if (internal_op_boost_env == "off") {
     is_enable_internal_op = false;
@@ -743,28 +776,21 @@ void MsContext::SetMsInternalEnableCustomKernelList() {
 }
 
 bool MsContext::IsEnableInferBoost() {
-  enable_infer_boost_ = false;
-  const auto &jit_config = PhaseManager::GetInstance().jit_config();
-  auto iter = jit_config.find("infer_boost");
-  if ((iter != jit_config.end() && iter->second == "on") || get_param<std::string>(MS_CTX_INFER_BOOST) == "on") {
-    enable_infer_boost_ = true;
-  } else if (common::GetEnv("MS_ENABLE_INTERNAL_KERNELS") == "on") {
-    enable_infer_boost_ = true;
-    static bool print_warning_once = true;
-    if (print_warning_once) {
-      print_warning_once = false;
-      MS_LOG(WARNING) << "'MS_ENABLE_INTERNAL_KERNELS' will be deprecated in the next version. Please use "
-                         "`set_context(jit_config={'jit_level': 'O0', 'infer_boost': 'on'})` instead";
+  if (enable_infer_boost_.has_value()) {
+    // Tricky: current the set kernel list will call aclinit
+    // for dp ep model infer, it will set_device after
+    // set_context, so we need set kernel list at first
+    // time to read the inferboost in framework
+    if (enable_infer_boost_.value()) {
+      MS_LOG(INFO) << "MSContext enable ms internal kernels";
+      SetMsInternalEnableCustomKernelList();
     }
+    return enable_infer_boost_.value();
   }
 
-  if (enable_infer_boost_) {
-    MS_LOG(DEBUG) << "MSContext enable ms infer boost";
-    SetMsInternalEnableCustomKernelList();
-    common::SetEnv("ASDOPS_LOG_LEVEL", "ERROR", 0);
-    common::SetEnv("ASDOPS_LOG_TO_STDOUT", "1", 0);
-  }
-
+  // default value is false
+  // enable should call jit_config api to set
+  enable_infer_boost_ = false;
   return enable_infer_boost_.value();
 }
 

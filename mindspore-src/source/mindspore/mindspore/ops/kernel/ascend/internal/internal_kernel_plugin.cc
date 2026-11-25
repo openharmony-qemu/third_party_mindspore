@@ -26,18 +26,21 @@
 #include "plugin/ascend/kernel_executor/kernel_select_ascend.h"
 #include "kernel/ascend/internal/internal_kernel_mod.h"
 #include "kernel/ascend/internal/internal_helper.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
 #include "include/runtime/hardware_abstract/kernel_base/ms_factory.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
-#include "op_def/math_op_name.h"
-#include "op_def/nn_op_name.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "primitive/math_op_name.h"
+#include "primitive/nn_op_name.h"
 #include "acl/acl_base.h"
 #include "utils/phase.h"
 #include "utils/ms_context.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_q.h"
+#include "utils/ascend_soc_traits.h"
+#include "mindspore/ops/infer/ops_func_impl/paged_attention.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_q.h"
 
 namespace mindspore::kernel {
 namespace {
@@ -240,6 +243,17 @@ void UpdateNzFormatOpsList(const AnfNodePtr &node) {
       kNzFormatOpsList[op_name] = {{input_idx, {}}, {input_idx, {}}};
     }
   }
+  if (AnfUtils::GetCNodeName(node) == prim::kPrimPagedAttention->name()) {
+    auto &inputs = cnode->inputs();
+    auto mla_v_dim_node = inputs[ops::kPagedAttentionInputMlaVDimIndex + 1]->cast<ValueNodePtr>();
+    MS_EXCEPTION_IF_NULL(mla_v_dim_node);
+    auto mla_v_dim_value = GetValue<int64_t>(mla_v_dim_node->value());
+    if (mla_v_dim_value > 0) {
+      kNzFormatOpsList[prim::kPrimPagedAttention->name()] = {
+        {{ops::kPagedAttentionInputKeyCacheIndex, ops::kPagedAttentionInputValueCacheIndex}, {}},
+        {{ops::kPagedAttentionInputKeyCacheIndex, ops::kPagedAttentionInputValueCacheIndex}, {}}};
+    }
+  }
 }
 }  // namespace
 
@@ -272,16 +286,6 @@ KernelModPtr InternalKernelPlugin::BuildKernel(const AnfNodePtr &anf_node) {
     MS_LOG_WITH_NODE(EXCEPTION, anf_node) << "#dmsg#Kernel build failed:#dmsg#Initialize internal kernel op["
                                           << anf_node->fullname_with_scope() << "] failed.";
   }
-
-  auto cnode = anf_node->cast<CNodePtr>();
-  MS_EXCEPTION_IF_NULL(cnode);
-  if (CheckResizeCondition(cnode)) {
-    if (kernel_ptr->Resize(input_kernel_tensors, output_kernel_tensors) == KRET_RESIZE_FAILED) {
-      MS_LOG(EXCEPTION) << "#dmsg#Kernel build failed:#dmsg#internal kernel op[" << cnode->fullname_with_scope()
-                        << "] Resize failed.";
-    }
-  }
-
   return kernel_ptr;
 }
 
@@ -352,12 +356,11 @@ static bool UpdateFormat(const AnfNodePtr &node, std::vector<std::string> *input
   bool changed = false;
   auto context_ptr = MsContext::GetInstance();
   MS_EXCEPTION_IF_NULL(context_ptr);
-  const auto soc_version = context_ptr->ascend_soc_version();
   auto phase = PhaseManager::GetInstance().phase();
   auto phase_idx = static_cast<size_t>(IsDecodePhase(phase));
   auto op_name = AnfUtils::GetCNodeName(node);
 
-  if (soc_version == kAscendVersion310p) {
+  if (ascend_soc::SocSupportsAscendFeature(ascend_soc::kAscendFeatureInternalKernelMatmulNzFormatInfer310p)) {
     UpdateNzFormatOpsList(node);
     auto ms_context = MsContext::GetInstance();
     MS_EXCEPTION_IF_NULL(ms_context);
@@ -383,7 +386,7 @@ static bool UpdateFormat(const AnfNodePtr &node, std::vector<std::string> *input
       MS_LOG(INFO) << "Trans format to NZ for op in pahse: " << phase << ", " << op_name
                    << ". nz input indices: " << input_nz_format_idx << ", nz output indices: " << output_nz_format_idx;
     }
-  } else if (soc_version == kAscendVersion910b || soc_version == kAscendVersion910_93) {
+  } else if (context_ptr->AscendSocSupportsFeature(ascend_soc::kAscendFeatureInternalKernelNzFormatMatmulSuccessor)) {
     static auto nz_ops = "," + common::GetEnv("MS_INTERNAL_ENABLE_NZ_OPS") + ",";
     if (nz_ops.find("," + op_name + ",") == std::string::npos) {
       MS_LOG(INFO) << "NZ is not enabled for " << op_name;

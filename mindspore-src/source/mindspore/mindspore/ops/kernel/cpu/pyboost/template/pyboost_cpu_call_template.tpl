@@ -1,6 +1,6 @@
 MS_LOG(DEBUG) << op_name() << " call start";
 
-if (IsOpPluginKernel(op_name())) {
+if (ops::IsOpPluginKernel(op_name())) {
   outputs_ = PyboostLaunchOpPluginKernel<${inplace_indices}>(get_op(), ${call_args});
   return ${return_values};
 }
@@ -22,8 +22,8 @@ if (kernel_attr_pair.first || op_name() == "Cast") {
   ${create_input_address}
   ${inplace_process}
   // Create device address for output tensors
-  PyBoostUtils::PrepareOpOutputs(device_context_, 0, outputs_);
-  
+  TensorMalloc(op, outputs_);
+
   ProfileTrackerTask();
 
   // Async
@@ -31,11 +31,6 @@ if (kernel_attr_pair.first || op_name() == "Cast") {
   std::make_shared<runtime::PyBoostDeviceTask>([this, op, ${call_args_with_tensor}]() {
     auto device_context = op->device_context();
     const auto &outputs = op->outputs();
-
-    // Malloc for input tensors
-    ${malloc_inputs}
-    // Malloc for output tensors
-    PyBoostUtils::MallocOpOutputs(device_context, outputs);
 
     // Get inputs kernel tensors, the not-tensor value will malloc here
     ${get_inputs_kernel_tensors}
@@ -49,7 +44,6 @@ if (kernel_attr_pair.first || op_name() == "Cast") {
   ProfileTrackerInput(${call_args});
   ProfileTrackerOutput(${return_values});
   MS_LOG(DEBUG) << op_name() << " call end";
-  get_op()->CreateOutputSimpleInfo();
   return ${return_values};
 }
 ${cast_input_code}
@@ -61,6 +55,5 @@ for (auto &tensor : outputs()) {
 }
 const auto &real_output = PyBoostUtils::CastTensor(op->outputs(), output_types, device::DeviceType::kCPU);
 set_outputs(real_output);
-get_op()->CreateOutputSimpleInfo();
 return ${return_values};
 

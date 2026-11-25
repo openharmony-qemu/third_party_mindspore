@@ -22,10 +22,10 @@
 #include <algorithm>
 
 #include "utils/hash_map.h"
-#include "mindspore/ops/op_def/framework_ops.h"
+#include "primitive/framework_ops.h"
 #include "frontend/optimizer/irpass.h"
-#include "include/common/utils/parallel_context.h"
-#include "frontend/optimizer/optimizer.h"
+#include "include/utils/parallel_context.h"
+#include "include/frontend/optimizer/optimizer.h"
 #include "frontend/optimizer/anf_visitor.h"
 #include "frontend/optimizer/utils.h"
 #include "ir/func_graph.h"
@@ -33,7 +33,7 @@
 #include "ir/tensor.h"
 #include "frontend/operator/ops.h"
 #include "abstract/abstract_value.h"
-#include "include/common/utils/utils.h"
+#include "include/utils/utils.h"
 #include "frontend/jit/ps/pipeline.h"
 #include "ir/func_graph_flag.h"
 
@@ -101,7 +101,7 @@ class ReplaceApplicator : public AnfVisitor {
     // 2. The k graph whose primal is set non-recomputed when enable graph reuse.
     auto context = MsContext::GetInstance();
     MS_EXCEPTION_IF_NULL(context);
-    return fg->has_flag(FUNC_GRAPH_OUTPUT_NO_RECOMPUTE) ||
+    return fg->has_attr(FUNC_GRAPH_FLAG_OUTPUT_RECOMPUTE) ||
            (RecomputeBeforeInline() &&
             (fg->has_flag(FUNC_GRAPH_NOT_RECOMPUTE_K_GRAPH) || fg->has_flag(FUNC_GRAPH_RECOMPUTE_K_GRAPH)));
   }
@@ -212,7 +212,7 @@ class InlinerBase : public AnfVisitor {
     // 2. The k graph whose primal is set non-recomputed when enable graph reuse.
     auto context = MsContext::GetInstance();
     MS_EXCEPTION_IF_NULL(context);
-    if (fg->has_flag(FUNC_GRAPH_OUTPUT_NO_RECOMPUTE) ||
+    if (fg->has_attr(FUNC_GRAPH_FLAG_OUTPUT_RECOMPUTE) ||
         (RecomputeBeforeInline() &&
          (fg->has_flag(FUNC_GRAPH_NOT_RECOMPUTE_K_GRAPH) || fg->has_flag(FUNC_GRAPH_RECOMPUTE_K_GRAPH)))) {
       return false;

@@ -14,14 +14,17 @@
  * limitations under the License.
  */
 #include "include/api/model.h"
+#include <functional>
+#include <map>
+#include <utility>
+#include <memory>
+#include <string>
+#include <vector>
 #include "include/api/context.h"
 #include "extendrt/cxx_api/model/model_impl.h"
 #include "src/common/config_file.h"
 #include "src/common/common.h"
-#ifdef ENABLE_OPENSSL
-#include "src/common/decrypt.h"
-#include "src/common/file_utils.h"
-#endif
+#include "src/common/utils.h"
 
 namespace mindspore {
 namespace {
@@ -31,6 +34,55 @@ extern void mindspore_log_init();
 }
 #endif
 std::mutex g_log_lock;
+
+// Shared null-check + try-catch wrapper for Status-returning methods.
+// Used by Resize, Predict, etc. to eliminate duplicate error handling.
+Status TryExecute(const std::shared_ptr<ModelImpl> &impl, const std::function<Status()> &exec_fn) {
+  if (impl == nullptr) {
+    MS_LOG(ERROR) << "Model implement is null.";
+    return Status(kLiteNullptr, "Model implement is nullptr.");
+  }
+  try {
+    return exec_fn();
+  } catch (const std::exception &exe) {
+    MS_LOG(ERROR) << "Catch exception: " << exe.what();
+    return kCoreFailed;
+  }
+}
+
+// Try-catch wrapper for Build methods with timing.
+Status TryBuildWithTiming(const std::function<Status()> &build_fn) {
+  try {
+    auto start_time = lite::GetTimeUs();
+    auto ret = build_fn();
+    if (ret != kSuccess) {
+      MS_LOG(ERROR) << "impl_->Build failed! ret = " << ret;
+      return ret;
+    }
+    auto end_time = lite::GetTimeUs();
+    auto cost = end_time - start_time;
+    MS_LOG(INFO) << "[init time] model build cost " << cost << " us";
+    return kSuccess;
+  } catch (const std::exception &exe) {
+    MS_LOG(ERROR) << "Catch exception: " << exe.what();
+    return kCoreFailed;
+  }
+}
+
+// Null-check + try-catch wrapper for tensor getter methods.
+std::vector<MSTensor> TryGetTensors(const std::shared_ptr<ModelImpl> &impl,
+                                    const std::function<std::vector<MSTensor>()> &get_fn) {
+  if (impl == nullptr) {
+    MS_LOG(ERROR) << "Model implement is null.";
+    return {};
+  }
+  try {
+    return get_fn();
+  } catch (const std::exception &exe) {
+    MS_LOG(ERROR) << "Catch exception: " << exe.what();
+    return {};
+  }
+}
 }  // namespace
 
 Model::Model() {
@@ -54,167 +106,52 @@ Model::Model() {
 
 Model::~Model() {}
 
-#ifdef ENABLE_OPENSSL
-Status DecryptModel(const std::string &cropto_lib_path, const void *model_buf, size_t model_size, const Key &dec_key,
-                    const std::string &dec_mode, std::unique_ptr<Byte[]> *decrypt_buffer, size_t *decrypt_len) {
-  if (model_buf == nullptr) {
-    MS_LOG(ERROR) << "model_buf is nullptr.";
-    return kLiteError;
-  }
-  MS_CHECK_TRUE_RET(decrypt_len != nullptr, kLiteNullptr);
-  *decrypt_len = 0;
-  *decrypt_buffer = lite::Decrypt(cropto_lib_path, decrypt_len, reinterpret_cast<const Byte *>(model_buf), model_size,
-                                  dec_key.key, dec_key.len, dec_mode);
-  if (*decrypt_buffer == nullptr || *decrypt_len == 0) {
-    MS_LOG(ERROR) << "Decrypt buffer failed";
-    return kLiteError;
-  }
-  return kSuccess;
-}
-#endif
-
 Status Model::Build(const void *model_data, size_t data_size, ModelType model_type,
                     const std::shared_ptr<Context> &model_context) {
+  MS_CHECK_TRUE_MSG(impl_ != nullptr, Status(kLiteNullptr, "Model implement is nullptr!"),
+                    "Model implement is nullptr!");
+  MS_CHECK_TRUE_MSG(model_data != nullptr, Status(kLiteNullptr, "model_data is nullptr!"), "model_data is nullptr!");
+  MS_CHECK_TRUE_MSG(model_context != nullptr, Status(kLiteNullptr, "model_context is nullptr!"),
+                    "model_context is nullptr!");
+  auto ret = impl_->PreInfer(model_data, data_size, model_type, model_context);
+  if (ret != kSuccess) {
+    MS_LOG(ERROR) << "PreInfer failed!";
+    return ret;
+  }
+  return TryBuildWithTiming([=]() { return impl_->Build(model_data, data_size, model_type, model_context); });
+}
+
+Status Model::Build(const void *model_data, size_t data_size, const void *weight_data, size_t weight_size,
+                    ModelType model_type, const std::shared_ptr<Context> &model_context) {
   if (impl_ == nullptr) {
     MS_LOG(ERROR) << "Model implement is null.";
     return kLiteNullptr;
   }
-  try {
-    Status ret = impl_->Build(model_data, data_size, model_type, model_context);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "impl_->Build failed! ret = " << ret;
-      return ret;
-    }
-    return kSuccess;
-  } catch (const std::exception &exe) {
-    MS_LOG(ERROR) << "Catch exception: " << exe.what();
-    return kCoreFailed;
+  if (weight_data == nullptr || weight_size == 0) {
+    constexpr const char kMsg[] =
+      "The pointer to the model's independent weight file provided by the current user is null, and the "
+      "model weight size is zero. Please check whether the relevant parameters are correctly passed. If "
+      "the user's model architecture and weights are in a single MindIR file, please use other Build "
+      "interfaces; this interface is not recommended.";
+    MS_LOG(ERROR) << kMsg;
+    return Status(kLiteParamInvalid, kMsg);
   }
+  return TryBuildWithTiming(
+    [=]() { return impl_->Build(model_data, data_size, weight_data, weight_size, model_type, model_context); });
 }
 
 Status Model::Build(const std::vector<char> &model_path, ModelType model_type,
                     const std::shared_ptr<Context> &model_context) {
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return kLiteNullptr;
+  MS_CHECK_TRUE_MSG(impl_ != nullptr, Status(kLiteNullptr, "Model implement is nullptr!"),
+                    "Model implement is nullptr!");
+  MS_CHECK_TRUE_MSG(model_context != nullptr, Status(kLiteNullptr, "context is nullptr!"), "context is nullptr!");
+  auto ret = impl_->PreInfer(CharToString(model_path), model_type, model_context);
+  if (ret != kSuccess) {
+    MS_LOG(ERROR) << "PreInfer failed!";
+    return ret;
   }
-  try {
-    Status ret = impl_->Build(CharToString(model_path), model_type, model_context);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "impl_->Build failed! ret = " << ret;
-      return ret;
-    }
-    return kSuccess;
-  } catch (const std::exception &exe) {
-    MS_LOG(ERROR) << "Catch exception: " << exe.what();
-    return kCoreFailed;
-  }
-}
-
-Status Model::Build(const std::vector<char> &model_path, ModelType model_type,
-                    const std::shared_ptr<Context> &model_context, const Key &dec_key,
-                    const std::vector<char> &dec_mode, const std::vector<char> &cropto_lib_path) {
-#ifdef ENABLE_OPENSSL
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return kLiteNullptr;
-  }
-
-  if (dec_key.len > 0) {
-    size_t model_size;
-    auto model_buf = lite::ReadFile(CharToString(model_path).c_str(), &model_size);
-    if (model_buf == nullptr) {
-      MS_LOG(ERROR) << "Read model file failed";
-      return kLiteFileError;
-    }
-    std::unique_ptr<Byte[]> decrypt_buffer;
-    size_t decrypt_len = 0;
-    Status ret = DecryptModel(CharToString(cropto_lib_path), model_buf, model_size, dec_key, CharToString(dec_mode),
-                              &decrypt_buffer, &decrypt_len);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "Decrypt model failed.";
-      delete[] model_buf;
-      return ret;
-    }
-    try {
-      ret = impl_->Build(decrypt_buffer.get(), decrypt_len, model_type, model_context);
-      if (ret != kSuccess) {
-        delete[] model_buf;
-        MS_LOG(ERROR) << "impl_->Build failed! ret = " << ret;
-        return ret;
-      }
-      delete[] model_buf;
-      return kSuccess;
-    } catch (const std::exception &exe) {
-      delete[] model_buf;
-      MS_LOG(ERROR) << "Catch exception: " << exe.what();
-      return kCoreFailed;
-    }
-  } else {
-    try {
-      Status ret = impl_->Build(CharToString(model_path), model_type, model_context);
-      if (ret != kSuccess) {
-        MS_LOG(ERROR) << "impl_->Build failed! ret = " << ret;
-        return ret;
-      }
-      return kSuccess;
-    } catch (const std::exception &exe) {
-      MS_LOG(ERROR) << "Catch exception: " << exe.what();
-      return kCoreFailed;
-    }
-  }
-#else
-  MS_LOG(ERROR) << "The lib is not support Decrypt Model.";
-  return kLiteError;
-#endif
-}
-
-Status Model::Build(const void *model_data, size_t data_size, ModelType model_type,
-                    const std::shared_ptr<Context> &model_context, const Key &dec_key,
-                    const std::vector<char> &dec_mode, const std::vector<char> &cropto_lib_path) {
-#ifdef ENABLE_OPENSSL
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return kLiteNullptr;
-  }
-
-  if (dec_key.len > 0) {
-    std::unique_ptr<Byte[]> decrypt_buffer;
-    size_t decrypt_len = 0;
-    Status ret = DecryptModel(CharToString(cropto_lib_path), model_data, data_size, dec_key, CharToString(dec_mode),
-                              &decrypt_buffer, &decrypt_len);
-    if (ret != kSuccess) {
-      MS_LOG(ERROR) << "Decrypt model failed. ret = " << ret;
-      return ret;
-    }
-    try {
-      ret = impl_->Build(decrypt_buffer.get(), decrypt_len, model_type, model_context);
-      if (ret != kSuccess) {
-        MS_LOG(ERROR) << "impl_->Build failed! ret = " << ret;
-        return ret;
-      }
-      return kSuccess;
-    } catch (const std::exception &exe) {
-      MS_LOG(ERROR) << "Catch exception: " << exe.what();
-      return kCoreFailed;
-    }
-  } else {
-    try {
-      Status ret = impl_->Build(model_data, data_size, model_type, model_context);
-      if (ret != kSuccess) {
-        MS_LOG(ERROR) << "impl_->Build failed! ret = " << ret;
-        return ret;
-      }
-      return kSuccess;
-    } catch (const std::exception &exe) {
-      MS_LOG(ERROR) << "Catch exception: " << exe.what();
-      return kCoreFailed;
-    }
-  }
-#else
-  MS_LOG(ERROR) << "The lib is not support Decrypt Model.";
-  return kLiteError;
-#endif
+  auto model_path_str = CharToString(model_path);
+  return TryBuildWithTiming([=]() { return impl_->Build(model_path_str, model_type, model_context); });
 }
 
 Status Model::Build(GraphCell graph, const std::shared_ptr<Context> &model_context,
@@ -230,16 +167,7 @@ Status BuildTransferLearning(GraphCell backbone, GraphCell head, const std::shar
 }
 
 Status Model::Resize(const std::vector<MSTensor> &inputs, const std::vector<std::vector<int64_t>> &dims) {
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return kLiteNullptr;
-  }
-  try {
-    return impl_->Resize(inputs, dims);
-  } catch (const std::exception &exe) {
-    MS_LOG(ERROR) << "Catch exception: " << exe.what();
-    return kCoreFailed;
-  }
+  return TryExecute(impl_, [this, &inputs, &dims]() { return impl_->Resize(inputs, dims); });
 }
 
 Status Model::RunStep(const MSKernelCallBack &before, const MSKernelCallBack &after) {
@@ -254,16 +182,8 @@ Status Model::RunStep(const MSKernelCallBack &before, const MSKernelCallBack &af
 
 Status Model::Predict(const std::vector<MSTensor> &inputs, std::vector<MSTensor> *outputs,
                       const MSKernelCallBack &before, const MSKernelCallBack &after) {
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return kLiteNullptr;
-  }
-  try {
-    return impl_->Predict(inputs, outputs, before, after);
-  } catch (const std::exception &exe) {
-    MS_LOG(ERROR) << "Catch exception: " << exe.what();
-    return kCoreFailed;
-  }
+  return TryExecute(
+    impl_, [this, &inputs, outputs, &before, &after]() { return impl_->Predict(inputs, outputs, before, after); });
 }
 
 Status Model::Predict(const MSKernelCallBack &before, const MSKernelCallBack &after) {
@@ -288,29 +208,11 @@ bool Model::HasPreprocess() {
 }
 
 std::vector<MSTensor> Model::GetInputs() {
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return {};
-  }
-  try {
-    return impl_->GetInputs();
-  } catch (const std::exception &exe) {
-    MS_LOG(ERROR) << "Catch exception: " << exe.what();
-    return {};
-  }
+  return TryGetTensors(impl_, [this]() { return impl_->GetInputs(); });
 }
 
 std::vector<MSTensor> Model::GetOutputs() {
-  if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null.";
-    return {};
-  }
-  try {
-    return impl_->GetOutputs();
-  } catch (const std::exception &exe) {
-    MS_LOG(ERROR) << "Catch exception: " << exe.what();
-    return {};
-  }
+  return TryGetTensors(impl_, [this]() { return impl_->GetOutputs(); });
 }
 
 MSTensor Model::GetInputByTensorName(const std::vector<char> &name) {
@@ -322,7 +224,7 @@ MSTensor Model::GetInputByTensorName(const std::vector<char> &name) {
     return impl_->GetInputByTensorName(CharToString(name));
   } catch (const std::exception &exe) {
     MS_LOG(ERROR) << "Catch exception: " << exe.what();
-    return {};
+    return MSTensor(nullptr);
   }
 }
 
@@ -356,13 +258,13 @@ Status Model::BindGLTexture2DMemory(const std::map<std::string, unsigned int> &i
 Status Model::LoadConfig(const std::vector<char> &config_path) {
   if (impl_ == nullptr) {
     MS_LOG(ERROR) << "Model implement is null.";
-    return Status(kLiteFileError, "Fail to load config file.");
+    return Status(kLiteNullptr, "Model implement is nullptr, failed to load config file.");
   }
 
   auto ret = impl_->LoadConfig(CharToString(config_path));
   if (ret != kSuccess) {
-    MS_LOG(ERROR) << "Fail to load config file.";
-    return Status(kLiteFileError, "Invalid config file.");
+    MS_LOG(ERROR) << "The config file is invalid, failed to load config file.";
+    return ret;
   }
   return kSuccess;
 }
@@ -371,12 +273,12 @@ Status Model::UpdateConfig(const std::vector<char> &section,
                            const std::pair<std::vector<char>, std::vector<char>> &config) {
   if (impl_ == nullptr) {
     MS_LOG(ERROR) << "Model implement is null.";
-    return Status(kLiteFileError, "Fail to update config file.");
+    return Status(kLiteNullptr, "Model implement is nullptr, failed to update config file.");
   }
   auto ret = impl_->UpdateConfig(CharToString(section), {CharToString(config.first), CharToString(config.second)});
   if (ret != kSuccess) {
-    MS_LOG(ERROR) << "Fail to update config file.";
-    return Status(kLiteFileError, "Fail to update config file.");
+    MS_LOG(ERROR) << "Failed to update config file.";
+    return ret;
   }
   return kSuccess;
 }
@@ -464,18 +366,6 @@ bool Model::GetTrainMode() const {
   return false;
 }
 
-// cppcheck-suppress passedByValue
-Status Train(int epochs, std::shared_ptr<dataset::Dataset> ds, std::vector<TrainCallBack *> cbs) {
-  MS_LOG(ERROR) << "Unsupported Feature.";
-  return kLiteNotSupport;
-}
-
-// cppcheck-suppress passedByValue
-Status Evaluate(std::shared_ptr<dataset::Dataset> ds, std::vector<TrainCallBack *> cbs) {
-  MS_LOG(ERROR) << "Unsupported Feature.";
-  return kLiteNotSupport;
-}
-
 std::vector<char> Model::GetModelInfo(const std::vector<char> &key) {
   std::vector<char> ret;
   if (impl_ == nullptr) {
@@ -499,8 +389,8 @@ std::vector<char> Model::GetModelInfo(const std::vector<char> &key) {
 
 Status Model::Finalize() {
   if (impl_ == nullptr) {
-    MS_LOG(ERROR) << "Model implement is null!";
-    return kLiteNullptr;
+    MS_LOG(ERROR) << "Model implement is nullptr.";
+    return Status(kLiteNullptr, "Model implement is nullptr.");
   }
   return impl_->Finalize();
 }

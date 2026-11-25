@@ -48,10 +48,10 @@ def expand_dims(a, axis):
     Args:
         a (Tensor): Input tensor array.
         axis (Union[int, list(int), tuple(int)]): Position in the expanded axes where
-            the new axis is placed,
+            the new axis is placed.
 
     Returns:
-        Tensor, with the number of dimensions increased at specified axis.
+        Tensor, with the number of dimensions increased at the specified axis.
 
     Raises:
         TypeError: If input arguments have types not specified above.
@@ -316,7 +316,7 @@ def ravel(x):
         Flattened tensor, has the same data type as the original tensor `x`.
 
     Raises:
-        TypeError: If `x` is not tensor.
+        TypeError: If `x` is not a tensor.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -379,11 +379,11 @@ def concatenate(arrays, axis=0):
     Joins a sequence of tensors along an existing axis.
 
     Note:
-        To match Numpy behaviour, :math:`axis >= 32` will not cause value error, the
+        To match Numpy behaviour, :math:`axis >= 32` will not cause ValueError,
         `axis` will be treated as ``None`` instead.
 
     Args:
-        arrays (Union[Tensor, tuple(Tensor), list(Tensor)]): a tensor or a list
+        arrays (Union[Tensor, tuple(Tensor), list(Tensor)]): A tensor or a list
             of tensors to be concatenated.
         axis (Union[None, int], optional): The axis along which the tensors will be joined,
             if `axis` is ``None``, tensors are flattened before use. Default: ``0`` .
@@ -462,7 +462,7 @@ def append(arr, values, axis=None):
 
     Raises:
         TypeError: If input arguments have types not specified above.
-        ValueError: If specified axis exceeds `arr.ndim`.
+        ValueError: If specified `axis` exceeds `arr.ndim`.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -488,8 +488,8 @@ def append(arr, values, axis=None):
 
 def column_stack(tup):
     """
-    Stacks 1-D tensors as columns into a 2-D tensor. 2-D tensors are stacked as-is,
-    like np.hstack.
+    Stacks 1-D tensors as columns into a 2-D tensor. 2-D tensors are stacked as-is.
+    This is similar to np.hstack.
 
     Args:
         tup (Union[Tensor, tuple, list]): A sequence of 1-D or 2-D tensors. All
@@ -585,7 +585,7 @@ def hstack(tup):
     Args:
         tup (Union[Tensor, tuple, list]): A sequence of 1-D or 2-D tensors. The
             tensors must have the same shape along all but the second axis, except
-            1-D tensors which can be any length.
+            1-D tensors, which can be of any length.
 
     Returns:
         Stacked Tensor, formed by stacking the given tensors.
@@ -624,10 +624,10 @@ def hstack(tup):
 
 def dstack(tup):
     """
-    Stacks tensors in sequence depth wise (along the third axis).
+    Stacks tensors in sequence depth-wise (along the third axis).
     This is equivalent to concatenation along the third axis. 1-D tensors :math:`(N,)` should be
-    reshaped to :math:`(1,N,1)`.
-    2-D tensors :math:`(M,N)` should be reshaped to :math:`(M,N,1)` before concatenation.
+    reshaped to :math:`(1, N, 1)`.
+    2-D tensors :math:`(M, N)` should be reshaped to :math:`(M, N, 1)` before concatenation.
 
     Args:
         tup (Union[Tensor, tuple, list]): A sequence of tensors. The tensors must have the same shape along all but
@@ -765,7 +765,7 @@ def atleast_1d(*arys):
     """
     Converts inputs to arrays with at least one dimension.
 
-    Scalar inputs are converted to 1-dimensional arrays, whilst
+    Scalar inputs are converted to 1-dimensional arrays, while
     higher-dimensional inputs are preserved.
 
     Note:
@@ -773,10 +773,10 @@ def atleast_1d(*arys):
         tensors.
 
     Args:
-        *arys (Tensor): one or more input tensors.
+        *arys (Tensor): One or more input tensors.
 
     Returns:
-        Tensor, or list of tensors, each with ``a.ndim >= 1``.
+        Tensor or list of tensors, each with ``a.ndim >= 1``.
 
     Raises:
         TypeError: If the input is not a tensor.
@@ -809,8 +809,9 @@ def atleast_2d(*arys):
     Note:
         In graph mode, returns a tuple of tensor instead of a list of
         tensors.
+
     Args:
-        *arys (Tensor): one or more input tensors.
+        *arys (Tensor): One or more input tensors.
 
     Returns:
         Tensor, or list of tensors, each with ``a.ndim >= 2``.
@@ -848,7 +849,7 @@ def atleast_3d(*arys):
         tensors.
 
     Args:
-        *arys (Tensor): one or more input tensors.
+        *arys (Tensor): One or more input tensors.
 
     Returns:
         Tensor, or list of tensors, each with ``a.ndim >= 3``. For example,
@@ -896,8 +897,8 @@ def stack(arrays, axis=0):
     Joins a sequence of arrays along a new axis.
 
     The `axis` parameter specifies the index of the new axis in the
-    dimensions of the result. For example, if ``axis=0`` it will be the
-    first dimension and if ``axis=-1`` it will be the last dimension.
+    dimensions of the result. For example, if ``axis=0``, it will be the
+    first dimension and if ``axis=-1``, it will be the last dimension.
 
     Note:
         Numpy argument out is not supported.
@@ -958,7 +959,7 @@ class UniqueNet(Cell):
     """The operation is wrapped inside a model. """
 
     def __init__(self):
-        super(UniqueNet, self).__init__()
+        super().__init__()
         self.unique = ops.Unique()
 
     def construct(self, x):
@@ -981,13 +982,13 @@ def unique(x, return_inverse=False):
 
     Returns:
         Tensor or tuple of Tensors.
-        If `return_inverse` is `False`, return the unique tensor, otherwise return tuple of tensors.
-
-    Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        If `return_inverse` is ``False``, return the unique tensor, otherwise return tuple of tensors.
 
     Raises:
         TypeError: If `x` is not tensor.
+
+    Supported Platforms:
+        ``Ascend`` ``GPU`` ``CPU``
 
     Examples:
         >>> import mindspore.numpy as np
@@ -1056,7 +1057,7 @@ def roll(a, shift, axis=None):
     """
     Rolls a tensor along given axes.
 
-    Elements that rolls beyond the last position are re-introduced at the first.
+    Elements that roll beyond the last position are re-introduced at the first.
 
     Args:
         a (Tensor): Input tensor.
@@ -1147,7 +1148,7 @@ def _get_moved_shape(shape, perm):
     Helper function for moveaxis, returns the permuted shape after
     applying perm.
     """
-    return tuple([shape[i] for i in perm])
+    return tuple(shape[i] for i in perm)
 
 
 def moveaxis(a, source, destination):
@@ -1200,12 +1201,12 @@ def tile(a, reps):
     """
     Constructs an array by repeating `a` the number of times given by `reps`.
 
-    If `reps` has length `d`, the result will have dimension of ``max(d, a.ndim)``.
+    If `reps` has length `d`, the result will have a dimension of ``max(d, a.ndim)``.
     If ``a.ndim < d``, `a` is promoted to be d-dimensional by prepending new axes.
     So a shape (3,) array is promoted to (1, 3) for 2-D replication, or
     shape (1, 1, 3) for 3-D replication. If this is not the desired behavior,
-    promote `a` to d-dimensions manually before calling this function.
-    If ``a.ndim > d``, `reps` is promoted to ``a.ndim`` by pre-pending 1's to it. Thus
+    promote `a` to d-dimensional manually before calling this function.
+    If ``a.ndim > d``, `reps` is promoted to ``a.ndim`` by prepending 1's to it. Thus
     for an `a` of shape (2, 3, 4, 5), a `reps` of (2, 2) is treated as (1, 1, 2, 2).
 
     Args:
@@ -1470,7 +1471,7 @@ def convert_neg_indices(indices, ndim):
     """converts negative values in tuple/list indices"""
     def canonicalizer(ax):
         return ax + ndim if ax < 0 else ax
-    indices = tuple([canonicalizer(axis) for axis in indices])
+    indices = tuple(canonicalizer(axis) for axis in indices)
     return indices
 
 
@@ -1561,7 +1562,7 @@ def hsplit(x, indices_or_sections):
         A list of sub-tensors.
 
     Raises:
-        TypeError: If argument `indices_or_sections` is not integer.
+        TypeError: If argument `indices_or_sections` is not an integer.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -1593,10 +1594,10 @@ def dsplit(x, indices_or_sections):
     Args:
         x (Tensor): A Tensor to be divided.
         indices_or_sections (Union[int, tuple(int), list(int)]):
-            If integer, :math:`N`, the tensor will be divided into
+            If an integer, :math:`N`, the tensor will be divided into
             :math:`N` equal tensors along axis.
             If tuple(int), list(int) or of sorted integers,
-            the entries indicate where along axis the array is split.
+            the entries indicate where along the axis the array is split.
             For example, :math:`[2, 3]` would, for :math:`axis=0`, result in
             three sub-tensors :math:`x[:2]`, :math:`x[2:3]` and :math:`x[3:]`.
             If an index exceeds the dimension of the array along axis,
@@ -1606,7 +1607,7 @@ def dsplit(x, indices_or_sections):
         A list of sub-tensors.
 
     Raises:
-        TypeError: If argument `indices_or_sections` is not integer.
+        TypeError: If argument `indices_or_sections` is not an integer.
 
     Supported Platforms:
         ``Ascend`` ``GPU`` ``CPU``
@@ -1631,17 +1632,17 @@ def dsplit(x, indices_or_sections):
 
 @_primexpr
 def _get_flip_start(ndim, shape, axes):
-    return tuple([shape[i] - 1 if i in axes else 0 for i in range(ndim)])
+    return tuple(shape[i] - 1 if i in axes else 0 for i in range(ndim))
 
 
 @_primexpr
 def _get_flip_end(ndim, shape, axes):
-    return tuple([-shape[i] - 1 if i in axes else shape[i] + 1 for i in range(ndim)])
+    return tuple(-shape[i] - 1 if i in axes else shape[i] + 1 for i in range(ndim))
 
 
 @_primexpr
 def _get_flip_strides(ndim, axes):
-    return tuple([-1 if i in axes else 1 for i in range(ndim)])
+    return tuple(-1 if i in axes else 1 for i in range(ndim))
 
 
 def flip(m, axis=None):
@@ -2365,7 +2366,7 @@ def piecewise(x, condlist, funclist, *args, **kw):
             value, used wherever all conditions are false.
         funclist (Union[list[callables], list[scalars]]): Each function is evaluated over
             `x` wherever its corresponding condition is True. It should take a 1d array as input
-            and give an 1d array or a scalar value as output. If, instead of a callable, a scalar
+            and give a 1d array or a scalar value as output. If, instead of a callable, a scalar
             is provided then a constant function ``(lambda x: scalar)`` is assumed.
         args (any): Any further arguments given to `piecewise` are passed to the functions upon
             execution, i.e., if called ``piecewise(..., ..., 1, 'a')``, then each function is
@@ -2417,7 +2418,7 @@ def unravel_index(indices, shape, order='C'):
     Converts a flat index or array of flat indices into a tuple of coordinate arrays.
 
     Note:
-        Out-of-bound indices are clipped by the boundaries of `shape` instead of raising
+        Out-of-bounds indices are clipped by the boundaries of `shape` instead of raising
         an error.
 
     Args:
@@ -2430,11 +2431,11 @@ def unravel_index(indices, shape, order='C'):
     Returns:
         Tensor, each array in the tuple has the same shape as the indices array.
 
-    Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
-
     Raises:
         ValueError: If `order` is not 'C' or 'F'.
+
+    Supported Platforms:
+        ``Ascend`` ``GPU`` ``CPU``
 
     Examples:
         >>> import mindspore.numpy as np
@@ -2566,7 +2567,7 @@ def intersect1d(ar1, ar2, assume_unique=False, return_indices=False):
                               If `True` but `ar1` or `ar2` are not unique,
                               incorrect results and out-of-bounds indices could result.
                               Default: ``False``.
-        return_indices (bool): If `True`, the indices which correspond to the intersection of two Tensors are returned.
+        return_indices (bool): If `True`, the indices that correspond to the intersection of two Tensors are returned.
                                The first instance of a value is used if there are multiple.
                                Default: ``False``.
 

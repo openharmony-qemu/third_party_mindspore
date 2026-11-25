@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2025 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,34 +14,38 @@
  * limitations under the License.
  */
 
-#include "pynative/utils/pynative_execute.h"
-#include "tools/silent_detect/silent_check/silent_check.h"
-#include "pynative/utils/pynative_utils.h"
+#include "include/pynative/utils/pynative_execute.h"
+#include "include/pynative/utils/pynative_utils.h"
+#include "pynative/backward/grad_utils.h"
 #include "pynative/backward/hook/function_py.h"
-#include "pynative/utils/predict_out_type_map.h"
+#include "include/frontend/jit/ps/parse/py_data_convert.h"
+#include "include/utils/pynative/common_utils.h"
 #include "pynative/forward/pyboost/auto_grad_register.h"
-#include "include/common/utils/tensor_py.h"
-#include "frontend/jit/ps/debug/trace.h"
-#include "pybind_api/pybind_patch.h"
+#include "include/utils/tensor_py.h"
 #include "pybind_api/gil_scoped_long_running.h"
 #include "pynative/backward/hook/hook_py.h"
-#include "include/common/utils/config_manager.h"
-#include "include/common/pybind_api/api_register.h"
-#include "frontend/optimizer/ad/grad.h"
-#include "frontend/jit/ps/pass.h"
-#include "runtime/pynative/op_executor.h"
-#include "runtime/pynative/op_compiler.h"
-#include "runtime/pynative/op_runner.h"
-#include "runtime/pynative/lazy_fusion.h"
+#include "pynative/backward/hook/saved_tensor_hook.h"
+#include "utils/config_manager.h"
+#include "include/frontend/optimizer/ad/grad_interface.h"
+#include "include/pynative/utils/runtime/op_executor.h"
+#include "include/pynative/utils/runtime/op_compiler.h"
+#include "include/pynative/utils/runtime/op_runner.h"
+#include "include/pynative/utils/runtime/lazy_fusion.h"
 #include "tools/profiler/profiler.h"
 #include "tools/profiler/profiling.h"
 #include "ir/cell.h"
-#include "include/common/utils/python_utils.h"
-#include "include/runtime/hardware_abstract/kernel_base/kernel_mod_cache.h"
-#include "runtime/pipeline/pipeline.h"
-#include "include/common/utils/convert_utils_py.h"
-#include "include/common/pynative/adapter.h"
-#include "include/common/pynative/variable.h"
+#include "include/utils/python_utils.h"
+#include "include/pynative/utils/pyboost/kernel_mod_cache.h"
+#include "include/pynative/utils/pyboost/functions/auto_grad_guard.h"
+#include "include/frontend/jit/ps/pass_interface.h"
+#include "include/runtime/pipeline/pipeline.h"
+#include "include/utils/pynative/adapter.h"
+#include "include/utils/pynative/variable.h"
+#include "include/pynative/forward/pyboost/fallback.h"
+#include "include/pynative/forward/pyboost/converter.h"
+#include "include/utils/pynative/dispatch/ms_dispatch.h"
+#include "include/utils/stub_tensor.h"
+#include "pybind_api/pynative/pynative_api.h"
 
 namespace mindspore::pynative {
 std::shared_ptr<PyNativeExecutor> PyNativeExecutor::executor_ = nullptr;
@@ -50,21 +54,11 @@ GradExecutorPtr PyNativeExecutor::grad_executor_ = nullptr;
 std::mutex PyNativeExecutor::instance_lock_;
 namespace {
 template <typename T, typename... Args>
-T PyNativeExecutorTry(const std::function<T(const Args &...)> &method, const Args &... args) {
+T PyNativeExecutorTry(const std::function<T(const Args &...)> &method, const Args &...args) {
   const auto &inst = PyNativeExecutor::GetInstance();
   MS_EXCEPTION_IF_NULL(inst);
   MS_EXCEPTION_IF_NULL(method);
-  auto already_set_error_handler = [&inst]() {
-    // Print function call stack info before release.
-    std::ostringstream oss;
-    trace::TraceGraphEval();
-    trace::GetEvalStackInfo(oss);
-    // Call py::print to output function call stack to STDOUT, in case of output the log to file, the user can see
-    // these info from screen, no need to open log file to find these info.
-    py::print(oss.str());
-    MS_LOG(ERROR) << oss.str();
-    inst->ClearRes();
-  };
+  auto already_set_error_handler = [&inst]() { inst->ClearRes(); };
 
   if constexpr (std::is_same_v<T, void>) {
     HandleExceptionRethrow([&method, &args...]() { method(args...); }, already_set_error_handler,
@@ -100,17 +94,157 @@ void PyNativeExecutor::StoreAsyncStatus(const FrontendOpRunInfoPtr &op_run_info)
   op_run_info->async_status.disable_mix_precision = forward_executor()->CellNotSetMixedPrecision(op_run_info);
 }
 
+bool CheckHasFallback(const py::args &args) {
+  if (!fallback_enabled()) {
+    return false;
+  }
+  constexpr size_t kPyInputsIdx = 2;
+  PyObject *inputs = args[kPyInputsIdx].ptr();
+  bool is_list = PyList_Check(inputs);
+  Py_ssize_t size = is_list ? PyList_Size(inputs) : (PyTuple_Check(inputs) ? PyTuple_Size(inputs) : 0);
+  for (Py_ssize_t i = 0; i < size; ++i) {
+    PyObject *item = is_list ? PyList_GetItem(inputs, i) : PyTuple_GetItem(inputs, i);
+    if (pynative::PyObjectHasFallbackAttr(item)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CheckHasMsDispatch(const FrontendOpRunInfoPtr &op_run_info) {
+  if (!ms_dispatch_enabled()) {
+    return false;
+  }
+  const auto &values = op_run_info->op_grad_info->input_value;
+  return std::any_of(values.begin(), values.end(), [](const ValuePtr &value) {
+    MS_EXCEPTION_IF_NULL(value);
+    if (value->isa<Tensor>()) {
+      return detail::CheckMsDispatch(value->cast<TensorPtr>());
+    } else if (value->isa<ValueTuple>()) {
+      return detail::CheckMsDispatch(value->cast<ValueTuplePtr>());
+    } else if (value->isa<stub::StubNode>()) {
+      auto stub_node = value->cast<stub::StubNodePtr>();
+      MS_EXCEPTION_IF_NULL(stub_node);
+      return detail::CheckMsDispatch(stub_node->WaitValue());
+    }
+    return false;
+  });
+}
+
+bool ShouldDispatchCallback(const FrontendOpRunInfoPtr &op_run_info) {
+  // First check if there is an active dispatch guard
+  if (HasActiveDispatchGuard()) {
+    return true;
+  }
+  // Then check tensor-level ms_dispatch
+  return CheckHasMsDispatch(op_run_info);
+}
+
 py::object PyNativeExecutor::RunOpStub(const py::args &args) const {
   FrontendOpRunInfoPtr op_run_info = forward_executor()->GenerateOpRunInfo(args, true);
   runtime::ProfilerRecorder profiler(runtime::ProfilerModule::kPynative, runtime::ProfilerEvent::kRunOp,
                                      op_run_info->base_op_run_info.op_name, false, true);
-  SetCallbackForInputTensor(op_run_info->op_grad_info->input_value);
 
-  StoreAsyncStatus(op_run_info);
+  if (CheckHasFallback(args)) {
+    auto op_call =
+      std::make_shared<OpCall>(op_run_info->base_op_run_info.op_name,
+                               [this](const py::args &args, const py::kwargs &kwargs) { return RunOpStub(args); });
+    return pynative::HandleFallback(args, py::kwargs(), py::cast(op_call));
+  }
+
   forward_executor()->WaitForwardTask();
-  // RunOp sync
+
+  if (ShouldDispatchCallback(op_run_info)) {
+    return RunOpDispatch(args, op_run_info);
+  }
+
+  SetCallbackForInputTensor(op_run_info->op_grad_info->input_value);
+  StoreAsyncStatus(op_run_info);
   PyNativeExecutorTry(forward_executor()->RunOpS, op_run_info);
   return py::reinterpret_steal<py::object>(tensor::Wrap(op_run_info->real_out));
+}
+
+py::object PyNativeExecutor::RunOpDispatch(const py::args &args, const FrontendOpRunInfoPtr &op_run_info) const {
+  MS_LOG(DEBUG) << "Should dispatch to callback.";
+  auto [dispatch_callback, is_guard_callback] = GetDispatchCallbackFromInput(args);
+  bool callback_called = false;
+
+  py::object result;
+  if (is_guard_callback) {
+    GuardChainScope guard_chain_scope;
+    auto cpp_callback = [this, &callback_called](const py::args &inner_args) -> py::object {
+      callback_called = true;
+      return RunOpStub(inner_args);
+    };
+    result = detail::InvokeGuardChain(cpp_callback, args, op_run_info->base_op_run_info.op_name);
+  } else if (!dispatch_callback.is_none()) {
+    auto op_call = std::make_shared<OpCall>(op_run_info->base_op_run_info.op_name,
+                                            [this, &callback_called](const py::args &a, const py::kwargs &kw) {
+                                              callback_called = true;
+                                              return RunOpStub(a);
+                                            });
+    result = dispatch_callback(py::cast(op_call), args);
+  } else {
+    MS_LOG(WARNING) << "ShouldDispatchCallback returned true but no callback found, falling through to normal path";
+    SetCallbackForInputTensor(op_run_info->op_grad_info->input_value);
+    StoreAsyncStatus(op_run_info);
+    PyNativeExecutorTry(forward_executor()->RunOpS, op_run_info);
+    return py::reinterpret_steal<py::object>(tensor::Wrap(op_run_info->real_out));
+  }
+
+  if (!callback_called) {
+    PostDispatchGrad(op_run_info, result);
+  }
+  return result;
+}
+
+void PyNativeExecutor::PostDispatchGrad(const FrontendOpRunInfoPtr &op_run_info, const py::object &result) const {
+  if (!op_run_info->requires_grad) {
+    return;
+  }
+
+  auto out_value = parse::data_converter::PyObjToValue(result);
+  op_run_info->op_grad_info->out_value = out_value;
+  op_run_info->real_out = out_value;
+
+  // Mark output tensor(s) with kOpOutput metadata so downstream ops see requires_grad()=true.
+  // This mirrors what the pyboost path does in ProcessSingleOutput for kernel-produced outputs.
+  // Without this, the async ForwardOpGradImpl sets grad_node on a fresh AutoGradMetaData, but
+  // downstream ops (e.g. SumExt via pyboost) may reference a different tensor instance that
+  // still lacks metadata, causing NeedGrad() to return false.
+  for (const auto &v : CommonUtils::FlattenTensorSeqInValue(out_value)) {
+    if (v->isa<tensor::Tensor>()) {
+      auto tensor = v->cast<tensor::TensorPtr>();
+      if (tensor->auto_grad_meta_data() == nullptr) {
+        tensor->set_auto_grad_meta_data(std::make_shared<autograd::AutoGradMetaData>(InputType::kOpOutput));
+      } else {
+        tensor->auto_grad_meta_data()->set_input_type(InputType::kOpOutput);
+      }
+    }
+  }
+
+  auto out_abs = CommonUtils::SetAbstractValueToAnyValue(out_value->ToAbstract());
+  op_run_info->op_grad_info->out_abs = out_abs;
+  op_run_info->base_op_run_info.abstract = out_abs;
+
+  for (size_t i = 0; i < op_run_info->input_size; ++i) {
+    if (op_run_info->op_grad_info->input_abs[i] == nullptr) {
+      op_run_info->op_grad_info->input_abs[i] =
+        CommonUtils::SetAbstractValueToAnyValue(op_run_info->op_grad_info->input_value[i]->ToAbstract());
+    }
+  }
+
+  for (size_t i = 0; i < op_run_info->input_size; ++i) {
+    const auto &input = op_run_info->op_grad_info->input_value[i];
+    if (input->isa<tensor::Tensor>()) {
+      op_run_info->op_grad_info->input_value_grad_type[i] =
+        AutoGradUtil::SetTensorGradInfo(input->cast<tensor::TensorPtr>());
+    }
+  }
+
+  SetCallbackForInputTensor(op_run_info->op_grad_info->input_value);
+  StoreAsyncStatus(op_run_info);
+  forward_executor()->ForwardOpGradImpl(op_run_info->op_grad_info, op_run_info->async_status);
 }
 
 py::object PyNativeExecutor::RunSliceOpStub(const std::vector<ValuePtr> &input_values,
@@ -174,7 +308,6 @@ void PyNativeExecutor::set_kernel_build_server_dir(const py::object &kernel_buil
 
 void PyNativeExecutor::ClearRes() const {
   runtime::Pipeline::Get().WaitAll();
-  silentcheck::SilentCheckerBase::ClearAll();
   // Clear forward tasks before clear op graphs cache.
   pynative::OpCompiler::GetInstance().ClearAllCache();
   kernel::KernelModCache::GetInstance().ClearAllCache();
@@ -194,7 +327,7 @@ void PyNativeExecutor::ClearRes() const {
   if (grad_executor_ != nullptr) {
     grad_executor_->ClearRes();
   }
-  ad::CleanRes();
+  ad::ClearDFunctor();
   pipeline::ReclaimOptimizer();
   MS_LOG(DEBUG) << "Clear all res";
 }
@@ -226,10 +359,9 @@ bool PyNativeExecutor::RequiresGrad() const { return GradState::Get().RequiresGr
 
 bool PyNativeExecutor::IsHighOrder() const { return grad_executor()->IsHighOrderTopCell(); }
 
-py::object PyNativeExecutor::CheckAlreadyRun(const prim::GradOperationPtr &grad, const py::object &obj,
-                                             const py::object &weights, const py::object &grad_hash_id,
-                                             const py::args &args, const py::kwargs &kwargs) const {
-  return grad_executor()->CheckAlreadyRun(grad, obj, weights, grad_hash_id, args, kwargs);
+py::object PyNativeExecutor::CheckAlreadyRun(const py::object &obj, const py::args &args,
+                                             const py::kwargs &kwargs) const {
+  return grad_executor()->CheckAlreadyRun(obj, args, kwargs);
 }
 
 void PyNativeExecutor::NewGraph(const py::object &obj, const py::args &args) const {
@@ -286,9 +418,7 @@ void PyNativeExecutor::set_forward_use_dynamic_shape_process(bool flag) const {
   }
 }
 
-void PyNativeExecutor::SetDynamicInput(const py::object &obj, const py::args &args) const {
-  grad_executor()->SaveDynamicInputsCells(obj, args);
-}
+void PyNativeExecutor::SetDynamicInput(const py::object &obj) const { grad_executor()->SaveDynamicInputsCells(obj); }
 
 py::object PyNativeExecutor::GetDynamicInput(const py::object &actual_input) const { return actual_input; }
 
@@ -346,9 +476,50 @@ void PyNativeExecutor::QueueBackwardFinalCallback(const py::object &callback) co
   });
 }
 
-void RegPyNativeExecutor(const py::module *m) {
-  autograd::RegFunctionBase(m);
+void PyNativeExecutor::PushSavedTensorHook(const py::function &pack_hook, const py::function &unpack_hook) {
+  autograd::DefaultSavedTensorHookUtil::PushHook(pack_hook, unpack_hook);
+}
 
+void PyNativeExecutor::PopSavedTensorHook() { autograd::DefaultSavedTensorHookUtil::PopHook(); }
+
+std::optional<std::string> PyNativeExecutor::DisableSavedTensorHook(const string &error_msg,
+                                                                    bool is_error_on_outer_hook = true) {
+  auto pre_disable_error_msg = autograd::DefaultSavedTensorHookUtil::Disable(error_msg, is_error_on_outer_hook);
+  return pre_disable_error_msg;
+}
+
+void PyNativeExecutor::SetSavedTensorHookDisableErrorMessage(std::optional<std::string> error_msg) {
+  autograd::DefaultSavedTensorHookUtil::SetDisableErrorMessage(std::move(error_msg));
+}
+
+bool PyNativeExecutor::DisableFrontendAndBpropPipeline() {
+  auto &pipeline = runtime::Pipeline::Get();
+  bool pre_disable =
+    pipeline.frontend_stage()->IsMultiThreadDisabled() || pipeline.bprop_stage()->IsMultiThreadDisabled();
+
+  pipeline.WaitFrontendAndBprop();
+  pipeline.frontend_stage()->SetMultiThreadDisabled(true);
+  pipeline.bprop_stage()->SetMultiThreadDisabled(true);
+  return pre_disable;
+}
+
+void PyNativeExecutor::EnableFrontendAndBpropPipeline() {
+  runtime::Pipeline::Get().frontend_stage()->SetMultiThreadDisabled(false);
+  runtime::Pipeline::Get().bprop_stage()->SetMultiThreadDisabled(false);
+}
+
+bool PyNativeExecutor::IsSavedTensorHookActive() { return autograd::DefaultSavedTensorHookUtil::IsActive(); }
+
+int64_t PyNativeExecutor::CurrentAutoDiffEngineId() {
+  return autograd::impl::CurrentAutoDiffEngine() ? autograd::impl::CurrentAutoDiffEngine()->CurrentAutoDiffEngineId()
+                                                 : -1;
+}
+
+void PyNativeExecutor::NewEmptyGraph() { grad_executor_->PushInputArgsInfoStack(nullptr); }
+
+void PyNativeExecutor::EndEmptyGraph() { grad_executor_->PopInputArgsInfoStack(); }
+
+void RegPyNativeExecutor(const py::module *m) {
   using autograd::CreationType;
   py::enum_<CreationType>(*m, "CreationType")
     .value("DEFAULT", CreationType::kDefault)
@@ -392,7 +563,22 @@ void RegPyNativeExecutor(const py::module *m) {
     .def("constant_folding", &PyNativeExecutor::CallConstantFolding, "Call Constant Folding Primitive")
     .def("set_creation_type", &PyNativeExecutor::SetCreationType, "Set tensor's view creation type")
     .def("queue_backward_final_callback", &PyNativeExecutor::QueueBackwardFinalCallback,
-         "Queue Backward Final Callback");
+         "Queue Backward Final Callback")
+    .def("push_saved_tensor_hook", &PyNativeExecutor::PushSavedTensorHook, "push saved tensor hook")
+    .def("pop_saved_tensor_hook", &PyNativeExecutor::PopSavedTensorHook, "pop saved tensor hook")
+    .def("disable_saved_tensor_hook", &PyNativeExecutor::DisableSavedTensorHook, "disable saved tensors hook")
+    .def("set_saved_tensor_hook_disable_error_message", &PyNativeExecutor::SetSavedTensorHookDisableErrorMessage,
+         "set saved tensor hook disable error message")
+    .def("disable_frontend_and_bprop_pipeline", &PyNativeExecutor::DisableFrontendAndBpropPipeline,
+         "disable frontend and bprop pipeline")
+    .def("enable_frontend_and_bprop_pipeline", &PyNativeExecutor::EnableFrontendAndBpropPipeline,
+         "enable frontend and bprop pipeline,")
+    .def("is_saved_tensor_hook_active", &PyNativeExecutor::IsSavedTensorHookActive,
+         "is current context saved tensor hook active")
+    .def("get_current_autodiff_engine_id", &PyNativeExecutor::CurrentAutoDiffEngineId,
+         "get current auto diff engine ids")
+    .def("new_empty_graph", &PyNativeExecutor::NewEmptyGraph, "new empty graph")
+    .def("end_empty_graph", &PyNativeExecutor::EndEmptyGraph, "end empty graph");
 }
 
 struct PyNativeExecutorRegister {

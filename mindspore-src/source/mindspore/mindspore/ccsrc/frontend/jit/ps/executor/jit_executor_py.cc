@@ -1,5 +1,5 @@
 /**
- * Copyright 2024-2025 Huawei Technologies Co., Ltd
+ * Copyright 2024-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,23 +14,31 @@
  * limitations under the License.
  */
 
-#include "frontend/jit/ps/executor/jit_executor_py.h"
+#include "include/frontend/jit/ps/executor/jit_executor_py.h"
 
+#include <memory>
+#include <string>
 #include <vector>
 #include <utility>
 
-#include "frontend/jit/ps/executor/graph_executor_py.h"
+#include "include/frontend/jit/ps/pass_interface.h"
+#include "include/frontend/jit/ps/pipeline_interface.h"
+#include "include/frontend/jit/ps/parse/py_data_convert.h"
+#include "include/frontend/jit/ps/executor/graph_executor_py.h"
+#include "include/frontend/optimizer/ad/grad_interface.h"
 #include "frontend/jit/ps/pass.h"
 #include "frontend/jit/ps/pipeline.h"
-#include "frontend/jit/ps/silent_check.h"
 #include "frontend/jit/ps/event_message_print.h"
 #include "frontend/jit/ps/validator.h"
+#include "frontend/jit/ps/static_analysis/parameter_forward_hook.h"
 #include "frontend/optimizer/ad/dfunctor.h"
 #include "frontend/optimizer/ad/prim_bprop_optimizer.h"
 #include "utils/phase.h"
-#include "include/common/fallback.h"
-#include "include/common/utils/compile_cache_context.h"
-#include "backend/backend_manager/backend_manager.h"
+#include "include/utils/pipeline/fallback.h"
+#include "include/utils/compile_cache_context.h"
+#include "include/backend/backend_manager/backend_manager.h"
+#include "include/utils/pynative/grad_state.h"
+#include "tools/profiler/mstx/mstx_impl.h"
 
 namespace mindspore {
 namespace pipeline {
@@ -49,15 +57,32 @@ void CacheFuncGraph(const ResourcePtr &resource) {
   }
 }
 
+void PostPassProcess(const ResourcePtr &resource, const std::string &current_pass) {
+  static const std::string last_compile_action = kValidate;
+  const std::string last_compile_action_for_compile_cache = kBackendPass;
+  static const std::string jit_grad_last_compile_action = kGetJitBpropGraph;
+  bool is_jit_grad = pynative::GradState::Get().RequiresGrad();
+  bool jit_grad_cache_check = (current_pass == jit_grad_last_compile_action && is_jit_grad && !resource->is_load());
+  bool forward_cache_check = (current_pass == last_compile_action_for_compile_cache && !is_jit_grad);
+  if (current_pass == last_compile_action) {
+    CheckInterpretNodeLineInfos();
+    ResetId(resource);
+  } else if (current_pass == kAutoMonadReorder) {
+    resource->set_optimize_graph(resource->func_graph());
+  } else if (jit_grad_cache_check || forward_cache_check) {
+    CacheFuncGraph(resource);
+  }
+}
+
 void Optimize(const ResourcePtr &resource, const std::vector<PassItem> &passes) {
   MS_EXCEPTION_IF_NULL(resource);
   bool already_print_profile = false;
   ProfileExecute(MsProfile::GetProfile(), [&resource, &passes, &already_print_profile]() {
-    static const std::string last_compile_action = kValidate;
     static const auto compile_profile_finish_action = common::GetCompileConfig("COMPILE_PROFILE_FINISH_ACTION");
     size_t counter = 0;
     for (auto &pass : passes) {
       std::string pass_name = pass.first;
+      MSTX_RANGE_GUARD(pass_name.c_str(), nullptr, profiler::MSTX_DOMAIN_MODEL_PREPARATION);
       MsProfileStatGuard stat_guard(std::move(pass_name), "compile_irpass", true);
       ProcessStatus::GetInstance().RecordStart(pass.first);
       auto profile_context = MsProfile::GetProfile()->Step(pass.first);
@@ -89,15 +114,7 @@ void Optimize(const ResourcePtr &resource, const std::vector<PassItem> &passes) 
       };
       ProfileExecute(profile_context, pass_func);
       ProcessStatus::GetInstance().RecordEnd();
-      if (pass.first == kTaskEmit) {
-        SetLoopCount(resource);
-      } else if (pass.first == last_compile_action) {
-        CheckInterpretNodeLineInfos();
-        CacheFuncGraph(resource);
-        ResetId(resource);
-      } else if (pass.first == kAutoMonadReorder) {
-        resource->set_optimize_graph(resource->func_graph());
-      }
+      PostPassProcess(resource, pass.first);
 
       if (EnabledProfile() && compile_profile_finish_action == pass.first) {
         ProfileExecuteBreak(MsProfile::GetProfile());
@@ -116,10 +133,6 @@ void Optimize(const ResourcePtr &resource, const std::vector<PassItem> &passes) 
 }
 
 void DoOptimize(const ResourcePtr &resource, bool build_top_graph = true) {
-  auto context_ptr = MsContext::GetInstance();
-  MS_EXCEPTION_IF_NULL(context_ptr);
-  MS_LOG(DEBUG) << "Enable mindRT.";
-  context_ptr->set_param<bool>(MS_CTX_ENABLE_MINDRT, true);
   std::vector<PassItem> jit_passes = JitPipeline(resource, build_top_graph);
   Optimize(resource, jit_passes);
 }
@@ -265,6 +278,8 @@ void JitExecutorPy::ConvertArgs(const py::tuple &args, const py::dict &kwargs, c
     auto iter = cur_convert_input_.find(args[i].ptr());
     if (iter != cur_convert_input_.end()) {
       (void)arguments.emplace_back(iter->second.first);
+      bool broaden = ArgsToAbstractNeedBroaden(args[i], iter->second.first, enable_tuple_broaden_);
+      SyncTensorForInferValue(iter->second.second, broaden);
       (void)args_abs.emplace_back(iter->second.second);
       SetHookForArgAbstract(resource, args[i], iter->second.second);
       continue;
@@ -276,7 +291,8 @@ void JitExecutorPy::ConvertArgs(const py::tuple &args, const py::dict &kwargs, c
                                  << "]: " << py::str(args[i]);
     }
     (void)arguments.emplace_back(converted);
-    auto args_abstract_item = ArgsToAbstract(args[i], converted, enable_tuple_broaden_);
+    bool broaden = ArgsToAbstractNeedBroaden(args[i], converted, enable_tuple_broaden_);
+    auto args_abstract_item = ArgsToAbstract(args[i], converted, enable_tuple_broaden_, broaden);
     (void)args_abs.emplace_back(args_abstract_item);
     args_abstract_item->set_user_data<size_t>(kActualArgumentIndex, std::make_shared<size_t>(i));
     SetHookForArgAbstract(resource, args[i], args_abstract_item);
@@ -299,13 +315,18 @@ void JitExecutorPy::ConvertArgs(const py::tuple &args, const py::dict &kwargs, c
       MS_LOG(INTERNAL_EXCEPTION) << "Fail to convert the argument (" << py::str(item.first) << ": "
                                  << py::str(item.second) << ").";
     }
-    AbstractBasePtr value_abs = ArgsToAbstract(py::cast<py::object>(item.second), value, enable_tuple_broaden_);
+    bool broaden = ArgsToAbstractNeedBroaden(py::cast<py::object>(item.second), value, enable_tuple_broaden_);
+    AbstractBasePtr value_abs =
+      ArgsToAbstract(py::cast<py::object>(item.second), value, enable_tuple_broaden_, broaden);
     auto keyword_arg_abs = std::make_shared<abstract::AbstractKeywordArg>(GetValue<std::string>(key), value_abs);
     (void)arguments.emplace_back(value);
     (void)args_abs.emplace_back(keyword_arg_abs);
     SetHookForArgAbstract(resource, py::cast<py::object>(item.second), value_abs);
   }
-  AddManagerForFuncGraphArgs(resource, arguments);
+  bool init_null = resource->func_graph() == nullptr;
+  if (!resource->EnableCompileCache() || init_null) {
+    AddManagerForFuncGraphArgs(resource, arguments);
+  }
   resource->set_arguments(arguments);
   resource->set_args_abs(args_abs);
   executor_info->arg_list_size = args.size() + kwargs.size();
@@ -395,25 +416,16 @@ void JitExecutorPy::CleanCompileRes(const ResourcePtr &resource) {
   MS_LOG(INFO) << "Clean compile resource start";
   abstract::AnalysisContext::ClearContext();
   ClearCompileArgumentsResource();
-  ad::PrimBpropOptimizer::GetPrimBpropOptimizerInst().Clear();
-  ad::g_k_prims.clear();
+  ad::ClearPrimBpropOptimizer();
+  ad::ClearKPrim();
   ad::DFunctor::Clear();
   ReclaimOptimizer();
   resource->Clean();
   FuncGraphLoopBreaker::Inst().CleanMetaFuncGraphs();
   CompileCacheContext::GetInstance().Clear();
   parse::Parser::CleanParserResource();
+  abstract::ClearParameterForwardHookStack();
   MS_LOG(INFO) << "Clean compile resource end";
-}
-
-pipeline::ExecutorPyPtr GetExecutor(const std::string &phase) {
-  if (common::GetEnv("MS_DEV_JIT_PIPELINE") == "0") {
-    return pipeline::GraphExecutorPy::GetInstance();
-  }
-  if (phase.empty() || pipeline::JitExecutorPy::GetInstance()->HasCompiled(phase)) {
-    return pipeline::JitExecutorPy::GetInstance();
-  }
-  return pipeline::GraphExecutorPy::GetInstance();
 }
 }  // namespace pipeline
 }  // namespace mindspore

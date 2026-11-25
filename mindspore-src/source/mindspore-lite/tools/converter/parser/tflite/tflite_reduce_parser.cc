@@ -1,5 +1,5 @@
 /**
- * Copyright 2020 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,7 +17,7 @@
 #include "tools/converter/parser/tflite/tflite_reduce_parser.h"
 #include <vector>
 #include <memory>
-#include "infer/cxx_api/reduce_fusion.h"
+#include "src/common/ops/primitive/reduce_fusion.h"
 #include "nnacl_c/op_base.h"
 
 namespace mindspore {
@@ -37,7 +37,7 @@ PrimitiveCPtr TfliteReduceParser::Parse(const std::unique_ptr<tflite::OperatorT>
 
   auto &opcode = tflite_model->operator_codes[tflite_op->opcode_index];
   MS_CHECK_TRUE_RET(opcode != nullptr, nullptr);
-  auto tflite_op_type = opcode->builtin_code;
+  auto tflite_op_type = GetBuiltinCode(opcode);
   if (tflite_op_type == tflite::BuiltinOperator_REDUCE_MAX) {
     prim->set_mode(mindspore::ReduceMode::Reduce_Max);
   } else if (tflite_op_type == tflite::BuiltinOperator_REDUCE_MIN) {

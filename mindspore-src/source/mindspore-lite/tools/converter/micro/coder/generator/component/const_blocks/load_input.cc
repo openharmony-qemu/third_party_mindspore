@@ -91,6 +91,11 @@ void *ReadInputData(const char *real_input_path, int *size) {
     fseek(file, 0, SEEK_END);
     *size = ftell(file);
     unsigned char *buf = malloc((*size));
+    if (buf == NULL) {
+      fclose(file);
+      printf("malloc failed");
+      return NULL;
+    }
     (void)memset(buf, 0, (*size));
     fseek(file, curr_file_posi, SEEK_SET);
     int read_size = (int)(fread(buf, 1, *size, file));
@@ -177,7 +182,7 @@ const char load_input_h_cortex[] = R"RAW(
 extern "C" {
 #endif
 
-int SetDataToMSTensor(MSTensorHandleArray *inputs_handle, TensorArray *tensor_array);
+int SetDataToMSTensor(OH_AI_TensorHandleArray *inputs_handle, TensorArray *tensor_array);
 
 #ifdef __cplusplus
 }
@@ -209,24 +214,32 @@ const char load_input_c_cortex[] = R"RAW(/**
 #include <string.h>
 
 //Set data pointer to MSTensor
-int SetDataToMSTensor(MSTensorHandleArray *inputs_handle, TensorArray *tensor_array) {
+int SetDataToMSTensor(OH_AI_TensorHandleArray *inputs_handle, TensorArray *tensor_array) {
+  if (inputs_handle == NULL) {
+    printf("inputs_handle is NULL, SetDataToMSTensor failed.");
+    return OH_AI_STATUS_LITE_ERROR;
+  }
+  if (tensor_array == NULL) {
+    printf("tensor_array is NULL, SetDataToMSTensor failed.");
+    return OH_AI_STATUS_LITE_ERROR;
+  }
   size_t inputs_num = inputs_handle->handle_num;
   if (inputs_num != tensor_array->tensors_size_) {
     printf("Tensor array num error, expected %d, but %d.", inputs_num, tensor_array->tensors_size_);
-    return kMSStatusLiteError;
+    return OH_AI_STATUS_LITE_ERROR;
   }
 
   for (size_t i = 0; i < inputs_num; ++i) {
-    MSTensorHandle tensor = inputs_handle->handle_list[i];
-    int data_size = MSTensorGetDataSize(tensor);
+    OH_AI_TensorHandle tensor = inputs_handle->handle_list[i];
+    int data_size = OH_AI_TensorGetDataSize(tensor);
     if(data_size != tensor_array->tensors_[i].data_size_){
       printf("Tensor %d data size failed, request %d, but it's %d.",
              i, data_size, tensor_array->tensors_[i].data_size_);
-      return kMSStatusLiteError;
+      return OH_AI_STATUS_LITE_ERROR;
     }
-    MSTensorSetData(tensor, tensor_array->tensors_[i].data_);
+    OH_AI_TensorSetData(tensor, tensor_array->tensors_[i].data_);
   }
-  return kMSStatusSuccess;
+  return OH_AI_STATUS_SUCCESS;
 }
 )RAW";
 

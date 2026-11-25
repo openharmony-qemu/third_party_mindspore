@@ -18,8 +18,10 @@
 #define MINDSPORE_CORE_MINDRT_RUNTIME_THREADPOOL_LOG_H_
 #ifdef MS_COMPILE_OHOS
 #include "hilog/log.h"
-#ifndef LOG_APP
-#define LOG_APP LOG_CORE
+#ifdef MS_COMPILE_WITH_OHOS_NDK
+#define MINDRT_OHOS_LOG_TYPE LOG_APP
+#else
+#define MINDRT_OHOS_LOG_TYPE LOG_CORE
 #endif
 #endif
 namespace mindspore {
@@ -62,24 +64,24 @@ namespace mindspore {
 // When build with OHOS NDK, use public api of hilog module.
 #define THREAD_INFO(content, args...)                                                                         \
   {                                                                                                           \
-    OH_LOG_Print(LOG_APP, LOG_INFO, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, \
+    OH_LOG_Print(MINDRT_OHOS_LOG_TYPE, LOG_INFO, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, \
                  __LINE__, ##args);                                                                           \
   }
 #define THREAD_ERROR(content, args...)                                                                         \
   {                                                                                                            \
-    OH_LOG_Print(LOG_APP, LOG_ERROR, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, \
+    OH_LOG_Print(MINDRT_OHOS_LOG_TYPE, LOG_ERROR, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, \
                  __LINE__, ##args);                                                                            \
   }
 #else
 // When build in OHOS repo, use inner api of hilog module.
 #define THREAD_INFO(content, args...)                                                                                 \
   {                                                                                                                   \
-    HiLogPrint(LOG_APP, LOG_INFO, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, __LINE__, \
+    HiLogPrint(MINDRT_OHOS_LOG_TYPE, LOG_INFO, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, __LINE__, \
                ##args);                                                                                               \
   }
 #define THREAD_ERROR(content, args...)                                                                                 \
   {                                                                                                                    \
-    HiLogPrint(LOG_APP, LOG_ERROR, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, __LINE__, \
+    HiLogPrint(MINDRT_OHOS_LOG_TYPE, LOG_ERROR, MINDRT_OHOS_LOG_DOMAIN, MINDRT_OHOS_LOG_TAG, "%s:%d " #content, __func__, __LINE__, \
                ##args);                                                                                                \
   }
 #endif

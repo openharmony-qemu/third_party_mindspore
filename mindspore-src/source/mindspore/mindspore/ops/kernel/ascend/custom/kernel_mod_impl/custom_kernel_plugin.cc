@@ -22,9 +22,10 @@
 
 #include "kernel/ascend/custom/kernel_mod_impl/custom_kernel_factory.h"
 #include "plugin/ascend/kernel_executor/kernel_select_ascend.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
-#include "runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
+#include "include/runtime/hardware_abstract/kernel_base/graph_fusion/framework_utils.h"
+#include "kernel/ascend/custom/kernel_mod_impl/py_func_kernel_mod.h"
 
 namespace mindspore::kernel {
 KernelModPtr CustomKernelPlugin::BuildKernel(const AnfNodePtr &anf_node) {
@@ -50,22 +51,18 @@ KernelModPtr CustomKernelPlugin::BuildKernel(const AnfNodePtr &anf_node) {
     MS_LOG_WITH_NODE(EXCEPTION, anf_node) << "#dmsg#Kernel build failed:#dmsg#Initialize internal kernel op["
                                           << anf_node->fullname_with_scope() << "] failed.";
   }
-
-  auto cnode = anf_node->cast<CNodePtr>();
-  MS_EXCEPTION_IF_NULL(cnode);
-  if (CheckResizeCondition(cnode)) {
-    if (kernel_ptr->Resize(input_kernel_tensors, output_kernel_tensors) == KRET_RESIZE_FAILED) {
-      MS_LOG(EXCEPTION) << "#dmsg#Kernel build failed:#dmsg#internal kernel op[" << cnode->fullname_with_scope()
-                        << "] Resize failed.";
-    }
-  }
-
   return kernel_ptr;
 }
 
 bool CustomKernelPlugin::IsRegisteredKernel(const AnfNodePtr &anf_node) {
   MS_EXCEPTION_IF_NULL(anf_node);
   std::string opname = common::AnfAlgo::GetCNodeName(anf_node);
+  auto cnode = anf_node->cast<CNodePtr>();
+  if (cnode != nullptr && common::AnfAlgo::HasNodeAttr(kAttrPrimPyFunc, cnode)) {
+    mindspore::kernel::CustomKernelFactory::Instance().Register(opname,
+                                                                []() { return std::make_shared<PyFuncKernelMod>(); });
+  }
+
   return CustomKernelFactory::Instance().IsRegistered(opname);
 }
 

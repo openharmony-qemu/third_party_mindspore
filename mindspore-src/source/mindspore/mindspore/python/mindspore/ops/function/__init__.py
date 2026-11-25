@@ -19,7 +19,8 @@ Function operator.
 A collection of function to build neural networks or to compute functions.
 """
 
-from . import (
+from mindspore.ops.operations.manually_defined import (rank, scalar_cast)
+from . import (  # pylint: disable=import-self
     array_func,
     parameter_func,
     math_func,
@@ -233,6 +234,7 @@ from .math_func import (
     digamma,
     lgamma,
     tensor_div,
+    tensor_div_,
     div,
     divide,
     true_divide,
@@ -504,6 +506,8 @@ from .nn_func import (
     fractional_max_pool2d,
     fractional_max_pool3d,
     speed_fusion_attention,
+    nsa_compress,
+    nsa_select_attention,
     pixel_shuffle,
     pixel_unshuffle,
     hardshrink,
@@ -581,6 +585,7 @@ from .nn_func import (
     channel_shuffle,
     hardsigmoid,
     group_norm,
+    lightning_indexer,
 )
 from .linalg_func import (
     cond,
@@ -799,8 +804,6 @@ from ._add_attr_func import (
 from .reshard_func import (
     reshard,
 )
-
-from ..operations.manually_defined import (rank, scalar_cast)
 
 __all__ = []
 __all__.extend(array_func.__all__)

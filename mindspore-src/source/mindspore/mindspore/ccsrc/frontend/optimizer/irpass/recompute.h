@@ -22,12 +22,12 @@
 #include <utility>
 #include <unordered_map>
 #include "frontend/optimizer/irpass.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "frontend/optimizer/optimizer.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/framework_ops.h"
+#include "include/frontend/optimizer/optimizer.h"
 #include "frontend/optimizer/anf_visitor.h"
 #include "frontend/optimizer/utils.h"
-#include "include/common/utils/anfalgo.h"
+#include "include/utils/anfalgo.h"
 #include "ir/func_graph.h"
 #include "ir/func_graph_flag.h"
 #include "ir/graph_utils.h"
@@ -189,7 +189,7 @@ class RemoveNotRecomputeNode : public AnfVisitor {
       return false;
     }
     auto primal_fg = primal_iter->second.func_graph();
-    if (primal_fg == nullptr || !primal_fg->has_flag(FUNC_GRAPH_OUTPUT_NO_RECOMPUTE)) {
+    if (primal_fg == nullptr || !primal_fg->has_attr(FUNC_GRAPH_FLAG_OUTPUT_RECOMPUTE)) {
       return false;
     }
 

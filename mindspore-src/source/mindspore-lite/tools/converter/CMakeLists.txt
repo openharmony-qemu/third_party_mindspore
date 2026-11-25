@@ -2,9 +2,7 @@ add_definitions(-DPRIMITIVE_WRITEABLE)
 add_definitions(-DUSE_GLOG)
 set(USE_GLOG on)
 set(MSLITE_MERGE_DISABLE on)
-if(MSLITE_ENABLE_MODEL_ENCRYPTION AND MSLITE_DEPS_OPENSSL)
-    add_compile_definitions(ENABLE_OPENSSL)
-endif()
+
 set(PYTHON_VERSION ${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR})
 set(SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 
@@ -16,6 +14,7 @@ include_directories(${NNACL_DIR}/..)
 include_directories(${TOP_DIR})
 
 file(GLOB_RECURSE CONVERTER_SRC RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/ir_dump.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/ops/*.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/converter.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/offline_packing_optimizer.cc
@@ -52,6 +51,7 @@ file(GLOB_RECURSE CONVERTER_SRC RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/parser/inputs_adjust.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/parser/unify_format.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/adapter/acl/plugin/acl_pass_plugin.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/adapter/dsp/infer/*.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/import/*.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/import/convert_extend_ops/*.cc
         ${SRC_DIR}/extendrt/delegate/plugin/ascend_ge_executor_plugin.cc
@@ -122,7 +122,6 @@ set(LITE_SRC ${API_SRC}
         ${SRC_DIR}/common/log.cc
         ${SRC_DIR}/common/prim_util.cc
         ${SRC_DIR}/common/tensor_util.cc
-        ${SRC_DIR}/common/decrypt.cc
         ${SRC_DIR}/litert/allocator.cc
         ${SRC_DIR}/litert/inner_allocator.cc
         ${SRC_DIR}/litert/runtime_allocator.cc
@@ -176,7 +175,6 @@ endif()
 set(MODEL_LOADER_FRAMEWORK_SRC
         ${MODEL_LOADER_FRAMEWORK_SRC}
         ${SRC_DIR}/extendrt/mindir_loader/model_loader.cc
-        ${SRC_DIR}/extendrt/lite_device_address.cc
 )
 
 if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
@@ -189,15 +187,7 @@ if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
             ${MINDIR_MODEL_SRC}
             ${SRC_DIR}/extendrt/mindir_loader/mindir_model/mindir_model.cc
             ${SRC_DIR}/extendrt/mindir_loader/mindir_model/mindir_model_util.cc
-            ${SRC_DIR}/extendrt/mindir_loader/mindir_model/mindir_model_convertor.cc
             ${SRC_DIR}/extendrt/mindir_loader/mindir_model/mindir_model_loader.cc
-            ${SRC_DIR}/extendrt/mindir_loader/mindir_model/kernel_mod_util.cc
-            )
-
-    set(MINDIR_KERNEL_SRC
-            ${MINDIR_KERNEL_SRC}
-            ${SRC_DIR}/extendrt/mindir_loader/mindir_model/inner_kernel.cc
-            ${SRC_DIR}/extendrt/utils/tensor_utils.cc
             )
 endif()
 
@@ -272,10 +262,10 @@ if(MSLITE_GPU_BACKEND STREQUAL opencl)
 endif()
 
 include(${TOP_DIR}/cmake/utils.cmake)
-__download_pkg(onnx https://gitee.com/mirrors/ONNX/repository/archive/v1.6.0
-    56a2606f684821213ad2a61713521eb9027bd8ac05520be3fb26e997787cedd7)
-__download_pkg(tensorflow https://gitee.com/mirrors/tensorflow/repository/archive/v2.4.1
-    bc32b7046e1ad83158d99d890aafe384ef94b1d03a2c0a86859c72e264a9d885)
+__download_pkg(onnx https://gitee.com/mirrors/ONNX/repository/archive/v1.19.1
+    269d1329a31f9648622d5aca8d8804c8f8cd16398270d0d462bb1fa0bfb3a262)
+__download_pkg(tensorflow https://gitee.com/mirrors/tensorflow/repository/archive/v2.20.0
+    1f2190e131ffc82036f4ffad9e784c322dd644eaa2316f15bc1267e53741c88e)
 __download_pkg(caffe https://gitee.com/mirrors/caffe/repository/archive/1.0
     17ae8ce8f1b4ba426e500c30efa93bc279209bea99c6ceafde49d2746bf3ef93)
 
@@ -303,7 +293,11 @@ file(COPY ${tensorflow_SOURCE_DIR}/tensorflow/core/framework/types.proto
     DESTINATION ${TOP_DIR}/third_party/proto/tensorflow)
 file(COPY ${tensorflow_SOURCE_DIR}/tensorflow/core/framework/versions.proto
     DESTINATION ${TOP_DIR}/third_party/proto/tensorflow)
-file(COPY ${tensorflow_SOURCE_DIR}/tensorflow/lite/schema/schema.fbs
+file(COPY ${tensorflow_SOURCE_DIR}/tensorflow/core/framework/full_type.proto
+    DESTINATION ${TOP_DIR}/third_party/proto/tensorflow)
+file(COPY ${tensorflow_SOURCE_DIR}/tensorflow/core/framework/graph_debug_info.proto
+    DESTINATION ${TOP_DIR}/third_party/proto/tensorflow)
+file(COPY ${tensorflow_SOURCE_DIR}/tensorflow/compiler/mlir/lite/schema/schema.fbs
     DESTINATION ${TOP_DIR}/third_party/proto/tensorflow/lite)
 file(COPY ${onnx_SOURCE_DIR}/onnx/onnx.proto DESTINATION ${TOP_DIR}/third_party/proto/onnx)
 file(COPY ${caffe_SOURCE_DIR}/src/caffe/proto/caffe.proto DESTINATION ${TOP_DIR}/third_party/proto/caffe)
@@ -413,14 +407,13 @@ target_link_libraries(mindspore_converter
         mslite_converter_plugin
         mindspore::glog
         mindspore::protobuf
+        $<$<TARGET_EXISTS:utf8_range::utf8_range>:utf8_range::utf8_range>
         preprocess_mid
         config_parser_mid
         coder_mid
         mindir_serializer_mid
+        mslite_primitive_mid
         )
-if(PYTHON_VERSION MATCHES "3.11")
-  target_link_libraries(mindspore_converter ${PYTHON_LIBRARIES})
-endif()
 
 if(NOT MSLITE_SIMPLEST_CLOUD_INFERENCE)
     target_link_libraries(mindspore_converter decomposer_mid)
@@ -449,26 +442,15 @@ endif()
 
 file(STRINGS "${TOP_DIR}/version.txt" VERSION)
 add_definitions(-DVERSION=\"${VERSION}\")
-set(CCSRC_SRC_NEW ${CCSRC_DIR}/backend/common/pass_manager/graph_optimizer.cc
-    ${CCSRC_DIR}/backend/common/pass_manager/pattern_engine.cc
-    ${CCSRC_DIR}/utils/convert_utils.cc
-    ${CCSRC_DIR}/utils/ir_dump/mindir_exporter.cc
-    ${CCSRC_DIR}/backend/common/pass_manager/visitor.cc
-    ${CCSRC_DIR}/common/debug/common.cc
-    ${CCSRC_DIR}/utils/compile_cache_context.cc
-    )
+set(CCSRC_SRC_NEW
+    ${CMAKE_CURRENT_SOURCE_DIR}/ms_depend/graph_optimizer.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/ms_depend/pattern_engine.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/ms_depend/visitor.cc
+)
 if(NOT WIN32)
     set(CCSRC_SRC_NEW ${CCSRC_SRC_NEW}
-        ${CCSRC_DIR}/utils/anfalgo.cc
-        ${CCSRC_DIR}/utils/parallel_context.cc
-        ${CCSRC_DIR}/utils/utils.cc)
-endif()
-if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
-    set(CCSRC_SRC_NEW ${CCSRC_SRC_NEW}
-    ${CCSRC_DIR}/utils/callback.cc
-    ${CCSRC_DIR}/runtime/hardware_abstract/kernel_base/kernel_factory.cc
-    ${CCSRC_DIR}/runtime/hardware_abstract/kernel_base/kernel_tensor.cc
-    ${CCSRC_DIR}/runtime/hardware_abstract/kernel_base/kernel.cc)
+        ${CMAKE_CURRENT_SOURCE_DIR}/ms_depend/anfalgo_depend.cc
+            )
 endif()
 add_library(ccsrc_src_new_mid OBJECT ${CCSRC_SRC_NEW})
 target_compile_definitions(ccsrc_src_new_mid PRIVATE BACKEND_DLL)

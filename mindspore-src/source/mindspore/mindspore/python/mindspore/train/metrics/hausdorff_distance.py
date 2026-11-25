@@ -68,8 +68,8 @@ class _ROISpatialData(metaclass=ABCMeta):
 
 class HausdorffDistance(Metric):
     r"""
-    Calculates the Hausdorff distance. Hausdorff distance is the maximum and minimum distance between two point sets.
-    Given two feature sets A and B, the Hausdorff distance between two point sets A and B is defined as follows:
+    Calculates the Hausdorff distance. Hausdorff distance is the maximum and minimum distances between two point sets.
+    Given two feature sets A and B, the Hausdorff distance between them is defined as follows:
 
     .. math::
         \begin{array}{ll} \\
@@ -84,14 +84,17 @@ class HausdorffDistance(Metric):
     :math:`h(A, B)` is not equal to :math:`h(B, A)`. :math:`H(A, B)` is the two-way Hausdorff distance.
 
     Args:
-        distance_metric (str): Three distance measurement methods are supported:
+        distance_metric (str, optional): Three distance measurement methods are supported:
                     ``"euclidean"`` (Euclidean Distance) ,  ``"chessboard"`` (Chessboard Distance, Chebyshev Distance)
-                    or  ``"taxicab"`` (Taxicab Distance, Manhattan Distance). Default: ``"euclidean"`` .
-        percentile (float): Floating point numbers between 0 and 100. Specify the percentile parameter to get the
+                    or ``"taxicab"`` (Taxicab Distance, Manhattan Distance). Default: ``"euclidean"`` .
+        percentile (float, optional): Floating point numbers between 0 and 100.
+                            Specify the percentile parameter to get the
                             percentile of the Hausdorff distance. Default: ``None`` .
-        directed (bool): If True, it only calculates h(y_pred, y) distance, otherwise, max(h(y_pred, y), h(y, y_pred))
+        directed (bool, optional): If True, it only calculates h(y_pred, y) distance,
+                    otherwise, max(h(y_pred, y), h(y, y_pred))
                     will be returned. Default: ``False`` .
-        crop (bool): Crop input images and only keep the foregrounds. In order to maintain two inputs' shapes,
+        crop (bool, optional): Crop input images and only keep the foregrounds.
+                     In order to maintain two inputs' shapes,
                      here the bounding box is achieved by (y_pred | y) which represents the union set of two images.
                      Default: ``True`` .
 
@@ -114,7 +117,7 @@ class HausdorffDistance(Metric):
     """
 
     def __init__(self, distance_metric="euclidean", percentile=None, directed=False, crop=True):
-        super(HausdorffDistance, self).__init__()
+        super().__init__()
         string_list = ["euclidean", "chessboard", "taxicab"]
         distance_metric = validator.check_value_type("distance_metric", distance_metric, [str])
         self.distance_metric = validator.check_string(distance_metric, string_list, "distance_metric")
@@ -173,8 +176,8 @@ class HausdorffDistance(Metric):
         nonzero_idx = np.nonzero(data)
         margin = self._is_tuple_rep(margin, data.ndim)
 
-        box_start = list()
-        box_end = list()
+        box_start = []
+        box_end = []
         for i in range(data.ndim):
             if nonzero_idx[i].size <= 0:
                 raise ValueError("Did not find nonzero index at the spatial dim {}".format(i))
@@ -207,7 +210,7 @@ class HausdorffDistance(Metric):
         """
         Calculate the surface distances from `y_pred_edges` to `y_edges`.
 
-         Args:
+        Args:
             y_pred_edges (np.ndarray): the edge of the predictions.
             y_edges (np.ndarray): the edge of the ground truth.
         """
@@ -222,6 +225,9 @@ class HausdorffDistance(Metric):
                 dis = morphology.distance_transform_edt(~y_edges)
             elif self.distance_metric == "chessboard" or self.distance_metric == "taxicab":
                 dis = morphology.distance_transform_cdt(~y_edges, metric=self.distance_metric)
+            else:
+                raise ValueError(f"For 'HausdorffDistance', the distance_metric '{self.distance_metric}' "
+                                 "is not supported.")
 
         surface_distance = dis[y_pred_edges]
 
@@ -264,8 +270,8 @@ class HausdorffDistance(Metric):
         Updates the internal evaluation result with the inputs: 'y_pred', 'y' and 'label_idx'.
 
         Args:
-            inputs: Input 'y_pred', 'y' and 'label_idx'. 'y_pred' and 'y' are a `Tensor`, list or
-                        numpy.ndarray.  'y_pred' is the predicted binary image. 'y' is the actual
+            inputs: Input 'y_pred', 'y' and 'label_idx'. 'y_pred' and 'y' are `Tensor`, list or
+                        numpy.ndarray. 'y_pred' is the predicted binary image. 'y' is the actual
                         binary image. Data type of 'label_idx' is int or float.
 
         Raises:
@@ -305,10 +311,10 @@ class HausdorffDistance(Metric):
 
     def eval(self):
         """
-        Calculate the no-directed or directed Hausdorff distance.
+        Calculate the non-directed or directed Hausdorff distance.
 
         Returns:
-             numpy.float64, the hausdorff distance.
+            numpy.float64, the hausdorff distance.
 
         Raises:
             RuntimeError: If the update method is not called first, an error will be reported.

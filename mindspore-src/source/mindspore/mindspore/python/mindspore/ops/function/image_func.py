@@ -20,9 +20,9 @@ from mindspore.ops.operations import image_ops as IMG
 import mindspore.common.dtype as mstype
 from mindspore.common.tensor import Tensor
 from mindspore._c_expression import TensorPy as Tensor_
-from .._primitive_cache import _get_cache_prim
+from mindspore.ops._primitive_cache import _get_cache_prim
+from mindspore.common._decorator import deprecated
 
-check_valid_ = P.CheckValid()
 dtype_ = P.DType()
 
 
@@ -32,9 +32,12 @@ def bounding_box_decode(anchor_box, deltas, max_shape, means=(0.0, 0.0, 0.0, 0.0
     Decode the bounding box locations, calculate the offset, and convert the offset into a Bbox, which is used to mark
     the target in the subsequent images, etc.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         anchor_box (Tensor): Anchor boxes. The shape of `anchor_box` must be :math:`(n, 4)`.
-        deltas (Tensor): Delta of boxes. Which has the same shape with `anchor_box`.
+        deltas (Tensor): Delta of boxes, which has the same shape as `anchor_box`.
         max_shape (tuple): The max size limit for decoding box calculation.
         means (tuple, optional): The means of `deltas` calculation. Default: ``(0.0, 0.0, 0.0, 0.0)`` .
         stds (tuple, optional): The standard deviations of `deltas` calculation. Default: ``(1.0, 1.0, 1.0, 1.0)`` .
@@ -73,9 +76,12 @@ def bounding_box_encode(anchor_box, groundtruth_box, means=(0.0, 0.0, 0.0, 0.0),
     Encode the bounding box locations, calculate the offset between the predicted bounding boxes and
     the real bounding boxes, and the offset will be used as a variable for the loss.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         anchor_box (Tensor): Anchor boxes. The shape of `anchor_box` must be :math:`(n, 4)`.
-        groundtruth_box (Tensor): Ground truth boxes. Which has the same shape with `anchor_box`.
+        groundtruth_box (Tensor): Ground truth boxes, which have the same shape as `anchor_box`.
         means (tuple, optional): Means for encoding bounding boxes calculation. Default: ``(0.0, 0.0, 0.0, 0.0)`` .
         stds (tuple, optional): The standard deviations of deltas calculation. Default: (``1.0, 1.0, 1.0, 1.0)`` .
 
@@ -105,6 +111,7 @@ def bounding_box_encode(anchor_box, groundtruth_box, means=(0.0, 0.0, 0.0, 0.0),
     return bounding_box_encode_op(anchor_box, groundtruth_box)
 
 
+@deprecated("2.10.0", None, False, "ops.")
 def check_valid(bboxes, img_metas):
     r"""
     Checks whether the bounding box is in the image.
@@ -114,7 +121,7 @@ def check_valid(bboxes, img_metas):
     `img_metas` provides information about the original image, including three parameters
     :math:`(height, width, ratio)` , which specify the valid boundary of the image.
 
-    when the following conditions are met:
+    When the following conditions are met:
 
     :math:`x0 >= 0`
 
@@ -127,9 +134,10 @@ def check_valid(bboxes, img_metas):
     the bounding box is considered to be within the image.
 
     .. warning::
-        The bounding box specified by `bboxes` and the image information specified by `img_metas` need to be valid,
-        i.e.:
-        :math:`x0 <= x1` , :math:`y0 <= y1` , and :math:`(height, width, ratio)` are all positive.
+        - The bounding box specified by `bboxes` and the image information specified by `img_metas` need to be valid,
+          i.e.:
+          :math:`x0 <= x1` , :math:`y0 <= y1` , and :math:`(height, width, ratio)` are all positive.
+        - This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         bboxes (Tensor): Bounding boxes tensor with shape :math:`(N, 4)` . :math:`N` indicates the number of
@@ -139,7 +147,7 @@ def check_valid(bboxes, img_metas):
             the valid boundary :math:`(height * ratio - 1, width * ratio - 1)` . Data type must be float16 or float32.
 
     Returns:
-        Tensor, with shape of :math:`(N,)` and dtype of bool, specifying whether the bounding boxes is in the image.
+        Tensor, with shape of :math:`(N,)` and dtype of bool, specifying whether the bounding boxes are in the image.
         `True` indicates valid, while `False` indicates invalid.
 
     Raises:
@@ -159,7 +167,7 @@ def check_valid(bboxes, img_metas):
         >>> print(output)
         [ True False False]
     """
-    return check_valid_(bboxes, img_metas)
+    return _get_cache_prim(P.CheckValid)()(bboxes, img_metas)
 
 
 def _crop_and_resize_check(image, boxes, box_indices, crop_size):
@@ -174,6 +182,28 @@ def _crop_and_resize_check(image, boxes, box_indices, crop_size):
         raise TypeError("For crop_and_resize, the input crop_size must be a tuple, but got {}".format(type(crop_size)))
     if len(crop_size) != 2:
         raise ValueError("For crop_and_resize, the crop_size's length must be 2, bot got {}".format(len(crop_size)))
+    image_shape = image.shape
+    if len(image_shape) != 4:
+        raise ValueError(
+            "For crop_and_resize, the input image must be 4D Tensor, but got is {}D".format(len(image_shape)))
+    boxes_dtype = dtype_(boxes)
+    if boxes_dtype not in [mstype.float32]:
+        raise TypeError(
+            "For crop_and_resize, the input boxes must be {}, but got {}".format(mstype.float32, boxes_dtype))
+    boxes_shape = boxes.shape
+    if len(boxes_shape) != 2 or boxes_shape[-1] != 4:
+        raise ValueError("For crop_and_resize, the input boxes must be 2D and the second-dim must be 4, "
+                         "but got {}".format(boxes_shape))
+    box_indices_dtype = dtype_(box_indices)
+    if box_indices_dtype not in [mstype.int32]:
+        raise TypeError(
+            "For crop_and_resize, the input box_indices must be {}, but got {}".format(mstype.int32, box_indices_dtype))
+    box_indices_shape = box_indices.shape
+    if len(box_indices_shape) != 1:
+        raise ValueError("For crop_and_resize, the input box_indices must be 1D, but got {}".format(box_indices_shape))
+    if boxes_shape[0] != box_indices_shape[0]:
+        raise ValueError("For crop_and_resize, the first dim of input box_indices must be equal to that of input boxes"
+                         ", but got {} vs {}".format(box_indices_shape[0], boxes_shape[0]))
     if not isinstance(crop_size[0], int) or not isinstance(crop_size[1], int):
         raise TypeError("For crop_and_resize, the crop_size's value must be int.")
     if crop_size[0] <= 0 or crop_size[1] <= 0:
@@ -184,9 +214,12 @@ def crop_and_resize(image, boxes, box_indices, crop_size, method="bilinear", ext
     r"""
     Extracts crops from the input image Tensor and resizes them.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         In case that the output shape depends on crop_size, the crop_size must be constant.
-        For now, the backward of the operator only supports bilinear method, for other methods, will return 0.
+        For now, the backward of the operator only supports bilinear method. For other methods, it will return 0.
 
     Args:
         image (Tensor): A 4-D Tensor representing a batch of images. It has shape
@@ -195,7 +228,7 @@ def crop_and_resize(image, boxes, box_indices, crop_size, method="bilinear", ext
             coordinates of the boxes to be cropped. The coordinates are specified in the
             form :math:`[y1, x1, y2, x2]`, where :math:`(y1, x1)` is the first corner
             and :math:`(y2, x2)` is the second corner of the box.
-            If :math:`y1 > y2`, the sampled crop is inverted upside down, the width dimensionis treated
+            If :math:`y1 > y2`, the sampled crop is inverted upside down, the width dimension is treated
             similarly when :math:`x1 > x2`. If normalized coordinates are not in range :math:`[0, 1]`,
             extrapolated input image values are used instead. Supported data type: float32.
         box_indices (Tensor): A 1-D Tensor of shape :math:`(num\_boxes)` representing the batch
@@ -214,7 +247,7 @@ def crop_and_resize(image, boxes, box_indices, crop_size, method="bilinear", ext
             - ``"bilinear_v2"``: The optimized variant of
               ``"bilinear"``, it may achieve better result(higher precision and speed) in some cases.
 
-        extrapolation_value (float, optional): An optional float value used extrapolation, if applicable.
+        extrapolation_value (float, optional): An optional float value used for extrapolation, if applicable.
             Default: ``0.0`` .
 
     Returns:
@@ -255,29 +288,6 @@ def crop_and_resize(image, boxes, box_indices, crop_size, method="bilinear", ext
         (5, 24, 24, 3)
     """
     _crop_and_resize_check(image, boxes, box_indices, crop_size)
-    image_shape = image.shape
-    if len(image_shape) != 4:
-        raise ValueError(
-            "For crop_and_resize, the input image must be 4D Tensor, but got is {}D".format(len(image_shape)))
-    boxes_dtype = dtype_(boxes)
-    if boxes_dtype not in [mstype.float32]:
-        raise TypeError(
-            "For crop_and_resize, the input boxes must be {}, but got {}".format(mstype.float32, boxes_dtype))
-    boxes_shape = boxes.shape
-    if len(boxes_shape) != 2 or boxes_shape[-1] != 4:
-        raise ValueError("For crop_and_resize, the input boxes must be 2D and the second-dim must be 4, "
-                         "but got {}".format(boxes_shape))
-    box_indices_dtype = dtype_(box_indices)
-    if box_indices_dtype not in [mstype.int32]:
-        raise TypeError(
-            "For crop_and_resize, the input box_indices must be {}, but got {}".format(mstype.int32, box_indices_dtype))
-    box_indices_shape = box_indices.shape
-    if len(box_indices_shape) != 1:
-        raise ValueError("For crop_and_resize, the input box_indices must be 1D, but got {}".format(box_indices_shape))
-    if boxes_shape[0] != box_indices_shape[0]:
-        raise ValueError("For crop_and_resize, the first dim of input box_indices must be equal to that of input boxes"
-                         ", but got {} vs {}".format(box_indices_shape[0], boxes_shape[0]))
-
     _crop_and_resize = _get_cache_prim(IMG.CropAndResize)(method, extrapolation_value)
     return _crop_and_resize(image, boxes, box_indices, crop_size)
 

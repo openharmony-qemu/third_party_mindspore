@@ -23,10 +23,11 @@ from mindspore.ops import functional as F
 from mindspore.ops.primitive import constexpr, _primexpr
 from mindspore.ops.composite.multitype_ops import _constexpr_utils as const_utils
 from mindspore.common import dtype as mstype
+from mindspore.common._decorator import deprecated
 from mindspore.common.seed import _get_graph_seed
 from mindspore.common.tensor import Tensor
 from mindspore.ops.operations.random_ops import RandomShuffle, RandomChoiceWithMask
-from mindspore.common.api import _function_forbid_reuse
+from mindspore.graph.api import _function_forbid_reuse
 from mindspore.ops.auto_generate import randperm
 from mindspore.common.generator import default_generator
 from mindspore.ops.auto_generate import UniformExt, NormalTensorTensor, \
@@ -64,14 +65,18 @@ def _set_prim_op_user_data(prim, key, value):
     return prim
 
 
+@deprecated("2.10.0", None, False, "ops.")
 @_function_forbid_reuse
 def random_gamma(shape, alpha, seed=None):
     r"""
     Generate random numbers from the Gamma distribution(s).
 
+    .. warning::
+        After version 2.9.0, this sampling interface will change to a distribution object form.
+        Please use the corresponding distribution class instead.
 
     Args:
-        shape (Tensor): The shape of random tensor to be generated.
+        shape (Tensor): The shape of the random tensor to be generated.
         alpha (Tensor): The :math:`\alpha` distribution parameter.
         seed (int, optional): Random seed, must be non-negative. Default ``None`` .
 
@@ -80,7 +85,7 @@ def random_gamma(shape, alpha, seed=None):
         The data type is the same as `alpha`.
 
     Supported Platforms:
-        ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -113,8 +118,10 @@ def standard_laplace(shape, seed=None):
         \text{f}(x) = \frac{1}{2}\exp(-|x|)
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+        - In the next version, this interface will undergo a non-compatible change: this sampling interface
+          will be changed to a distribution object form. Please use the corresponding distribution class instead.
 
     Args:
         shape (Union[tuple, Tensor]): The shape of returned tensor.
@@ -150,18 +157,19 @@ def random_categorical(logits, num_sample, seed=0, dtype=mstype.int64):
     Generates random samples from a given categorical distribution tensor.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+        - This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         logits (Tensor): The input tensor. 2-D Tensor with shape :math:`(batch\_size, num\_classes)`.
-        num_sample (int):  Number of sample to be drawn. Only constant values is allowed.
-        seed (int):  Random seed. Only constant values is allowed. Default: ``0`` .
+        num_sample (int): Number of sample to be drawn. Only constant values are allowed.
+        seed (int): Random seed. Only constant values are allowed. Default: ``0`` .
         dtype (mindspore.dtype): The type of output. Its value must be one of mindspore.int16,
             mindspore.int32 and mindspore.int64. Default: ``mstype.int64`` .
 
     Returns:
-        Tensor, The output Tensor with shape :math:`(batch\_size, num\_samples)`.
+        Tensor. The output Tensor with shape :math:`(batch\_size, num\_samples)`.
 
     Raises:
         TypeError: If `dtype` is not one of the following: mindspore.int16, mindspore.int32, mindspore.int64.
@@ -193,6 +201,9 @@ def multinomial_with_replacement(x, seed, offset, numsamples, replacement=False)
     r"""
     Generate a tensor from a multinomial distribution.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         - The rows of input do not need to sum to one (in which case we use the values as weights),
           but must be non-negative, finite and have a non-zero sum.
@@ -221,12 +232,14 @@ def multinomial_with_replacement(x, seed, offset, numsamples, replacement=False)
     """
     if not isinstance(seed, Tensor):
         if not isinstance(seed, int):
-            raise TypeError(f"For multinomial_with_replacement,",
+            # PSJit currently only supports the concatenation of f-strings,
+            # and does not support the concatenation of normal strings with f-strings.
+            raise TypeError(f"For multinomial_with_replacement, "
                             f"the input[seed] must be int, but got {type(seed)}.")
         seed = Tensor(seed, dtype=mstype.int64)
     if not isinstance(offset, Tensor):
         if not isinstance(offset, int):
-            raise TypeError(f"For multinomial_with_replacement,",
+            raise TypeError(f"For multinomial_with_replacement, "
                             f"the input[offset] must be int, but got {type(offset)}.")
         offset = Tensor(offset, dtype=mstype.int64)
     multinomial_with_replacement_ = P.MultinomialWithReplacement(numsamples=numsamples,
@@ -326,11 +339,15 @@ def uniform(shape, minval, maxval, seed=None, dtype=mstype.float32):
     """
     Generates random numbers according to the Uniform random number distribution.
 
+    .. warning::
+        After version 2.9.0, this sampling interface will be changed to a distribution object form.
+        Please use the corresponding distribution class interface.
+
     Note:
         The number in tensor minval should be strictly less than maxval at any position after broadcasting.
 
     Args:
-        shape (Union[tuple, Tensor]): The shape of returned tensor.
+        shape (Union[tuple, Tensor]): The shape of the returned tensor.
         minval (Tensor): Defines the minimum possible generated value.
         maxval (Tensor): Defines the maximum possible generated value.
         seed (int): Random number seed. Default ``None`` .
@@ -350,7 +367,7 @@ def uniform(shape, minval, maxval, seed=None, dtype=mstype.float32):
         >>> maxval = mindspore.tensor(2, mindspore.int32)
         >>> output = mindspore.ops.uniform(shape, minval, maxval, seed=5, dtype=mindspore.int32)
         >>>
-        >>> # For continuous uniform distribution, minval and maxval can be multi-dimentional:
+        >>> # For continuous uniform distribution, minval and maxval can be multi-dimensional:
         >>> shape = (3, 1, 2)
         >>> minval = mindspore.tensor([[3, 4], [5, 6]], mindspore.float32)
         >>> maxval = mindspore.tensor([8.0, 10.0], mindspore.float32)
@@ -361,7 +378,7 @@ def uniform(shape, minval, maxval, seed=None, dtype=mstype.float32):
     """
     if not isinstance(minval, Tensor) or not isinstance(maxval, Tensor):
         raise TypeError(
-            f"For functional operator[uniform], the input[minval] and input[maxval] must be a Tensor.")
+            "For functional operator[uniform], the input[minval] and input[maxval] must be a Tensor.")
 
     minval_dtype = F.dtype(minval)
     maxval_dtype = F.dtype(maxval)
@@ -405,12 +422,13 @@ def standard_normal(shape, seed=None):
         f(x)=\frac{1}{\sqrt{2 \pi}} e^{\left(-\frac{x^{2}}{2}\right)}
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+        - This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
-        shape (Union[tuple, Tensor]): The shape of returned tensor.
-        seed (int, optional): Random number Seed. Default ``None`` .
+        shape (Union[tuple, Tensor]): The shape of the returned tensor.
+        seed (int, optional): Random number seed. Default ``None`` .
 
     Returns:
         Tensor
@@ -436,6 +454,7 @@ def standard_normal(shape, seed=None):
     return standard_normal_op(shape)
 
 
+@deprecated("2.9.0", None, False, "ops.")
 @_function_forbid_reuse
 def uniform_candidate_sampler(true_classes,
                               num_true,
@@ -445,10 +464,12 @@ def uniform_candidate_sampler(true_classes,
                               seed=0,
                               remove_accidental_hits=False):
     r"""
+    `mindspore.ops.uniform_candidate_sampler` is deprecated from version 2.9.0 and will be removed in a future version.
+
     Uniform candidate sampler.
 
     This function samples a set of classes(sampled_candidates) from [0, range_max-1] based on uniform distribution.
-    If unique=True, candidates are drawn without replacement, else unique=False with replacement.
+    If `unique` is ``True``, candidates are drawn without replacement, else `unique` is ``False`` with replacement.
 
     .. warning::
         - The Ascend backend does not support the reproducibility of random numbers, so
@@ -467,7 +488,8 @@ def uniform_candidate_sampler(true_classes,
             the seed will be replaced with a randomly generated value. Default: ``0`` .
         remove_accidental_hits (bool): Whether accidental hit is removed.
             Accidental hit is when one of the true classes matches one of the sample classes.
-            Set ``True`` to remove which accidentally sampling the true class as sample class. Default: ``False`` .
+            Set ``True`` to remove cases which the true class is accidentally sampled as sample class.
+            Default: ``False`` .
 
     Returns:
         - **sampled_candidates** (Tensor) - The sampled_candidates is independent of the true classes.
@@ -484,7 +506,7 @@ def uniform_candidate_sampler(true_classes,
         TypeError: If `true_classes` is not a Tensor.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -510,9 +532,12 @@ def uniform_candidate_sampler(true_classes,
     return sampled_candidates, true_expected_count, sampled_expected_count
 
 
+@deprecated("2.10.0", None, False, "ops.")
 @_function_forbid_reuse
 def random_poisson(shape, rate, seed=None, dtype=mstype.float32):
     r"""
+    `mindspore.ops.random_poisson` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Generate random number Tensor with `shape` according to a Poisson distribution with mean `rate`.
 
 
@@ -521,12 +546,15 @@ def random_poisson(shape, rate, seed=None, dtype=mstype.float32):
         \text{P}(i|μ) = \frac{\exp(-μ)μ^{i}}{i!}
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+        - Starting after version 2.9.0, this API will undergo an incompatible change:
+          the signature will be adjusted to ``poisson(input, generator=None)``.
+          The current `shape` parameter semantics is incompatible with the new signature.
 
     Args:
         shape (Tensor): The shape of random tensor to be sampled from each poisson distribution, 1-D integer tensor.
-        rate (Tensor): The :math:`μ` parameter the distribution is constructed with.
+        rate (Tensor): The :math:`μ` parameter that the distribution is constructed with.
             It represents the mean of poisson distribution
             and also the variance of the distribution.
         seed (int, optional): Random seed, must be non-negative. Default ``None`` .
@@ -536,7 +564,7 @@ def random_poisson(shape, rate, seed=None, dtype=mstype.float32):
         Tensor, the shape is `mindspore.ops.concat([shape, rate.shape], axis=0)`.
 
     Supported Platforms:
-        ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -566,6 +594,9 @@ def shuffle(x, seed=None):
     r"""
     Randomly shuffle a tensor along its first dimension.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         x (Tensor): The input tensor.
         seed (int, optional): Random seed. Default ``None`` , which is equivalent to 0.
@@ -591,23 +622,27 @@ def shuffle(x, seed=None):
     return output
 
 
+@deprecated("2.9.0", None, False, "ops.")
 @_function_forbid_reuse
 def log_uniform_candidate_sampler(true_classes, num_true=1, num_sampled=5, unique=True, range_max=5, seed=0):
     r"""
+    `mindspore.ops.log_uniform_candidate_sampler` is deprecated from version 2.9.0 and will be removed
+    in a future version.
+
     Generates random labels with a log-uniform distribution for sampled_candidates.
 
     Randomly samples a tensor of sampled classes from the range of integers [0, range_max).
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         true_classes (Tensor): The target classes. With data type of int64 and
           shape :math:`(batch\_size, num\_true)` .
         num_true (int, optional): The number of target classes per training example. Default: ``1`` .
         num_sampled (int, optional): The number of classes to randomly sample. Default: ``5`` .
-        unique (bool, optional): Determines whether sample with rejection. If `unique` is ``True`` ,
+        unique (bool, optional): Determines whether to sample with rejection. If `unique` is ``True`` ,
           all sampled classes in a batch are unique. Default: ``True`` .
         range_max (int, optional): The number of possible classes. When `unique` is ``True`` ,
           `range_max` must be greater than or equal to `num_sampled`. Default: ``5`` .
@@ -618,7 +653,7 @@ def log_uniform_candidate_sampler(true_classes, num_true=1, num_sampled=5, uniqu
 
         - **sampled_candidates** (Tensor) - A Tensor with shape :math:`(num\_sampled,)`
           and the same type as `true_classes`.
-        - **true_expected_count** (Tensor) - A Tensor with the same shape as `true_classes and` type float32.
+        - **true_expected_count** (Tensor) - A Tensor with the same shape as `true_classes` and type float32.
         - **sampled_expected_count** (Tensor) - A Tensor with the same shape as `sampled_candidates` and type float32.
 
     Raises:
@@ -628,7 +663,7 @@ def log_uniform_candidate_sampler(true_classes, num_true=1, num_sampled=5, uniqu
         TypeError: If `true_classes` is not a Tensor.
 
     Supported Platforms:
-        ``Ascend`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -653,7 +688,7 @@ def log_uniform_candidate_sampler(true_classes, num_true=1, num_sampled=5, uniqu
 @_function_forbid_reuse
 def choice_with_mask(input_x, count=256, seed=None):
     """
-    Generates a random sample as index tensor with a mask tensor from a given tensor.
+    Generates a random sample as an index tensor with a mask tensor from a given tensor.
 
     The `input_x` must be a tensor whose dimension is not less than 1. If its dimension is greater than or equal to 2,
     the first dimension specifies the number of samples.
@@ -661,18 +696,20 @@ def choice_with_mask(input_x, count=256, seed=None):
     sample, the mask tensor denotes which elements in the index tensor are valid.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+        - This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         input_x (Tensor[bool]): The input tensor.
             The input tensor rank must be greater than or equal to 1 and less than or equal to 5.
         count (int, optional): Number of items expected to get and the number must be greater than 0. Default: ``256`` .
-        seed (int, optional): Seed is used as entropy source for Random number engines generating pseudo-random numbers.
+        seed (int, optional): Seed is used as an entropy source for random number engines
+            generating pseudo-random numbers.
             Default: ``None`` .
 
     Returns:
-        Two tensors, the first one is the index tensor and the other one is the mask tensor.
+        Two tensors. The first one is the index tensor and the other one is the mask tensor.
 
         - **index** (Tensor) - The output shape is 2-D.
         - **mask** (Tensor) - The output shape is 1-D.
@@ -895,8 +932,10 @@ def normal(shape, mean, stddev, seed=None):
     Return a random tensor that conforms to the normal (Gaussian) distribution.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - Non-backward-compatible change after version 2.9.0: this interface will switch to the
+          `mean` , `std` and `size` calling style, and `shape` will no longer be accepted.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         shape (tuple): The shape of returned tensor.
@@ -959,14 +998,20 @@ def laplace(shape, mean, lambda_param, seed=None):
     .. math::
         \text{f}(x;μ,λ) = \frac{1}{2λ}\exp(-\frac{|x-μ|}{λ}),
 
+    where :math:`μ` is the mean, representing `mean`, and :math:`λ` is the scale,
+    representing `lambda_param`.
+
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+        - Starting after version 2.9.0, this API will undergo an incompatible change:
+          this sampling interface will be changed to a distribution object form.
+          Please use the corresponding distribution class instead.
 
     Args:
         shape (tuple): The shape specified.
         mean (Tensor): The mean of distribution.
-        lambda_param (Tensor): Control the variance of distribution. The
+        lambda_param (Tensor): Controls the variance of distribution. The
           variance of Laplace distribution is equal to twice the square of `lambda_param` .
         seed (int, optional): Random seed. Default ``None`` represents 0.
 
@@ -999,6 +1044,7 @@ def laplace(shape, mean, lambda_param, seed=None):
     return value
 
 
+@deprecated("2.10.0", None, False, "ops.")
 @_function_forbid_reuse
 def gamma(shape, alpha, beta, seed=None):
     r"""
@@ -1007,8 +1053,11 @@ def gamma(shape, alpha, beta, seed=None):
     Support broadcasting.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+        - Starting after version 2.9.0, this API will undergo an incompatible change:
+          this sampling interface will be changed to a distribution object form.
+          Please use the corresponding distribution class instead.
 
     Args:
         shape (tuple): The shape specified.
@@ -1020,7 +1069,7 @@ def gamma(shape, alpha, beta, seed=None):
         Tensor
 
     Supported Platforms:
-        ``Ascend``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1099,19 +1148,21 @@ def _generate_shapes(shape):
 @_function_forbid_reuse
 def rand(*size, dtype=None, seed=None):
     r"""
-    Return a new tensor that fills numbers from the uniform distribution over an interval :math:`[0, 1)`
+    Return a new tensor that is filled with numbers from the uniform distribution over an interval :math:`[0, 1)`
     based on the given `size` and `dtype`.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - Non-backward-compatible change after version 2.9.0: parameter `seed` will be removed, parameter
+          `generator` will be added, and the `*size` form will be adjusted to `size`.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         size (Union[int, tuple(int), list(int)]): The shape of the output tensor.
 
     Keyword Args:
         dtype (:class:`mindspore.dtype`, optional): The data type returned. Default ``None`` .
-        seed (int, optional): Random seed, must be greater or equal to 0. Default ``None`` .
+        seed (int, optional): Random seed, must be greater than or equal to 0. Default ``None`` .
 
     Returns:
         Tensor
@@ -1138,6 +1189,7 @@ def rand(*size, dtype=None, seed=None):
     return cast_(output, dtype)
 
 
+@deprecated("2.10.0", "mindspore.mint.rand_like", False, "ops.")
 @_function_forbid_reuse
 def rand_like(input, seed=None, *, dtype=None):
     r"""
@@ -1145,12 +1197,14 @@ def rand_like(input, seed=None, *, dtype=None):
     on the interval :math:`[0, 1)`.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - Non-backward-compatible change after version 2.9.0: `seed` will be removed and random numbers will be
+          controlled by `generator`.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         input (Tensor): The input tensor.
-        seed (int, optional): Random seed, must be greater or equal to 0. Default ``None`` .
+        seed (int, optional): Random seed, must be greater than or equal to 0. Default ``None`` .
 
     Keyword Args:
         dtype (:class:`mindspore.dtype`, optional): The data type returned.
@@ -1160,7 +1214,7 @@ def rand_like(input, seed=None, *, dtype=None):
         Tensor
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1186,19 +1240,22 @@ def rand_like(input, seed=None, *, dtype=None):
 
 
 @_function_forbid_reuse
-def rand_ext(*size, generator=None, dtype=None):
+def rand_ext(*size, generator=None, dtype=None, device=None):
     r"""
-    Returns a new tensor that fills numbers from the uniform distribution over an interval :math:`[0, 1)`
+    Returns a new tensor filled with numbers from the uniform distribution over an interval :math:`[0, 1)`
     based on the given shape and dtype.
 
     Args:
         size (Union[int, tuple(int), list(int)]): Shape of the new tensor, e.g. :math:`(2, 3)` or :math:`2`.
 
     Keyword Args:
-        generator (:class:`mindspore.Generator`, optional): a pseudorandom number generator.
+        generator (:class:`mindspore.Generator`, optional): A pseudorandom number generator.
             Default: ``None``, uses the default pseudorandom number generator.
         dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. If ``None``,
             `mindspore.float32` will be applied. Default: ``None`` .
+        device (str, optional): The specified device of the output tensor. Only ``"Ascend"``, ``"npu"`` and ``"meta"``
+            are supported. If `device = None`, the value set by :func:`mindspore.set_device` will be used.
+            Default: ``None`` .
 
     Returns:
         Tensor, with the designated shape and dtype, filled with random numbers from the uniform distribution on
@@ -1206,6 +1263,8 @@ def rand_ext(*size, generator=None, dtype=None):
 
     Raises:
         ValueError: If `size` contains negative numbers.
+        ValueError: If `device` is ``"GPU"`` .
+        RuntimeError: If `device` is ``"CPU"`` .
 
     Supported Platforms:
         ``Ascend``
@@ -1221,25 +1280,32 @@ def rand_ext(*size, generator=None, dtype=None):
         generator_step_)
     if size and isinstance(size[0], (tuple, list)):
         size = size[0]
-    return rand_ext_(size, seed, offset, dtype)
+    return rand_ext_(size, seed, offset, dtype, device)
 
 
 @_function_forbid_reuse
-def rand_like_ext(input, *, dtype=None):
+def rand_like_ext(input, *, dtype=None, device=None):
     r"""
-    Returns a new tensor that fills numbers from the uniform distribution over an interval :math:`[0, 1)`
+    Returns a new tensor filled with numbers from the uniform distribution over an interval :math:`[0, 1)`
     based on the given dtype and shape of the input tensor.
 
     Args:
         input (Tensor): Input Tensor to specify the output shape and its default dtype.
 
     Keyword Args:
-        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype, it must be float type. If None,
+        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. It must be float type. If ``None``,
             the same dtype of `input` will be applied. Default: ``None`` .
+        device (str, optional): The specified device of the output tensor. ``"Ascend"``, ``"npu"`` and ``"meta"``
+            are supported. If `device = None`, the device of `input` will be used. Default: ``None`` .
 
     Returns:
         Tensor, with the designated shape and dtype, filled with random numbers from the uniform distribution on
         the interval :math:`[0, 1)`.
+
+    Raises:
+        RuntimeError: If `input` device is ``"CPU"``, and `device` is ``None`` .
+        RuntimeError: If `device` is ``"CPU"`` .
+        ValueError: If `device` is ``"GPU"`` .
 
     Supported Platforms:
         ``Ascend``
@@ -1247,17 +1313,17 @@ def rand_like_ext(input, *, dtype=None):
     Examples:
         >>> import mindspore as ms
         >>> from mindspore import Tensor, ops
-        >>> a = Tensor([[2, 3, 4], [1, 2, 3]])
+        >>> a = Tensor([[2, 3, 4], [1, 2, 3]]).to('Ascend')
         >>> print(ops.function.random_func.rand_like_ext(a, dtype=ms.float32).shape)
         (2, 3)
     """
     seed, offset = default_generator._step(  # pylint: disable=protected-access
         generator_step_)
-    return rand_like_ext_(input, seed, offset, dtype)
+    return rand_like_ext_(input, seed, offset, dtype, device)
 
 
 @_function_forbid_reuse
-def randn_ext(*size, generator=None, dtype=None):
+def randn_ext(*size, generator=None, dtype=None, device=None):
     r"""
     Returns a new tensor filled with numbers from the normal distribution over an interval :math:`[0, 1)`
     based on the given shape and dtype.
@@ -1266,10 +1332,12 @@ def randn_ext(*size, generator=None, dtype=None):
         size (Union[int, tuple(int), list(int)]): Shape of the new tensor, e.g. :math:`(2, 3)` or :math:`2`.
 
     Keyword Args:
-        generator (:class:`mindspore.Generator`, optional): a pseudorandom number generator.
+        generator (:class:`mindspore.Generator`, optional): A pseudorandom number generator.
             Default: ``None``, uses the default pseudorandom number generator.
-        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. If None,
+        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. If ``None``,
             `mindspore.float32` will be applied. Default: ``None`` .
+        device (str, optional): The specified device of the output tensor. ``"Ascend"``, ``"npu"`` and ``"meta"`` are
+            supported. If `device = None`, the value set by :func:`mindspore.set_device` will be used. Default ``None``.
 
     Returns:
         Tensor, with the designated shape and dtype, filled with random numbers from the normal distribution on
@@ -1277,6 +1345,8 @@ def randn_ext(*size, generator=None, dtype=None):
 
     Raises:
         ValueError: If `size` contains negative numbers.
+        ValueError: If `device` is ``"GPU"`` .
+        RuntimeError: If `device` is ``"CPU"`` .
 
     Supported Platforms:
         ``Ascend``
@@ -1292,11 +1362,11 @@ def randn_ext(*size, generator=None, dtype=None):
         generator_step_)
     if size and isinstance(size[0], (tuple, list)):
         size = size[0]
-    return randn_(size, seed, offset, dtype)
+    return randn_(size, seed, offset, dtype, device)
 
 
 @_function_forbid_reuse
-def randn_like_ext(input, *, dtype=None):
+def randn_like_ext(input, *, dtype=None, device=None):
     r"""
     Returns a new tensor filled with numbers from the normal distribution over an interval :math:`[0, 1)`
     based on the given dtype and shape of the input tensor.
@@ -1310,10 +1380,17 @@ def randn_like_ext(input, *, dtype=None):
     Keyword Args:
         dtype (:class:`mindspore.dtype`, optional): Designated Tensor dtype, it must be float type. If ``None``,
             the same dtype of `input` will be applied. Default: ``None`` .
+        device (str, optional): The specified device of the output tensor. ``"Ascend"``, ``"npu"`` and ``"meta"`` are
+            supported. If `device = None`, the device of `input` will be used. Default ``None``.
 
     Returns:
         Tensor, with the designated shape and dtype, filled with random numbers from the normal distribution on
         the interval :math:`[0, 1)`.
+
+    Raises:
+        RuntimeError: If `input` device is ``"CPU"``, and `device` is ``None`` .
+        RuntimeError: If `device` is ``"CPU"``.
+        ValueError: If `device` is ``"GPU"``.
 
     Supported Platforms:
         ``Ascend``
@@ -1327,27 +1404,30 @@ def randn_like_ext(input, *, dtype=None):
     """
     seed, offset = default_generator._step(  # pylint: disable=protected-access
         generator_step_)
-    return randn_like_(input, seed, offset, dtype)
+    return randn_like_(input, seed, offset, dtype, device)
 
 
 @_function_forbid_reuse
-def randint_ext(*args, generator=None, dtype=None):
+def randint_ext(*args, generator=None, dtype=None, device=None):
     r"""
-    randint(low=0, high, size, *, generator=None, dtype=None) -> Tensor
+    randint(low=0, high, size, *, generator=None, dtype=None, device=None) -> Tensor
 
     Returns a new tensor filled with integer numbers from the uniform distribution over an interval :math:`[low, high)`
     based on the given shape and dtype.
 
     Args:
-        low (int, optional): the lower bound of the generated random number. Default: ``0``.
-        high (int): the upper bound of the generated random number
-        size (Union[tuple(int), list(int)]): Shape of the new tensor, e.g. :math:`(2, 3)`.
+        low (int, optional): The lower bound of the generated random number. Default: ``0``.
+        high (int): The upper bound of the generated random number.
+        size (Union[tuple(int), list(int)]): Shape of the new tensor, e.g., :math:`(2, 3)`.
 
     Keyword Args:
-        generator (:class:`mindspore.Generator`, optional): a pseudorandom number generator.
+        generator (:class:`mindspore.Generator`, optional): A pseudorandom number generator.
             Default: ``None``, uses the default pseudorandom number generator.
-        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. If None,
+        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. If ``None``,
             `mindspore.int64` will be applied. Default: ``None`` .
+        device (str, optional): The specified device of the output tensor. Only ``"Ascend"``, ``"npu"`` and ``"meta"``
+            are supported. If `device = None`, the value set by :func:`mindspore.set_device` will be used.
+            Default: ``None`` .
 
     Returns:
         Tensor, with the designated shape and dtype, filled with random numbers from the uniform distribution on
@@ -1355,7 +1435,9 @@ def randint_ext(*args, generator=None, dtype=None):
 
     Raises:
         TypeError: If `size` is not a tuple.
-        TypeError: If `low` or `high` is not integer.
+        TypeError: If `low` or `high` is not an integer.
+        RuntimeError: If `device` is ``"CPU"`` .
+        ValueError: If `device` is ``"GPU"`` .
 
     Supported Platforms:
         ``Ascend``
@@ -1373,13 +1455,13 @@ def randint_ext(*args, generator=None, dtype=None):
     if len(args) == 2:
         args = [0] + args
     args += [seed, offset]
-    return randint_(*args, dtype=dtype)
+    return randint_(*args, dtype=dtype, device=device)
 
 
 @_function_forbid_reuse
-def randint_like_ext(*args, dtype=None):
+def randint_like_ext(*args, dtype=None, device=None):
     r"""
-    randint_like(input, low=0, high, *, dtype=None) -> Tensor
+    randint_like(input, low=0, high, *, dtype=None, device=None) -> Tensor
 
     Returns a new tensor filled with integer numbers from the uniform distribution over an interval :math:`[low, high)`
     based on the given dtype and shape of the input tensor.
@@ -1389,19 +1471,24 @@ def randint_like_ext(*args, dtype=None):
 
     Args:
         input (Tensor): Input Tensor to specify the output shape and its default dtype.
-        low (int, optional): the lower bound of the generated random number. Default: ``0``.
-        high (int): the upper bound of the generated random number
+        low (int, optional): The lower bound of the generated random number. Default: ``0``.
+        high (int): The upper bound of the generated random number
 
     Keyword Args:
-        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. If None,
+        dtype (:class:`mindspore.dtype`, optional): Designated tensor dtype. If ``None``,
             the same dtype of `input` will be applied. Default: ``None`` .
+        device (str, optional): The specified device of the output tensor. ``"Ascend"``, ``"npu"`` and ``"meta"`` are
+            supported. If `device = None`, the device of `input` will be used. Default: ``None`` .
 
     Returns:
         Tensor, with the designated shape and dtype, filled with random numbers from the uniform distribution on
         the interval :math:`[low, high)`.
 
     Raises:
-        TypeError: If `low` or `high` is not integer.
+        TypeError: If `low` or `high` is not an integer.
+        RuntimeError: If `input` device is ``"CPU"``, and `device` is ``None`` .
+        RuntimeError: If `device` is ``"CPU"`` .
+        ValueError: If `device` is ``"GPU"`` .
 
     Supported Platforms:
         ``Ascend``
@@ -1409,7 +1496,7 @@ def randint_like_ext(*args, dtype=None):
     Examples:
         >>> import mindspore as ms
         >>> from mindspore import Tensor, ops
-        >>> a = Tensor([[2, 3, 4], [1, 2, 3]])
+        >>> a = Tensor([[2, 3, 4], [1, 2, 3]]).to('Ascend')
         >>> low = 0
         >>> high = 5
         >>> print(ops.function.random_func.randint_like_ext(a, low, high, dtype=ms.int32).shape)
@@ -1421,7 +1508,7 @@ def randint_like_ext(*args, dtype=None):
     if len(args) == 2:
         args = [args[0], 0, args[1]]
     args += [seed, offset]
-    return randint_like_(*args, dtype=dtype)
+    return randint_like_(*args, dtype=dtype, device=device)
 
 
 @_function_forbid_reuse
@@ -1476,8 +1563,10 @@ def randn(*size, dtype=None, seed=None):
     from the standard normal distribution.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - Non-backward-compatible change after version 2.9.0: parameter `seed` will be removed, parameter
+          `generator` will be added, and the `*size` form will be adjusted to `size`.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         size (Union[int, tuple(int), list(int)]): Shape of the output tensor.
@@ -1519,8 +1608,10 @@ def randn_like(input, seed=None, *, dtype=None):
     distribution.
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - Non-backward-compatible change after version 2.9.0: `seed` will be removed, and `generator` and
+          `device` parameters will be added.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         input (Tensor): The input tensor.
@@ -1558,14 +1649,17 @@ def randn_like(input, seed=None, *, dtype=None):
     return cast_(output, dtype)
 
 
+@deprecated("2.10.0", "mindspore.mint.randint", False, "ops.")
 @_function_forbid_reuse
 def randint(low, high, size, seed=None, *, dtype=None):
     r"""
     Return a tensor whose elements are random integers in the range of [ `low` , `high` ) .
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - Non-backward-compatible change after version 2.9.0: the signature will change to
+          ``randint(low=0, high, size, *, generator=None, dtype=None)``, and `seed` will be removed.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         low (int): Start value of interval.
@@ -1581,7 +1675,7 @@ def randint(low, high, size, seed=None, *, dtype=None):
         Tensor
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import mindspore
@@ -1612,6 +1706,7 @@ def randint(low, high, size, seed=None, *, dtype=None):
     return cast_(output, dtype)
 
 
+@deprecated("2.10.0", "mindspore.mint.randint_like", False, "ops.")
 @_function_forbid_reuse
 def randint_like(input, low, high, seed=None, *, dtype=None):
     r"""
@@ -1619,8 +1714,11 @@ def randint_like(input, low, high, seed=None, *, dtype=None):
     of [ `low` , `high` ) .
 
     .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
+        - Non-backward-compatible change after version 2.9.0: the signature will change to
+          ``randint_like(input, low=0, high, *, dtype=None)``, `seed` will be removed, and `low` will become
+          optional with a default value of ``0``.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
 
     Args:
         input (Tensor): The input tensor.
@@ -1636,7 +1734,7 @@ def randint_like(input, low, high, seed=None, *, dtype=None):
         Tensor
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
        >>> import mindspore
@@ -1675,11 +1773,12 @@ def randperm_ext(n, *, generator=None, dtype=mstype.int64):
     Generates random permutation of integers from 0 to n-1.
 
     Args:
-        n (Union[Tensor, int]): size of the permutation. int or Tensor with shape: () or (1,) and
-            data type int64. The value of `n` must be greater than zero.
+        n (Union[Tensor, int]): Size of the permutation. int or Tensor with shape: () or (1,) and
+            data type int64. The value of `n` must be greater than or equal to zero. When `n` is 0,
+            an empty Tensor is returned.
 
     Keyword Args:
-        generator (:class:`mindspore.Generator`, optional): a pseudorandom number generator.
+        generator (:class:`mindspore.Generator`, optional): A pseudorandom number generator.
             Default: ``None``, uses the default pseudorandom number generator.
         dtype (mindspore.dtype, optional): The type of output. Default: mstype.int64.
 
@@ -1688,7 +1787,7 @@ def randperm_ext(n, *, generator=None, dtype=mstype.int64):
 
     Raises:
         TypeError: If `dtype` is not supported.
-        ValueError: If `n` is a negative or 0 element.
+        ValueError: If `n` is negative.
         ValueError: If `n` is larger than the maximal data of the set dtype.
 
     Supported Platforms:
@@ -1769,8 +1868,8 @@ def multinomial(input, num_samples, replacement=True, seed=None):
     r"""
     Generate a tensor from a multinomial distribution.
 
-    The polynomial distribution is a probability distribution that generalizes the binomial distribution formula to
-    multiple states. In the polynomial distribution, each event has a fixed probability, and the sum of these
+    The multinomial distribution is a probability distribution that generalizes the binomial distribution formula to
+    multiple states. In the multinomial distribution, each event has a fixed probability, and the sum of these
     probabilities is 1.
 
     The purpose of this interface is to perform `num_samples` sampling
@@ -1780,7 +1879,7 @@ def multinomial(input, num_samples, replacement=True, seed=None):
     Here is an extreme example for better understanding. Suppose we have an input probability tensor with
     values `[90 / 100, 10 / 100, 0]`, which means we can sample three indices,
     namely index 0, index 1, and index 2, with probabilities of 90%, 10%, and 0%, respectively. We perform n samplings,
-    and the resulting sequence is the calculation result of the polynomial distribution, with a length equal to the
+    and the resulting sequence is the calculation result of the multinomial distribution, with a length equal to the
     number of samplings.
 
     In case 1 of the sample code, we perform two non-replacement samplings (`replacement` is `False`).
@@ -1794,14 +1893,16 @@ def multinomial(input, num_samples, replacement=True, seed=None):
     In case 3 of the sample code, we extend the input to 2 dimensions, and the sampling results
     in each dimension also match our sampling expectations.
 
+    .. warning::
+        - After version 2.9.0, the default value of `replacement` will change from ``True`` to ``False``,
+          and `seed` will be replaced by `generator`.
+        - The Ascend backend does not support the reproducibility of random numbers, so
+          the `seed` parameter has no effect.
+
     Note:
         The rows of input do not need to sum to one (in which case we use the values as weights),
         but must be non-negative, finite and have a non-zero sum. When using values as weights, it can be understood as
         normalizing the input along the last dimension.
-
-    .. warning::
-        The Ascend backend does not support the reproducibility of random numbers, so
-        the `seed` parameter has no effect.
 
     Args:
         input (Tensor): The input tensor containing probabilities.
@@ -1817,7 +1918,7 @@ def multinomial(input, num_samples, replacement=True, seed=None):
 
     Examples:
         >>> import mindspore
-        >>> # case 1: The output is random, and the length of the output is the same as num_sample.
+        >>> # case 1: The output is random, and the length of the output is the same as num_samples.
         >>> # replacement is False.
         >>> input1 = mindspore.tensor([90 / 100, 10 / 100, 0])
         >>> input2 = mindspore.tensor([90, 10, 0])
@@ -1827,12 +1928,12 @@ def multinomial(input, num_samples, replacement=True, seed=None):
         >>> mindspore.ops.multinomial(input2, 2, replacement=False)
         Tensor(shape=[2], dtype=Int32, value= [1, 0])
         >>>
-        >>> # case 2: The output is random, and the length of the output is the same as num_sample.
+        >>> # case 2: The output is random, and the length of the output is the same as num_samples.
         >>> # replacement is True.
         >>> mindspore.ops.multinomial(input1, 10)
         Tensor(shape=[10], dtype=Int32, value= [0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
         >>>
-        >>> # case 3: The output is random, and the length of the output is the same as num_sample.
+        >>> # case 3: The output is random, and the length of the output is the same as num_samples.
         >>> # replacement is True.
         >>> # rank is 2
         >>> input3 = mindspore.tensor([[90, 10, 0], [10, 90, 0]], mindspore.float32)
@@ -1880,8 +1981,8 @@ def multinomial_ext(input, num_samples, replacement=False, *, generator=None):
     Returns a tensor sampled from the multinomial probability distribution located in the corresponding
     row of the input tensor.
 
-    The polynomial distribution is a probability distribution that generalizes the binomial distribution formula to
-    multiple states. In the polynomial distribution, each event has a fixed probability, and the sum of these
+    The multinomial distribution is a probability distribution that generalizes the binomial distribution formula to
+    multiple states. In the multinomial distribution, each event has a fixed probability, and the sum of these
     probabilities is 1. The purpose of the :func:`mindspore.mint.multinomial` interface
     is to perform `num_samples` sampling
     on the input `input`, and the output tensor is the index of the input tensor for each sampling.
@@ -1890,7 +1991,7 @@ def multinomial_ext(input, num_samples, replacement=False, *, generator=None):
     Here is an extreme example for better understanding. Suppose we have an input probability tensor with
     values `Tensor([90 / 100, 10 / 100, 0], mindspore.float32)`, which means we can sample three indices,
     namely index 0, index 1, and index 2, with probabilities of 90%, 10%, and 0%, respectively. We perform n samplings,
-    and the resulting sequence is the calculation result of the polynomial distribution, with a length equal to the
+    and the resulting sequence is the calculation result of the multinomial distribution, with a length equal to the
     number of samplings.
 
     In case 1 of the sample code, we perform two non-replacement samplings (`replacement` is `False`).
@@ -1914,7 +2015,7 @@ def multinomial_ext(input, num_samples, replacement=False, *, generator=None):
         This is an experimental API that is subject to change or deletion.
 
     Args:
-        input (Tensor): The input tensor containing probabilities, must be 1 or 2 dimensions, with float32 data type.
+        input (Tensor): The input tensor containing probabilities, must be 1 or 2 dimensions.
         num_samples (int): Number of samples to draw.
         replacement (bool, optional): Whether to draw with replacement or not. Default: ``False`` .
 
@@ -1924,14 +2025,13 @@ def multinomial_ext(input, num_samples, replacement=False, *, generator=None):
     Returns:
         Tensor, dtype is Int64.
         If `input` is a vector, out is a vector of size `num_samples`.
-        If `input` is a matrix with m rows, out is an matrix of shape(m * num_samples).
+        If `input` is a matrix with m rows, out is a matrix of shape(m * num_samples).
 
     Raises:
-        TypeError: If `input` is not a Tensor whose dtype is not in float16, float32, float64 or bfloat16.
-        TypeError: If `num_samples` is not an int, a Scalar of int
-            or a Tensor with shape[1,] and only one int element.
+        TypeError: If `num_samples` is not an int.
         RuntimeError: If :math:`\text{num_samples} <= 0`.
-        RuntimeError: If `replacement` is False, :math:`\text{num_samples} > shape` of the last dimension of `input`.
+        RuntimeError: If `replacement` is False and :math:`\text{num_samples}` is greater than the shape of
+            the last dimension of `input`.
         RuntimeError: If shape of the last dimension of `input` exceeds ``2^24``.
 
     Supported Platforms:

@@ -16,7 +16,9 @@
 
 #if defined(__ANDROID__) || defined(MS_COMPILE_OHOS)
 #include <sys/auxv.h>
+#ifdef ENABLE_ARM64
 #include <asm/hwcap.h>
+#endif
 #endif
 #include "src/common/utils.h"
 #if defined(_MSC_VER) || defined(_WIN32)
@@ -26,6 +28,10 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/param.h>
+#include <sys/syscall.h>
+#include <vector>
+#include <string>
+#include <algorithm>
 #endif
 
 namespace mindspore {
@@ -335,6 +341,34 @@ int GetCoreNum() {
   core_num = sysconf(_SC_NPROCESSORS_CONF);
 #endif
   return core_num;
+}
+
+bool IsPowerOfTwo(int n) {
+  if (n <= 0) {
+    return false;
+  }
+  auto unsigned_n = static_cast<unsigned int>(n);
+  return (unsigned_n & (unsigned_n - 1)) == 0;
+}
+
+int GetCurrentPid() {
+  int pid = 0;
+#if defined(_MSC_VER) || defined(_WIN32)
+  pid = GetCurrentProcessId();
+#else
+  pid = getpid();
+#endif
+  return pid;
+}
+
+int GetCurrentTid() {
+  int tid = 0;
+#if defined(_MSC_VER) || defined(_WIN32)
+  tid = GetCurrentThreadId();
+#else
+  tid = syscall(SYS_gettid);
+#endif
+  return tid;
 }
 }  // namespace lite
 }  // namespace mindspore

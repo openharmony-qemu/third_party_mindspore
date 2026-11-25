@@ -22,24 +22,24 @@
 
 namespace mindspore::lite::micro {
 const char micro_model_run_step_state[] = R"RAW(
-typedef MSStatus (*ModelRunStep)(MSModelHandle model,
-                                 const MSKernelCallBackC before,
-                                 const MSKernelCallBackC after);
+typedef OH_AI_Status (*ModelRunStep)(OH_AI_ModelHandle model,
+                                 const OH_AI_KernelCallBack before,
+                                 const OH_AI_KernelCallBack after);
 )RAW";
 
 void CodeMSModelSetTrainModeState(std::ofstream &ofs) {
-  ofs << "typedef MSStatus (*ModelSetTrainMode)(MSModelHandle model, bool train);";
+  ofs << "typedef OH_AI_Status (*ModelSetTrainMode)(OH_AI_ModelHandle model, bool train);";
 }
 
 void CodeMSModelSetTrainModeCommon(std::ofstream &ofs) {
   ofs << R"RAW(
-MSStatus MSModelSetTrainMode(MSModelHandle model, bool train) {
+OH_AI_Status OH_AI_ModelSetTrainMode(OH_AI_ModelHandle model, bool train) {
   MicroModel *micro_model = (MicroModel *)model;
   if (micro_model == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   if (micro_model->set_train_mode == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   return micro_model->set_train_mode(model, train);
 }
@@ -55,7 +55,7 @@ void CodeMSModelSetTrainMode(std::ofstream &ofs, const std::unique_ptr<CoderCont
   auto array_tostring = [&ofs](Tensor *tensor, size_t index) {
     ofs << "    output_tensors[" << index << "] = malloc(sizeof(MicroTensor));\n";
     ofs << "    output_tensors[" << index << "]->type = " << EnumNameMSDataType(tensor->data_type()) << ";\n";
-    ofs << "    output_tensors[" << index << "]->format = kMSFormatNHWC;\n";
+    ofs << "    output_tensors[" << index << "]->format = OH_AI_FORMAT_NHWC;\n";
     ofs << "    output_tensors[" << index << "]->ndim = " << tensor->shape().size() << ";\n";
     size_t shape_size = tensor->shape().size();
     ofs << "    output_tensors[" << index << "]->shape = "
@@ -67,37 +67,37 @@ void CodeMSModelSetTrainMode(std::ofstream &ofs, const std::unique_ptr<CoderCont
     ofs << "    output_tensors[" << index << "]->data = NULL;\n";
   };
 
-  ofs << "MSStatus MSModelSetTrainMode" << ctx->GetCurModelIndex() << "(MSModelHandle model, bool train) {\n";
+  ofs << "OH_AI_Status OH_AI_ModelSetTrainMode" << ctx->GetCurModelIndex() << "(OH_AI_ModelHandle model, bool train) {\n";
   ofs << R"RAW(
   MicroModel *micro_model = (MicroModel *)model;
   if (micro_model == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   micro_model->train_mode = train;
 )RAW";
   ofs << "MSTensorHandleArrayDestroy(micro_model->outputs);\n";
   ofs << "  if (train) {\n"
-      << "    MSTensorHandleArray model_outputs;\n"
+      << "    OH_AI_TensorHandleArray model_outputs;\n"
       << "    model_outputs.handle_num = " << train_outputs_size << ";\n"
       << "    MicroTensor **output_tensors = malloc(" << train_outputs_size << " * sizeof(MicroTensor *));\n"
-      << "    model_outputs.handle_list = (MSTensorHandle *)(output_tensors);\n"
+      << "    model_outputs.handle_list = (OH_AI_TensorHandle *)(output_tensors);\n"
       << "    micro_model->outputs = model_outputs;\n";
   for (size_t i = 0; i < train_outputs_size; ++i) {
     Tensor *output = train_outputs[i];
     array_tostring(output, i);
   }
   ofs << "  } else {\n"
-      << "    MSTensorHandleArray model_outputs;\n"
+      << "    OH_AI_TensorHandleArray model_outputs;\n"
       << "    model_outputs.handle_num = " << eval_outputs_size << ";\n"
       << "    MicroTensor **output_tensors = malloc(" << eval_outputs_size << " * sizeof(MicroTensor *));\n"
-      << "    model_outputs.handle_list = (MSTensorHandle *)(output_tensors);\n"
+      << "    model_outputs.handle_list = (OH_AI_TensorHandle *)(output_tensors);\n"
       << "    micro_model->outputs = model_outputs;\n";
   for (size_t i = 0; i < eval_outputs_size; ++i) {
     Tensor *output = eval_outputs[i];
     array_tostring(output, i);
   }
   ofs << "  }\n"
-      << "  return kMSStatusSuccess;\n"
+      << "  return OH_AI_STATUS_SUCCESS;\n"
          "}\n\n";
 }
 
@@ -105,13 +105,13 @@ void CodeMSModelRunStepState(std::ofstream &ofs) { ofs << micro_model_run_step_s
 
 void CodeMSModelRunStepCommon(std::ofstream &ofs) {
   ofs << R"RAW(
-MSStatus MSModelRunStep(MSModelHandle model, const MSKernelCallBackC before, const MSKernelCallBackC after) {
+OH_AI_Status OH_AI_ModelRunStep(OH_AI_ModelHandle model, const OH_AI_KernelCallBack before, const OH_AI_KernelCallBack after) {
   MicroModel *micro_model = (MicroModel *)model;
   if (micro_model == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   if (micro_model->run_step == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   return micro_model->run_step(model, before, after);
 }
@@ -122,17 +122,17 @@ void CodeMSModelRunStep(std::ofstream &ofs, const std::unique_ptr<CoderContext> 
   auto inputs_size = ctx->graph_inputs().size();
   size_t train_outputs_size = ctx->graph_train_outputs().size();
   size_t eval_outputs_size = ctx->graph_eval_outputs().size();
-  ofs << "MSStatus MSModelRunStep" << ctx->GetCurModelIndex()
-      << "(MSModelHandle model, const MSKernelCallBackC before, const MSKernelCallBackC after) {\n";
+  ofs << "OH_AI_Status OH_AI_ModelRunStep" << ctx->GetCurModelIndex()
+      << "(OH_AI_ModelHandle model, const OH_AI_KernelCallBack before, const OH_AI_KernelCallBack after) {\n";
   ofs << R"RAW(
   MicroModel *micro_model = (MicroModel *)model;
   if (micro_model == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   bool train_mode = micro_model->train_mode;
 )RAW";
   ofs << "  if (micro_model->inputs.handle_num != " << inputs_size << ") {\n"
-      << "    return kMSStatusLiteParamInvalid;\n"
+      << "    return OH_AI_STATUS_LITE_PARAM_INVALID;\n"
       << "  }\n"
       << "  const void *inputs_data_array[" << inputs_size << "];\n"
       << "  for (int i = 0; i < " << inputs_size << "; i++) {\n"
@@ -144,46 +144,46 @@ void CodeMSModelRunStep(std::ofstream &ofs, const std::unique_ptr<CoderContext> 
       << "  // copy data to outputs handle\n"
       << "  if (train_mode) {\n"
       << "    if (micro_model->outputs.handle_num != " << train_outputs_size << ") {\n"
-      << "      return kMSStatusLiteParamInvalid;\n"
+      << "      return OH_AI_STATUS_LITE_PARAM_INVALID;\n"
       << "    }\n"
       << "    void *outputs_data_array[" << train_outputs_size << "];\n"
       << "    for (int i = 0; i < " << train_outputs_size << "; i++) {\n"
-      << "      outputs_data_array[i] = MSTensorGetMutableData(micro_model->outputs.handle_list[i]);\n"
+      << "      outputs_data_array[i] = OH_AI_TensorGetMutableData(micro_model->outputs.handle_list[i]);\n"
       << "    }\n"
       << "    if (CopyOutputsDataWithFlag" << ctx->GetCurModelIndex() << "(outputs_data_array, " << train_outputs_size
       << ", true) != RET_OK) {\n"
-      << "      return kMSStatusLiteError;\n"
+      << "      return OH_AI_STATUS_LITE_ERROR;\n"
       << "    }\n"
       << "  } else {\n"
       << "    if (micro_model->outputs.handle_num != " << eval_outputs_size << ") {\n"
-      << "      return kMSStatusLiteParamInvalid;\n"
+      << "      return OH_AI_STATUS_LITE_PARAM_INVALID;\n"
       << "    }\n"
       << "    void *outputs_data_array[" << eval_outputs_size << "];\n"
       << "    for (int i = 0; i < " << eval_outputs_size << "; i++) {\n"
-      << "      outputs_data_array[i] = MSTensorGetMutableData(micro_model->outputs.handle_list[i]);\n"
+      << "      outputs_data_array[i] = OH_AI_TensorGetMutableData(micro_model->outputs.handle_list[i]);\n"
       << "    }\n"
       << "    if (CopyOutputsDataWithFlag" << ctx->GetCurModelIndex() << "(outputs_data_array, " << eval_outputs_size
       << ", false) != RET_OK) {\n"
-      << "      return kMSStatusLiteError;\n"
+      << "      return OH_AI_STATUS_LITE_ERROR;\n"
       << "    }\n"
       << "  }\n"
-      << "  return kMSStatusSuccess;\n"
+      << "  return OH_AI_STATUS_SUCCESS;\n"
       << "}\n\n";
 }
 
 void CodeMSModelExportWeightState(std::ofstream &ofs) {
-  ofs << "typedef MSStatus (*ModelExportWeight)(MSModelHandle model, const char *export_path);";
+  ofs << "typedef OH_AI_Status (*ModelExportWeight)(OH_AI_ModelHandle model, const char *export_path);";
 }
 
 void CodeMSModelExportWeightCommon(std::ofstream &ofs) {
   ofs << R"RAW(
-MSStatus MSModelExportWeight(MSModelHandle model, const char *export_path) {
+OH_AI_Status OH_AI_ModelExportWeight(OH_AI_ModelHandle model, const char *export_path) {
   MicroModel *micro_model = (MicroModel *)model;
   if (micro_model == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   if (micro_model->export_weight == NULL) {
-    return kMSStatusLiteNullptr;
+    return OH_AI_STATUS_LITE_NULLPTR;
   }
   return micro_model->export_weight(model, export_path);
 }
@@ -191,9 +191,9 @@ MSStatus MSModelExportWeight(MSModelHandle model, const char *export_path) {
 }
 
 void CodeMSModelExportWeight(std::ofstream &ofs, const int model_index) {
-  ofs << "MSStatus MSModelExportWeight" << model_index << "(MSModelHandle model, const char *export_path) {\n"
+  ofs << "OH_AI_Status OH_AI_ModelExportWeight" << model_index << "(OH_AI_ModelHandle model, const char *export_path) {\n"
       << "int ret = Export" << model_index << "(export_path);\n"
-      << "return ret == RET_OK ? kMSStatusSuccess : kMSStatusLiteError;\n"
+      << "return ret == RET_OK ? OH_AI_STATUS_SUCCESS : OH_AI_STATUS_LITE_ERROR;\n"
       << "}\n"
       << "\n\n";
 }

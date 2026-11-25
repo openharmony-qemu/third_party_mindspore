@@ -252,15 +252,14 @@ STATUS WeightDecoder::SparseDecompress(const SchemaTensorWrapper &src_tensor, Te
 
   // Validate nz_cnt semantic upper bound
   if (nz_cnt > static_cast<size_t>(elem_cnt)) {
-    MS_LOG(ERROR) << "Invalid sparse data: nz_cnt (" << nz_cnt
-                  << ") > elem_cnt (" << elem_cnt << ")";
+    MS_LOG(ERROR) << "Invalid sparse data: nz_cnt (" << nz_cnt << ") > elem_cnt (" << elem_cnt << ")";
     return RET_ERROR;
   }
   // Validate bitstream capacity is sufficient
   size_t bits_required = nz_cnt * (unique_value_bit + coor_best_bit);
   if (index + bits_required > bit_vec.size()) {
-    MS_LOG(ERROR) << "Invalid sparse data: need " << bits_required
-                  << " bits but only " << (bit_vec.size() - index) << " remain";
+    MS_LOG(ERROR) << "Invalid sparse data: need " << bits_required << " bits but only " << (bit_vec.size() - index)
+                  << " remain";
     return RET_ERROR;
   }
 
@@ -373,8 +372,8 @@ STATUS WeightDecoder::IndexingDecompress(const SchemaTensorWrapper &src_tensor, 
   // Validate bitstream capacity is sufficient
   size_t bits_required = static_cast<size_t>(elem_cnt) * unique_value_bit;
   if (index + bits_required > bit_vec.size()) {
-    MS_LOG(ERROR) << "Invalid indexing data: need " << bits_required
-                  << " bits but only " << (bit_vec.size() - index) << " remain";
+    MS_LOG(ERROR) << "Invalid indexing data: need " << bits_required << " bits but only " << (bit_vec.size() - index)
+                  << " remain";
     return RET_ERROR;
   }
 

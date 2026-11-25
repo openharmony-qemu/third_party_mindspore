@@ -22,7 +22,6 @@
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
 #include "pybind11/functional.h"
-#include "src/common/crypto.h"
 #include "include/api/multi_model_runner.h"
 
 namespace mindspore::lite {
@@ -132,25 +131,42 @@ Status PyModelUpdateWeights(Model *model, const std::vector<std::vector<MSTensor
   return kSuccess;
 }
 
-Status PyModelBuild(Model *model, const std::string &model_path, ModelType model_type,
-                    const std::shared_ptr<Context> &model_context, char *key, size_t key_len,
-                    const std::string &dec_mode, size_t num_parallel) {
-  size_t decrypt_len;
-  auto decrypt_data = Decrypt(&decrypt_len, model_path, reinterpret_cast<unsigned char *>(key), key_len, dec_mode);
-  if (decrypt_data == nullptr) {
-    MS_LOG(ERROR) << "Decrypt failed!";
-    (void)memset_s(key, key_len, 0, key_len);
-    return kLiteFileError;
+Status PyModelBuildFromBuffer(Model *model, py::bytes model_bytes, py::object weight_bytes, ModelType model_type,
+                              const std::shared_ptr<Context> &model_context) {
+  if (model_bytes.is_none()) {
+    MS_LOG(ERROR) << "model_bytes is None.";
+    return kLiteError;
   }
-  CryptoInfo cryptoInfo{Key(key, key_len), dec_mode, num_parallel};
-  Status ret = model->impl()->Build(decrypt_data.get(), decrypt_len, model_type, model_context, model_path, cryptoInfo);
-  (void)memset_s(cryptoInfo.key.key, cryptoInfo.key.max_key_len, 0, cryptoInfo.key.max_key_len);
-  if (ret != kSuccess) {
-    (void)memset_s(key, key_len, 0, key_len);
-    return ret;
+  void *model_ptr = nullptr;
+  ssize_t model_size = 0;
+  PYBIND11_BYTES_AS_STRING_AND_SIZE(model_bytes.ptr(), reinterpret_cast<char **>(&model_ptr), &model_size);
+  if (model_ptr == nullptr) {
+    MS_LOG(ERROR) << "model_ptr is nullptr.";
+    return kLiteError;
   }
-  (void)memset_s(key, key_len, 0, key_len);
-  return kSuccess;
+  if (model_size == 0) {
+    MS_LOG(ERROR) << "model_size is 0.";
+    return kLiteError;
+  }
+  void *weight_ptr = nullptr;
+  ssize_t weight_size = 0;
+  if (!weight_bytes.is_none() && !py::isinstance<py::bytes>(weight_bytes)) {
+    MS_LOG(ERROR) << "weight_bytes should be bytes or None.";
+    return kLiteError;
+  }
+  if (!weight_bytes.is_none()) {
+    PYBIND11_BYTES_AS_STRING_AND_SIZE(weight_bytes.ptr(), reinterpret_cast<char **>(&weight_ptr), &weight_size);
+    if (weight_ptr == nullptr) {
+      MS_LOG(ERROR) << "weight_ptr is nullptr.";
+      return kLiteError;
+    }
+  }
+
+  py::gil_scoped_release release;
+  if (weight_ptr == nullptr && weight_size == 0) {
+    return model->Build(model_ptr, model_size, model_type, model_context);
+  }
+  return model->Build(model_ptr, model_size, weight_ptr, weight_size, model_type, model_context);
 }
 
 std::vector<MSTensorPtr> PyExecGetInputs(ModelExecutor *executor) {
@@ -252,16 +268,10 @@ void ModelPyBind(const py::module &m) {
 
   (void)py::class_<Model, std::shared_ptr<Model>>(m, "ModelBind")
     .def(py::init<>())
-    .def("build_from_buff",
-         py::overload_cast<const void *, size_t, ModelType, const std::shared_ptr<Context> &>(&Model::Build),
-         py::call_guard<py::gil_scoped_release>())
+    .def("build_from_buff", PyModelBuildFromBuffer)
     .def("build_from_file",
          py::overload_cast<const std::string &, ModelType, const std::shared_ptr<Context> &>(&Model::Build),
          py::call_guard<py::gil_scoped_release>())
-    .def("build_from_buff_with_decrypt",
-         py::overload_cast<const void *, size_t, ModelType, const std::shared_ptr<Context> &, const Key &,
-                           const std::string &, const std::string &>(&Model::Build))
-    .def("build_from_file_with_decrypt", &PyModelBuild, py::call_guard<py::gil_scoped_release>())
     .def("load_config", py::overload_cast<const std::string &>(&Model::LoadConfig))
     .def("update_config", &PyModelUpdateConfig)
     .def("resize", &PyModelResize)

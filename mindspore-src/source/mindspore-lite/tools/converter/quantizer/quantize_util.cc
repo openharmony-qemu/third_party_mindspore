@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2023 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,7 +24,9 @@
 #include <set>
 #include <functional>
 #include <deque>
-#include "include/common/utils/convert_utils.h"
+#include <map>
+#include <algorithm>
+#include "mindspore/core/include/utils/convert_utils.h"
 #include "mindspore/ops/op_def/lite_ops.h"
 #include "mindspore/ops/op_def/framework_ops.h"
 #include "abstract/abstract_value.h"
@@ -33,9 +35,9 @@
 #include "tools/converter/graphdef_transform.h"
 #include "tools/common/tensor_util.h"
 #include "tools/optimizer/common/gllo_utils.h"
-#include "infer/cxx_api/mat_mul_fusion.h"
+#include "src/common/ops/primitive/mat_mul_fusion.h"
 #include "mindspore/ops/op_def/auto_generate/gen_lite_ops.h"
-#include "infer/cxx_api/conv2d_transpose_fusion.h"
+#include "src/common/ops/primitive/conv2d_transpose_fusion.h"
 #include "infer/ops_func_impl/gather.h"
 #include "ops_utils/op_utils.h"
 #include "src/common/utils.h"
@@ -69,7 +71,6 @@ namespace mindspore::lite::quant {
 namespace {
 constexpr size_t kGatherAxisIndex = 3;
 constexpr int kDefaultThreadNum = 4;
-constexpr size_t kEncMaxLen = 16;
 constexpr size_t kModelSizeLimit = static_cast<size_t>(2) * 1024 * 1024 * 1024;
 constexpr int kFakeQuantMinIndex = 1;
 constexpr int kFakeQuantMaxIndex = 2;
@@ -265,9 +266,7 @@ Status LargeModelBuildModel(const schema::MetaGraphT &meta_graph, const std::sha
     MS_LOG(ERROR) << param->commonQuantParam.workspace << " is invalid path. Please check it again.";
     return kLiteError;
   }
-  unsigned char encKey[kEncMaxLen] = {0};
-  size_t keyLen = 0;
-  auto status = MetaGraphSerializer::Save(meta_graph, tmp_save_file_path, size, encKey, keyLen, param->encrypt_mode);
+  auto status = MetaGraphSerializer::Save(meta_graph, tmp_save_file_path, size);
   if (status != RET_OK) {
     MS_LOG(ERROR) << "Save Large Model Failed: " << status << " " << GetErrorInfo(status);
     return kLiteError;
@@ -309,11 +308,8 @@ int DumpGraph(const FuncGraphPtr &func_graph, const std::shared_ptr<ConverterPar
     delete meta_graph;
     return RET_ERROR;
   }
-
-  unsigned char encKey[kEncMaxLen] = {0};
-  size_t keyLen = 0;
   size_t size;
-  status = MetaGraphSerializer::Save(*meta_graph, save_path, &size, encKey, keyLen, param->encrypt_mode);
+  status = MetaGraphSerializer::Save(*meta_graph, save_path, &size);
   if (status != RET_OK) {
     MS_LOG(ERROR) << "Save Large Model Failed: " << status << " " << GetErrorInfo(status);
     return RET_ERROR;

@@ -45,8 +45,8 @@ void CleanAllocatorTable() {
 
 OH_AI_TensorHandle OH_AI_TensorCreate(const char *name, OH_AI_DataType type, const int64_t *shape, size_t shape_num,
                                       const void *data, size_t data_len) {
-  if (name == nullptr || shape == nullptr) {
-    MS_LOG(ERROR) << "param is nullptr.";
+  if (name == nullptr || shape == nullptr || shape_num > MAX_SHAPE_SIZE) {
+    MS_LOG(ERROR) << "Invalid tensor name, shape or shape rank.";
     return nullptr;
   }
   std::vector<int32_t> vec_shape(shape_num);
@@ -61,6 +61,8 @@ OH_AI_TensorHandle OH_AI_TensorCreate(const char *name, OH_AI_DataType type, con
     return nullptr;
   }
   lite_tensor_impl->set_from_session(false);
+  // OH_AI_TensorCreate borrows external data; MutableData owns any later allocation.
+  lite_tensor_impl->lite_tensor()->set_own_data(false);
   lite_tensor_impl->set_own_data(lite_tensor_impl->lite_tensor()->own_data());
   auto impl = new (std::nothrow) mindspore::MSTensor(lite_tensor_impl);
   if (impl == nullptr) {

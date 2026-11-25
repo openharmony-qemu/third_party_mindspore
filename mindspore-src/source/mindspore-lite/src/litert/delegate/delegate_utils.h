@@ -20,6 +20,9 @@
 #include "src/common/log_adapter.h"
 #include "include/errorcode.h"
 #include "nnacl_c/op_base.h"
+#ifdef SUPPORT_NPU
+#include "include/HiAiModelManagerService.h"
+#endif
 
 namespace mindspore::lite {
 bool IsSubGraphInputTensor(const std::vector<mindspore::MSTensor> &inputs, mindspore::MSTensor input);
@@ -32,9 +35,13 @@ int MaskDataNHWC2NCHWBinary(int mask);
 
 void BinaryMaskData2Bool(int src_mask, bool *dst_mask, size_t mask_size);
 
+#ifdef SUPPORT_NPU
+hiai::HIAI_DataType MSDataTypeToHIAIDataType(DataType ms_dtype);
+#endif
+
 template <typename T>
 void AssistDataNHWC2NCHW(void *raw_data, size_t unit_size) {
-  MS_ASSERT(raw_data != nullptr);
+  CHECK_NULL_RETURN_VOID(raw_data);
   auto data = reinterpret_cast<T *>(raw_data);
   for (size_t i = 0; i < unit_size; ++i) {
     int org_c = data[kNHWC_C * unit_size + i];

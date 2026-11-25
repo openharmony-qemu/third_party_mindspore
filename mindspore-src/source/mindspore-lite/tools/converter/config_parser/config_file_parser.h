@@ -74,6 +74,7 @@ struct FullQuantString {
   std::string per_channel;
   std::string smooth_alpha;
   std::string enable_smooth_shift;
+  std::string enable_all_ops;
 };
 
 struct RegistryInfoString {
@@ -98,6 +99,7 @@ struct AclOptionCfgString {
   std::string dynamic_dims;
   std::string aoe_mode;
   std::string custom_opp_path;
+  std::string enable_tiling_generation;
   std::map<std::string, std::string> init_options_map;
   std::map<std::string, std::string> build_options_map;
   std::map<std::string, std::string> aoe_global_options_map;
@@ -199,6 +201,14 @@ class ConfigFileParser {
   STATUS ParseCustomPattern(const std::shared_ptr<mindspore::ConverterPara> &param, std::string custom_pattern_str);
   int ParseOMConverterString(const std::map<std::string, std::map<std::string, std::string>> &maps);
   bool CheckPluginCustomOps(const std::vector<std::string> &plugin_custom_ops);
+  void SetAclStringOptions(const std::shared_ptr<mindspore::ConverterPara> &param,
+                           const std::map<std::string, std::string> &ascend_map);
+  bool ParsePluginAndFusionOps(const std::shared_ptr<mindspore::ConverterPara> &param,
+                               const std::map<std::string, std::string> &ascend_map);
+  bool ParseOpAttrsConfig(const std::shared_ptr<mindspore::ConverterPara> &param,
+                          const std::map<std::string, std::string> &ascend_map);
+  bool ParseTypedScalarOptions(const std::shared_ptr<mindspore::ConverterPara> &param,
+                               const std::map<std::string, std::string> &ascend_map);
 
  private:
   DataPreProcessString data_pre_process_string_;

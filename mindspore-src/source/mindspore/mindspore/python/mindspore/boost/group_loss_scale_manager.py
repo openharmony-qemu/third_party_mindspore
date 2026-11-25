@@ -53,7 +53,7 @@ class GroupLossScaleManager(Cell):
         >>>
         >>> class Net(nn.Cell):
         ...     def __init__(self, enhanced_amp, num_class=10, num_channel=1):
-        ...         super(Net, self).__init__()
+        ...         super().__init__()
         ...         self.conv1 = nn.Conv2d(num_channel, 6, 5, pad_mode='valid')
         ...         self.conv2 = nn.Conv2d(6, 16, 5, pad_mode='valid')
         ...         self.fc1 = nn.Dense(16*5*5, 120, weight_init='ones')
@@ -94,12 +94,12 @@ class GroupLossScaleManager(Cell):
         ...                        loss_scale_manager=loss_scale_manager,
         ...                        boost_level="O1", boost_config_dict=boost_config_dict)
         >>> # Create the dataset taking MNIST as an example. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         >>> dataset = create_dataset()
         >>> model.train(2, dataset)
     """
     def __init__(self, init_loss_scale, loss_scale_groups):
-        super(GroupLossScaleManager, self).__init__()
+        super().__init__()
         self._loss_scale = init_loss_scale
         self.loss_scale_groups = loss_scale_groups
         self.loss_scale_number = 0
@@ -135,7 +135,7 @@ class GroupLossScaleManager(Cell):
             layer (int): Current layer.
             update_ratio (float): The ratio of loss scale update.
 
-        Outputs:
+        Returns:
             float, new loss scale.
         """
         layer = layer + 1
@@ -152,7 +152,7 @@ class GroupLossScaleManager(Cell):
         Get loss scale value.
 
         Returns:
-            bool, `loss_scale` value.
+            Number, `loss_scale` value.
         """
         return self._loss_scale
 
@@ -161,6 +161,6 @@ class GroupLossScaleManager(Cell):
         Returns the instance of :class:`mindspore.boost.GroupLossScaleManager`.
 
         Returns:
-            :class:`mindspore.boost.GroupLossScaleManager`.
+            The instance of :class:`mindspore.boost.GroupLossScaleManager`.
         """
         return self

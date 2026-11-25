@@ -39,11 +39,35 @@ from mindspore.ops.composite.multitype_ops._constexpr_utils import raise_value_e
 
 # utility functions and values
 gather_nd = GatherNd()
-dense_to_csr = DenseToCSRSparseMatrix()
-csr_sparse_matrix_to_sparse_tensor = CSRSparseMatrixToSparseTensor()
+_dense_to_csr_prim = None
+_csr_sparse_matrix_to_sparse_tensor_prim = None
 batch_csr_pointers_empty = Tensor([0, -1], dtype=mstype.int32)
 coalesce_op = Coalesce()
-csr_sparse_matrix_to_dense = CSRSparseMatrixToDense()
+_csr_sparse_matrix_to_dense_prim = None
+
+
+def _get_dense_to_csr_prim():
+    """Lazy init to avoid import-time deprecated warnings."""
+    global _dense_to_csr_prim
+    if _dense_to_csr_prim is None:
+        _dense_to_csr_prim = DenseToCSRSparseMatrix()
+    return _dense_to_csr_prim
+
+
+def _get_csr_sparse_matrix_to_sparse_tensor_prim():
+    """Lazy init to avoid import-time deprecated warnings."""
+    global _csr_sparse_matrix_to_sparse_tensor_prim
+    if _csr_sparse_matrix_to_sparse_tensor_prim is None:
+        _csr_sparse_matrix_to_sparse_tensor_prim = CSRSparseMatrixToSparseTensor()
+    return _csr_sparse_matrix_to_sparse_tensor_prim
+
+
+def _get_csr_sparse_matrix_to_dense_prim():
+    """Lazy init to avoid import-time deprecated warnings."""
+    global _csr_sparse_matrix_to_dense_prim
+    if _csr_sparse_matrix_to_dense_prim is None:
+        _csr_sparse_matrix_to_dense_prim = CSRSparseMatrixToDense()
+    return _csr_sparse_matrix_to_dense_prim
 
 
 @constexpr
@@ -250,6 +274,9 @@ def csr_mm(a: CSRTensor, b: CSRTensor, trans_a: bool = False, trans_b: bool = Fa
     The CSRTensor with shape `[M, N]` needs to adapt the right matrix with shape `[N, K]`
     to get the dense matrix or CSRTensor with result `[M, K]`.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         If right matrix is CSRTensor, currently only supports GPU backend.
         If right matrix is Tensor, currently supports CPU backend with LLVM no lower than 12.0.1, and GPU backend.
@@ -341,6 +368,9 @@ def csr_to_coo(tensor: CSRTensor) -> COOTensor:
     """
     Converts a CSRTensor to COOTensor.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         Only 2-D CSRTensor is supported for now.
 
@@ -351,7 +381,7 @@ def csr_to_coo(tensor: CSRTensor) -> COOTensor:
         2D COOTensor, the input tensor stored in COO format.
 
     Raises:
-        TypeError: If input is not a COOTensor.
+        TypeError: If input is not a CSRTensor.
         ValueError: If input tensor is not 2-D.
 
     Supported Platforms:
@@ -374,8 +404,11 @@ def csr_to_coo(tensor: CSRTensor) -> COOTensor:
     if len(_convert_shape(tensor.shape)) > 2:
         raise_value_error("Currently only support 2-D CSRTensor when converting to COOTensor.")
     shape = tensor.shape
-    indices, values, _ = csr_sparse_matrix_to_sparse_tensor(Tensor(shape, mstype.int32), batch_csr_pointers_empty,
-                                                            tensor.indptr, tensor.indices, tensor.values)
+    indices, values, _ = _get_csr_sparse_matrix_to_sparse_tensor_prim()(Tensor(shape, mstype.int32),
+                                                                        batch_csr_pointers_empty,
+                                                                        tensor.indptr,
+                                                                        tensor.indices,
+                                                                        tensor.values)
     return COOTensor(indices, values, _convert_shape(shape))
 
 
@@ -424,11 +457,13 @@ def csr_to_dense(csr_tensor: CSRTensor) -> Tensor:
     valid_indices_dtype = [mstype.int32, mstype.int64]
     if row_pointers.dtype in valid_indices_dtype and col_indices.dtype in valid_indices_dtype:
         if mstype.int64 in (row_pointers.dtype, col_indices.dtype):
-            return csr_sparse_matrix_to_dense(dense_shape.astype(mstype.int64), batch_pointers.astype(mstype.int64),
-                                              row_pointers.astype(mstype.int64), col_indices.astype(mstype.int64),
-                                              values)
+            return _get_csr_sparse_matrix_to_dense_prim()(dense_shape.astype(mstype.int64),
+                                                         batch_pointers.astype(mstype.int64),
+                                                         row_pointers.astype(mstype.int64),
+                                                         col_indices.astype(mstype.int64),
+                                                         values)
 
-    return csr_sparse_matrix_to_dense(dense_shape, batch_pointers, row_pointers, col_indices, values)
+    return _get_csr_sparse_matrix_to_dense_prim()(dense_shape, batch_pointers, row_pointers, col_indices, values)
 
 
 # deprecated, will be removed once `csr_to_coo` supports all backends.
@@ -447,6 +482,9 @@ def dense_to_sparse_coo(tensor: Tensor) -> COOTensor:
     """
     Convert a Tensor to COOTensor.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         Only 2-D tensor is supported for now.
 
@@ -456,9 +494,9 @@ def dense_to_sparse_coo(tensor: Tensor) -> COOTensor:
     Returns:
         COOTensor, a sparse representation of the original dense tensor, containing the following parts.
 
-        - indices (Tensor): 2-D integer tensor, indicates the positions of `values` of the dense tensor.
-        - values (Tensor): 1-D tensor, indicates the non-zero values of the dense tensor.
-        - shape (tuple(int)): the shape of the COOTensor, is the same as the original dense tensor.
+        - indices (Tensor): 2-D integer tensor that indicates the positions of `values` of the dense tensor.
+        - values (Tensor): 1-D tensor that indicates the non-zero values of the dense tensor.
+        - shape (tuple(int)): the shape of the COOTensor, which is the same as the original dense tensor.
 
     Raises:
         TypeError: If `tensor` is not a tensor.
@@ -493,6 +531,9 @@ def dense_to_sparse_csr(tensor: Tensor) -> CSRTensor:
     """
     Convert a Tensor to CSRTensor.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Note:
         Only 2-D tensor is supported for now.
 
@@ -502,10 +543,10 @@ def dense_to_sparse_csr(tensor: Tensor) -> CSRTensor:
     Returns:
         CSRTensor, a sparse representation of the original dense tensor, containing the following parts.
 
-        - indptr (Tensor): 1-D integer tensor, indicates the start and end point for `values` in each row.
-        - indices (Tensor): 1-D integer tensor, indicates the column positions of all non-zero values of the input.
-        - values (Tensor): 1-D tensor, indicates the non-zero values of the dense tensor.
-        - shape (tuple(int)): the shape of the CSRTensor, is the same as the original dense tensor.
+        - indptr (Tensor): 1-D integer tensor that indicates the start and end point for `values` in each row.
+        - indices (Tensor): 1-D integer tensor that indicates the column positions of all non-zero values of the input.
+        - values (Tensor): 1-D tensor that indicates the non-zero values of the dense tensor.
+        - shape (tuple(int)): the shape of the CSRTensor, the same as the original dense tensor.
 
     Raises:
         TypeError: If input is not a tensor.
@@ -531,20 +572,20 @@ def dense_to_sparse_csr(tensor: Tensor) -> CSRTensor:
     if len(_convert_shape(tensor.shape)) > 2:
         raise_value_error("Currently only support 2-D Tensor when converting to CSRTensor.")
     indices = tensor.nonzero().astype("int32")
-    _, _, indptr, indices, values = dense_to_csr(tensor, indices)
+    _, _, indptr, indices, values = _get_dense_to_csr_prim()(tensor, indices)
     return CSRTensor(indptr, indices, values, _convert_shape(tensor.shape))
 
 
 def make_sparse_tensor(indices, values, dense_shape):
     """Call make_coo_tensor in this function."""
-    print_info("WARNING: 'SparseTensor' is deprecated from version 1.7 and will be removed in a future version. " +
+    print_info("WARNING: 'SparseTensor' is deprecated from version 1.7 and will be removed after version 2.9.0. " +
                "Please use 'COOTensor' instead.")
     return make_coo_tensor(indices, values, dense_shape)
 
 
 def make_row_tensor(indices, values, dense_shape):
     """Call make_row_tensor_inner in this function."""
-    print_info("WARNING: 'RowTensor' is deprecated from version 2.0 and will be removed in a future version.")
+    print_info("WARNING: 'RowTensor' is deprecated from version 2.0 and will be removed after version 2.9.0.")
     return make_row_tensor_inner(indices, values, dense_shape)
 
 
@@ -602,26 +643,26 @@ def _set_coo_concat_input(sp_input):
 
 def coo_concat(sp_input, concat_dim=0):
     """
-    concatenates the input SparseTensor(COO format) along the specified dimension.
+    Concatenates the input SparseTensor(COO format) along the specified dimension.
 
     .. warning::
-        This is an experimental API that is subjected to change or deletion. Only supported on CPU now.
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
-        sp_input (Union[list(COOTensor), tuple(COOTensor)]) - the list of SparseTensor which need to concatenates.
+        sp_input (Union[list(COOTensor), tuple(COOTensor)]) - the list of SparseTensor which needs to concatenate
             for COOTensor input.
-        concat_dim (scalar): decide the dimension to concatenation along.
+        concat_dim (scalar): decide the dimension to concatenate along.
             The value must be in range [-rank, rank), where rank is the number of dimensions in each input
             SparseTensor. Default is 0.
 
     Returns:
-        - **output** (COOtensor) - the result of concatenates the input SparseTensor along the
+        - **output** (COOTensor) - the result of concatenating the input SparseTensor along the
           specified dimension. OutShape: OutShape[non concat_dim] is equal to InShape[non concat_dim] and
-          OutShape[concat_dim] is all input concat_dim axis shape accumulate.
+          OutShape[concat_dim] is all input concat_dim axis shape accumulated.
 
     Raises:
         ValueError: If only one sparse tensor input.
-        ValueError: If Input COOTensor shape dim > 3. COOtensor shape dim size must be 2 now.
+        ValueError: If Input COOTensor shape dim > 3. COOTensor shape dim size must be 2 now.
 
     Supported Platforms:
         ``CPU``
@@ -658,11 +699,14 @@ def coo_add(x1: COOTensor, x2: COOTensor, thresh: Tensor) -> COOTensor:
     Computes the sum of x1(COOTensor) and x2(COOTensor), and return a new COOTensor
     based on the computed result and `thresh`.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         x1 (COOTensor): the first COOTensor to sum.
         x2 (COOTensor): the second COOTensor to sum.
         thresh (Tensor): A 0-D Tensor, represents the magnitude threshold that determines
-            if an output value/index pair take place. Its dtype
+            if an output value/index pair takes place. Its dtype
             should match that of the values if they are real. If output's
             value is less than the `thresh`, it will vanish.
 
@@ -678,14 +722,14 @@ def coo_add(x1: COOTensor, x2: COOTensor, thresh: Tensor) -> COOTensor:
         TypeError: If any input(x1/x2)'s shape's type is not equal to int64.
         ValueError: If any input(x1/x2)'s indices's length is not equal to
             its values's length.
-        TypeError: If any input(x1/x2)'s values's type is not equal to anf of
+        TypeError: If any input(x1/x2)'s values's type is not equal to any of
             (int8/int16/int32/int64/float32/float64/complex64/complex128).
-        TypeError: If thresh's type is not equal to anf of
+        TypeError: If thresh's type is not equal to any of
             (int8/int16/int32/int64/float32/float64).
         TypeError: If x1's indices's type is not equal to x2's indices's type.
         TypeError: If x1's values's type is not equal to x2's values's type.
         TypeError: If x1's shape's type is not equal to x2's shape's type.
-        TypeError: If (x1/x2)'s value's type is not matched with thresh's type.
+        TypeError: If (x1/x2)'s value's type does not match thresh's type.
 
     Supported Platforms:
         ``GPU`` ``CPU``
@@ -695,14 +739,14 @@ def coo_add(x1: COOTensor, x2: COOTensor, thresh: Tensor) -> COOTensor:
         >>> from mindspore import dtype as mstype
         >>> from mindspore import context
         >>> from mindspore import ops
-        >>> indics0 = Tensor([[0, 1], [1, 2]], dtype=mstype.int64)
+        >>> indices0 = Tensor([[0, 1], [1, 2]], dtype=mstype.int64)
         >>> values0 = Tensor([1, 2], dtype=mstype.int32)
         >>> shape0 = (3, 4)
-        >>> input0 = COOTensor(indics0, values0, shape0)
-        >>> indics1 = Tensor([[0, 0], [1, 1]], dtype=mstype.int64)
+        >>> input0 = COOTensor(indices0, values0, shape0)
+        >>> indices1 = Tensor([[0, 0], [1, 1]], dtype=mstype.int64)
         >>> values1 = Tensor([3, 4], dtype=mstype.int32)
         >>> shape1 = (3, 4)
-        >>> input1 = COOTensor(indics1, values1, shape1)
+        >>> input1 = COOTensor(indices1, values1, shape1)
         >>> thres = Tensor(0, dtype=mstype.int32)
         >>> out = ops.coo_add(input0, input1, thres)
         >>> print(out)
@@ -727,6 +771,9 @@ def coo_add(x1: COOTensor, x2: COOTensor, thresh: Tensor) -> COOTensor:
 def csr_softmax(logits: CSRTensor, dtype: mstype):
     """
     Calculates the softmax of a CSRTensorMatrix.
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         logits (CSRTensor): Input sparse CSRTensor.
@@ -775,28 +822,31 @@ def csr_add(a: CSRTensor, b: CSRTensor, alpha: Tensor, beta: Tensor) -> CSRTenso
     """
     Computes the linear combination of two input CSRTensors a and b.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     .. math::
 
         out = alpha * a + beta * b
 
-    where both :math:`a` and :math:`b` are CSRTensor, :math:`alpha` and :math:`beta` are both Tensor
+    where both :math:`a` and :math:`b` are CSRTensor, :math:`alpha` and :math:`beta` are both Tensor.
 
     Note:
-        The user need to ensure that the input sparse matrix is legal.
+        The user needs to ensure that the input sparse matrix is legal.
         Otherwise, the behavior of the operator is undefined.
         For example, when there are multiple elements in the same position, the
-        operator may return an error of fail execute.
+        operator may return an error or fail to execute.
 
     Args:
         a (CSRTensor): Input sparse CSRTensor.
         b (CSRTensor): Input sparse CSRTensor.
-        alpha(Tensor): Dense Tensor, its shape must be able to broadcast to a.
-        beta(Tensor): Dense Tensor, its shape must be able to broadcast to b.
+        alpha (Tensor): Dense Tensor, its shape must be able to broadcast to a.
+        beta (Tensor): Dense Tensor, its shape must be able to broadcast to b.
 
     Returns:
         CSRTensor, a CSRTensor containing the following parts.
 
-        - **indptr** -  Indicates the start and end point for non-zero values in each row.
+        - **indptr** - Indicates the start and end point for non-zero values in each row.
         - **indices** - The column positions of all non-zero values of the input.
         - **values** - The non-zero values.
         - **shape** - The shape of the CSRTensor.

@@ -47,16 +47,28 @@ build_exit()
     stty echo
     exit 1
 }
-
-update_submodule
 echo "---------------- MindSpore-Lite: build start ----------------"
 init_default_options
 process_options "$@"
-
-export COMPILE_MINDDATA_LITE
 export ENABLE_VERBOSE
 export LITE_PLATFORM
 export LITE_ENABLE_AAR
-source ./scripts/build/build_lite.sh
-
+if [[ "X${BUILD_OPTIONAL_TARGET:-off}" == "Xlite_boost" ]]; then
+  LITE_BOOST_ARGS=(-j "${THREAD_NUM}")
+  if [[ "${DEBUG_MODE}" == "on" ]]; then
+    LITE_BOOST_ARGS+=(-d)
+  else
+    LITE_BOOST_ARGS+=(-r)
+  fi
+  [[ "${ENABLE_VERBOSE}" == "on" ]] && LITE_BOOST_ARGS+=(-v)
+  [[ "${INC_BUILD}" == "on" ]] && LITE_BOOST_ARGS+=(-i)
+  bash "${BASEPATH}/mindspore-lite/lite_boost/build.sh" "${LITE_BOOST_ARGS[@]}"
+else
+  if [ "${MSLITE_ENABLE_SKIP_SUBMODULE_UPDATE}" = "on" ]; then
+    echo "Skipping update submodule"
+  else
+      update_submodule
+  fi
+  source ./scripts/build/build_lite.sh
+fi
 echo "---------------- MindSpore-Lite: build end   ----------------"

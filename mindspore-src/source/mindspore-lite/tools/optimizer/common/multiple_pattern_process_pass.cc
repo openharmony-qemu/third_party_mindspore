@@ -1,5 +1,5 @@
 /**
- * Copyright 2021-2022 Huawei Technologies Co., Ltd
+ * Copyright 2021-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,8 +17,12 @@
 #include "tools/optimizer/common/multiple_pattern_process_pass.h"
 #include "tools/optimizer/common/helper.h"
 #include "nnacl_c/op_base.h"
+#include "tools/converter/ms_depend/visitor.h"
 
 namespace mindspore::opt {
+MultiplePatternProcessPass::MultiplePatternProcessPass(const std::string &name, bool multigraph)
+    : LiteNodePass(name), multigraph_(multigraph), pattern_engine_(PatternEngine(std::make_shared<Visitor>())) {}
+
 AnfNodePtr MultiplePatternProcessPass::Run(const FuncGraphPtr &func_graph, const AnfNodePtr &node) {
   if (patterns_.empty()) {
     VarPtr fg = std::make_shared<Var>("RootG");

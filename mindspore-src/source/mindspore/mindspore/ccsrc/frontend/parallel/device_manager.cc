@@ -15,6 +15,7 @@
  */
 
 #include "frontend/parallel/device_manager.h"
+#include "include/frontend/parallel/device_manager.h"
 
 #include <algorithm>
 #include <string>
@@ -22,8 +23,9 @@
 #include <unordered_map>
 
 #include "utils/ms_context.h"
+#include "utils/ascend_soc_traits.h"
 #include "utils/log_adapter.h"
-#include "include/backend/distributed/collective/collective_manager.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 
 namespace mindspore {
 namespace parallel {
@@ -214,7 +216,9 @@ Status DeviceManager::CheckDeviceList(const RankList &rank_list) const {
   MS_EXCEPTION_IF_NULL(ms_context);
   auto backend = ms_context->get_param<std::string>(MS_CTX_DEVICE_TARGET);
   auto soc_version = ms_context->ascend_soc_version();
-  if (backend == kAscendDevice && (soc_version.empty() || soc_version == kAscendVersion910)) {
+  if (backend == kAscendDevice &&
+      (soc_version.empty() ||
+       ms_context->AscendSocSupportsFeature(ascend_soc::kAscendFeatureParallelDeviceListCheckTrainClassic))) {
     return IsFeasibleDeiveList(rank_list);
   }
   return SUCCESS;

@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2025 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,20 +23,22 @@
 #include <utility>
 #include <memory>
 #include <algorithm>
+#include <set>
 
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/sparse_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/nn_ops.h"
-#include "mindspore/ops/op_def/array_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
+#include "primitive/structure_ops.h"
+#include "primitive/sparse_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/nn_ops.h"
+#include "primitive/array_ops.h"
+#include "primitive/framework_ops.h"
 #include "ir/anf.h"
+#include "ir/core_ops_primitive.h"
 #include "frontend/jit/ps/parse/resolve.h"
 #include "frontend/operator/ops.h"
 #include "frontend/operator/composite/multitype_funcgraph.h"
 #include "utils/flags.h"
-#include "include/common/utils/utils.h"
-#include "include/common/utils/anfalgo.h"
+#include "include/utils/utils.h"
+#include "include/utils/anfalgo.h"
 #include "utils/hash_map.h"
 #include "utils/log_adapter.h"
 #include "utils/ordered_map.h"
@@ -44,19 +46,19 @@
 #include "utils/trace_info.h"
 #include "abstract/abstract_value.h"
 #include "frontend/jit/ps/debug/trace.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_a.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_e.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_f.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_i.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_u.h"
+#include "primitive/auto_generate/gen_ops_primitive_a.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_e.h"
+#include "primitive/auto_generate/gen_ops_primitive_f.h"
+#include "primitive/auto_generate/gen_ops_primitive_i.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_u.h"
 #include "ir/func_graph_flag.h"
 
 namespace mindspore {
@@ -626,7 +628,7 @@ class SideEffectFinder {
       auto &call = switch_layer_calls_.emplace_back();
       call.caller = caller_;
       call.effect_info = info;
-      call.branches = move(branches);
+      call.branches = std::move(branches);
     }
     return info;
   }
@@ -1297,17 +1299,21 @@ class SideEffectFinder {
         return;
       }
     }
+
+    MS_EXCEPTION_IF_NULL(cnode->func_graph());
+    auto manager = cnode->func_graph()->manager();
+    MS_EXCEPTION_IF_NULL(manager);
     // Add monad argument if not yet.
     auto monad_input = NewValueNode(monad);
     monad_input->set_abstract(monad_abs);
     if ((monad == kUMonad) && cnode->size() > 1 && HasAbstractIOMonad(cnode->weak_inputs().back().lock())) {
       // Insert u monad before io monad.
       size_t last_index = cnode->size() - 1;
-      cnode->add_input(cnode->input(last_index));
-      cnode->set_input(last_index, monad_input);
+      manager->AddEdge(cnode, cnode->input(last_index));
+      manager->SetEdge(cnode, last_index, monad_input);
     } else {
       // Add monad as the last input.
-      cnode->add_input(monad_input);
+      manager->AddEdge(cnode, monad_input);
     }
   }
 
@@ -1576,6 +1582,14 @@ class AutoMonadConverter {
     }
     auto attach_cnode = attach_node->cast<CNodePtr>();
     auto input = attach_cnode->input(1);
+    if (IsPrimitiveCNode(input, prim::kPrimMakeTuple)) {
+      auto make_tuple = input->cast<CNodePtr>();
+      for (size_t i = 1; i < make_tuple->inputs().size(); ++i) {
+        if (IsNoEliminateNode(make_tuple->input(i)->cast<CNodePtr>())) {
+          return;
+        }
+      }
+    }
     // Do not eliminate the node which has no_eliminate flag.
     if (input->isa<CNode>() && IsNoEliminateNode(input->cast<CNodePtr>()) &&
         !CheckHasOtherUsers(input->cast<CNodePtr>())) {
@@ -1615,7 +1629,7 @@ class AutoMonadConverter {
       if (!cnode->IsEffectHandled() && !load_with_primitive) {
         auto u_node = NewValueNode(kUMonad);
         u_node->set_abstract(kUMonad->ToAbstract());
-        cnode->add_input(u_node);
+        manager_->AddEdge(cnode, u_node);
       }
     }
     if (info.io) {
@@ -1623,7 +1637,7 @@ class AutoMonadConverter {
       if (!cnode->IsEffectHandled()) {
         auto io = NewValueNode(kIOMonad);
         io->set_abstract(kIOMonad->ToAbstract());
-        cnode->add_input(io);
+        manager_->AddEdge(cnode, io);
       }
     }
   }
@@ -2045,4 +2059,51 @@ bool ReAutoMonad(const FuncGraphPtr &func_graph) {
   return changed;
 }
 }  // namespace pipeline
+
+namespace {
+std::set<CNodePtr> GetLoadInputs(const AnfNodePtr &node) {
+  std::set<CNodePtr> loads;
+  auto cnode = dyn_cast_ptr<CNode>(node);
+  if (cnode == nullptr) {
+    return loads;
+  }
+  auto &inputs = cnode->weak_inputs();
+  for (size_t i = 1; i < inputs.size(); ++i) {
+    const auto &input = inputs.at(i).lock();
+    if (IsPrimitiveCNode(input, prim::kPrimLoad)) {
+      loads.insert(input->cast<CNodePtr>());
+    } else if (IsPrimitiveCNode(input, prim::kPrimMakeTuple)) {
+      loads.merge(GetLoadInputs(input));
+    }
+  }
+  return loads;
+}
+}  // namespace
+
+bool IsStateEquivalent(const AnfNodePtr &outer, const AnfNodePtr &inner) {
+  constexpr size_t kMonadInput = 2;
+  auto outer_loads = GetLoadInputs(outer);
+  if (outer_loads.empty()) {
+    return true;
+  }
+  auto inner_loads = GetLoadInputs(inner);
+  if (inner_loads.empty()) {
+    return true;
+  }
+  outer_loads.merge(inner_loads);
+  const auto &monad = (*outer_loads.begin())->weak_inputs().at(kMonadInput).lock();
+  return std::all_of(++outer_loads.begin(), outer_loads.end(), [&monad, kMonadInput](const CNodePtr &load) {
+    return load->weak_inputs().at(kMonadInput).lock() == monad;
+  });
+}
+
+size_t GetAbstractMonadNum(const AbstractBasePtrList &args) {
+  size_t num = 0;
+  for (auto &arg : args) {
+    if (arg->isa<abstract::AbstractMonad>()) {
+      ++num;
+    }
+  }
+  return num;
+}
 }  // namespace mindspore

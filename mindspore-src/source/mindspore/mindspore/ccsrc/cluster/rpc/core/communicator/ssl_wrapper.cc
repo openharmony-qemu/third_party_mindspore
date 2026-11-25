@@ -177,13 +177,10 @@ void SSLWrapper::InitSSLCtx(const Configuration &config, const X509 *cert, const
   }
 
   if (crl != nullptr) {
-    // Load CRL into the `X509_STORE`
     X509_STORE *x509_store = SSL_CTX_get_cert_store(ssl_ctx_);
     if (X509_STORE_add_crl(x509_store, crl) != 1) {
       MS_LOG(EXCEPTION) << "ssl server X509_STORE add crl failed!";
     }
-
-    // Enable CRL checking
     X509_VERIFY_PARAM *param = SSL_CTX_get0_param(ssl_ctx_);
     if (param == nullptr) {
       MS_LOG(EXCEPTION) << "ssl server X509_VERIFY_PARAM is nullptr!";
@@ -205,45 +202,6 @@ void SSLWrapper::CleanSSL() {
   ERR_remove_thread_state(nullptr);
   CRYPTO_cleanup_all_ex_data();
   StopCheckCertTime();
-}
-
-time_t SSLWrapper::ConvertAsn1Time(const ASN1_TIME *const time) const {
-  MS_EXCEPTION_IF_NULL(time);
-  struct tm t;
-  const char *str = (const char *)time->data;
-  MS_EXCEPTION_IF_NULL(str);
-  size_t i = 0;
-
-  if (memset_s(&t, sizeof(t), 0, sizeof(t)) != EOK) {
-    MS_LOG(EXCEPTION) << "Memset Failed!";
-  }
-
-  if (time->type == V_ASN1_UTCTIME) {
-    t.tm_year = (str[i++] - '0') * kBase;
-    t.tm_year += (str[i++] - '0');
-    if (t.tm_year < kSeventyYear) {
-      t.tm_year += kHundredYear;
-    }
-  } else if (time->type == V_ASN1_GENERALIZEDTIME) {
-    t.tm_year = (str[i++] - '0') * kThousandYear;
-    t.tm_year += (str[i++] - '0') * kHundredYear;
-    t.tm_year += (str[i++] - '0') * kBase;
-    t.tm_year += (str[i++] - '0');
-    t.tm_year -= kBaseYear;
-  }
-  t.tm_mon = (str[i++] - '0') * kBase;
-  // -1 since January is 0 not 1.
-  t.tm_mon += (str[i++] - '0') - kJanuary;
-  t.tm_mday = (str[i++] - '0') * kBase;
-  t.tm_mday += (str[i++] - '0');
-  t.tm_hour = (str[i++] - '0') * kBase;
-  t.tm_hour += (str[i++] - '0');
-  t.tm_min = (str[i++] - '0') * kBase;
-  t.tm_min += (str[i++] - '0');
-  t.tm_sec = (str[i++] - '0') * kBase;
-  t.tm_sec += (str[i++] - '0');
-
-  return mktime(&t);
 }
 
 void SSLWrapper::StartCheckCertTime(const Configuration &config, const X509 *cert, const std::string &ca_path) {

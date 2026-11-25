@@ -15,8 +15,8 @@
 """Top-level reference to dtype of common module."""
 from __future__ import absolute_import
 from mindspore.common import dtype
-from mindspore.common.api import ms_memory_recycle, jit, jit_class, _no_grad, \
-    flops_collection, set_recursion_limit
+from mindspore.graph.api import ms_memory_recycle, jit, jit_class, _no_grad, _unsafe_preserve_version_counter, \
+    saved_tensors_hooks, register_saved_tensors_hooks, flops_collection, set_recursion_limit
 from mindspore.common.dtype import Type, int8, byte, int16, short, int, int32, intc, long, int64, intp, \
     uint8, ubyte, uint16, ushort, uint32, uintc, uint64, uintp, float16, half, \
     float, float32, single, float64, bfloat16, double, bool, bool_, float_, list_, tuple_, int_, \
@@ -28,21 +28,34 @@ from mindspore.common.dump import set_dump
 from mindspore.common.file_system import set_mindio_server_info, mindio_preload
 from mindspore.common.parameter import Parameter, ParameterTuple
 from mindspore.common.seed import set_seed, get_seed
-from mindspore.common.tensor import Tensor, tensor
+from mindspore.common.tensor import Tensor, tensor, swap_tensors
+from mindspore.common.storage import UntypedStorage
+from mindspore.common.device import DeviceCtx
 from mindspore.common.sparse_tensor import RowTensor, RowTensorInner, SparseTensor, COOTensor, CSRTensor
-from mindspore.common.mutable import mutable
-from mindspore.common.jit_config import JitConfig
-from mindspore.common.lazy_inline import lazy_inline
-from mindspore.common.no_inline import no_inline
-from mindspore.common.mindir_util import load_mindir, save_mindir
-from mindspore.common.symbol import Symbol
+from mindspore.graph.mutable import mutable
+from mindspore.graph.jit_config import JitConfig
+from mindspore.graph.lazy_inline import lazy_inline
+from mindspore.graph.no_inline import no_inline
+from mindspore.graph._utils.mindir_util import load_mindir, save_mindir
+from mindspore.graph.symbol import Symbol
 from mindspore.common.recompute import recompute
 from mindspore.common import generator
 from mindspore.common.generator import (
     Generator, default_generator, seed, manual_seed, initial_seed, get_rng_state, set_rng_state)
 from mindspore.ops.function.array_func import is_tensor, from_numpy
 from mindspore.common._grad_function import _Function
-from mindspore.common.dynamic_shape.enable_dynamic import enable_dynamic
+from mindspore.graph.dynamic_shape.enable_dynamic import enable_dynamic
+
+# Import the following modules to maintain compatibility
+from mindspore.graph._utils import mindir_util
+import mindspore.graph._utils.monad as _monad
+import mindspore.graph._utils.pijit_context as _pijit_context
+from mindspore.graph import api
+from mindspore.graph import dynamic_shape
+from mindspore.graph import jit_config
+from mindspore.graph import jit_context
+from mindspore.graph import jit_trace
+from mindspore.graph import symbol
 
 try:
     import triton
@@ -99,9 +112,11 @@ __all__ = [
 ]
 
 __all__.extend([
-    "tensor", "Tensor", "RowTensor", "SparseTensor", "COOTensor", "CSRTensor",  # tensor
-    'jit', 'jit_class', '_no_grad',  # api
+    "tensor", "Tensor", "swap_tensors", "RowTensor", "SparseTensor", "COOTensor", "CSRTensor",  # tensor
+    'jit', 'jit_class', '_no_grad', 'saved_tensors_hooks', 'register_saved_tensors_hooks',  # api
     "Parameter", "ParameterTuple",  # parameter
+    "UntypedStorage",
+    "DeviceCtx",
     "dtype",
     "set_seed", "get_seed", "manual_seed", # random seed
     "set_dump",

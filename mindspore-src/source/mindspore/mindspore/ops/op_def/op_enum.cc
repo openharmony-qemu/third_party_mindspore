@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "mindspore/ops/op_def/op_enum.h"
+#include "include/op_enum.h"
 
 #include <algorithm>
 #include <cctype>
@@ -198,6 +198,7 @@ REG_STRING_TO_ENUM_COMMON(fas_input_layout_mode, StrToEnumMap{{"BSH", FASInputLa
                                                               {"TH", FASInputLayoutMode::TH},
                                                               {"NSD", FASInputLayoutMode::NSD},
                                                               {"SH", FASInputLayoutMode::SH},
+                                                              {"PA_BSND", FASInputLayoutMode::PA_BSND},
                                                               {"BNSD_BSND", FASInputLayoutMode::BNSD_BSND}})
 
 // DriverName
@@ -218,6 +219,13 @@ REG_STRING_TO_ENUM_COMMON(mask_mode, StrToEnumMap{{"MASK_DEFAULT", PagedAttentio
                                                   {"MASK_ALIBI", MLAMode::MASK_ALIBI},
                                                   {"MASK_SPEC", MLAMode::MASK_SPEC},
                                                   {"MASK_FREE", MLAMode::MASK_FREE}})
+// CompareOp
+REG_STRING_TO_ENUM_COMMON(compare_op,
+                          StrToEnumMap{
+                            {"EQ", CompareOp::EQUAL}, {"GT", CompareOp::GREATER_THAN}, {"LT", CompareOp::LESS_THAN}})
+
+// SignalOp
+REG_STRING_TO_ENUM_COMMON(signal_op, StrToEnumMap{{"SET", SignalOpMode::SET}, {"ADD", SignalOpMode::ADD}})
 
 // ErrorMode
 REG_STRING_TO_ENUM_SPECIAL(error_mode, StrToEnumMap{{"CYCLE", ErrorMode::CYCLE}, {"SPECIFIC", ErrorMode::SPECIFIC}});
@@ -243,7 +251,8 @@ REG_STRING_TO_ENUM_SPECIAL(approximate, StrToEnumMap{{"NONE", Approximate::NONE}
 StrToEnumMap StrToDeviceMap = {{"Ascend", Device::DEVICE_ASCEND},
                                {"npu", Device::DEVICE_NPU_LOWER},
                                {"CPU", Device::DEVICE_CPU},
-                               {"cpu", Device::DEVICE_CPU_LOWER}};
+                               {"cpu", Device::DEVICE_CPU_LOWER},
+                               {"meta", Device::DEVICE_META_LOWER}};
 REG_STRING_TO_ENUM_SPECIAL(device, StrToDeviceMap);
 }  // namespace
 

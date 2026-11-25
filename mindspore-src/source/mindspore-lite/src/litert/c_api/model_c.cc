@@ -84,6 +84,9 @@ MSTensor **ModelC::GetInputs(size_t *input_num) {
   for (size_t i = 0; i < inputs.size(); i++) {
     inputs_[i] = new (std::nothrow) MSTensor(inputs[i].impl());
     if (inputs_[i] == nullptr) {
+      for (size_t j = 0; j < i; j++) {
+        delete inputs_[j];
+      }
       inputs_.clear();
       return nullptr;
     }
@@ -115,6 +118,9 @@ MSTensor **ModelC::GetOutputsTensor(size_t *output_num, std::vector<MSTensor *> 
   for (size_t i = 0; i < outputs.size(); i++) {
     (*vec_tensors)[i] = new (std::nothrow) MSTensor(outputs[i].impl());
     if ((*vec_tensors)[i] == nullptr) {
+      for (size_t j = 0; j < i; j++) {
+        delete (*vec_tensors)[j];
+      }
       vec_tensors->clear();
       return nullptr;
     }
@@ -741,6 +747,10 @@ OH_AI_Status OH_AI_ExportModelBuffer(OH_AI_ModelHandle model, OH_AI_ModelType mo
                                                    &buffer, static_cast<mindspore::QuantizationType>(quantization_type),
                                                    export_inference_only, tensor_name);
   auto data = reinterpret_cast<char *>(buffer.MutableData());
+  if (data == nullptr) {
+    MS_LOG(ERROR) << "data is nullptr.";
+    return OH_AI_STATUS_LITE_NULLPTR;
+  }
   *model_data = reinterpret_cast<char *>(malloc(buffer.DataSize()));
   if (*model_data == nullptr) {
     MS_LOG(ERROR) << "malloc model_data failed.";

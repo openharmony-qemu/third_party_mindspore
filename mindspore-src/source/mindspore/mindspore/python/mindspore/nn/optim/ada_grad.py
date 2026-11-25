@@ -17,7 +17,7 @@ from __future__ import absolute_import
 
 from mindspore.ops import functional as F, composite as C, operations as P
 from mindspore import _checkparam as validator
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 from mindspore.nn.optim.optimizer import Optimizer
 from mindspore.nn.optim.optimizer import opt_init_args_register
 
@@ -75,10 +75,18 @@ class Adagrad(Optimizer):
             &\hline \\
         \end{aligned}
 
-    :math:`state\_sum` stands for the accumulated squared sum of the gradients :math:`accum`.
-    :math:`g` stands for `grads`, :math:`\lambda` stands for `weight_decay`.
-    :math:`\gamma` stands for `learning_rate`, :math:`w` stands for `params`.
+    :math:`state\_sum` represents the accumulated squared sum of the gradients :math:`accum`.
+    :math:`g` represents `grads`, :math:`\lambda` stands for `weight_decay`.
+    :math:`\gamma` represents `learning_rate`, :math:`w` represents `params`.
     :math:`t` represents current `step`.
+
+    .. warning::
+        Non-backward-compatible change after version 2.9.0: the constructor signature will be changed to
+        ``Adagrad(params, lr=0.01, lr_decay=0, weight_decay=0, initial_accumulator_value=0, eps=1e-10)``.
+        Parameter `learning_rate` will be renamed to `lr`, `accum` will be renamed to `initial_accumulator_value`,
+        parameters `lr_decay` and `eps` will be added, `update_slots` and `loss_scale` will be removed, the default
+        value of `lr` will change from ``0.001`` to ``0.01``, and the default value of `accum` will change from
+        ``0.1`` to ``0``.
 
     Note:
         If parameters are not grouped, the `weight_decay` in optimizer will be applied on the network parameters without
@@ -155,7 +163,7 @@ class Adagrad(Optimizer):
 
     Raises:
         TypeError: If `learning_rate` is not one of int, float, Tensor, Iterable, LearningRateSchedule.
-        TypeError: If element of `parameters` is neither Parameter nor dict.
+        TypeError: If an element of `params` is neither Parameter nor dict.
         TypeError: If `accum` or `loss_scale` is not a float.
         TypeError: If `update_slots` is not a bool.
         TypeError: If `weight_decay` is neither float nor int.
@@ -170,7 +178,7 @@ class Adagrad(Optimizer):
         >>> import mindspore.nn as nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.Adagrad(params=net.trainable_params())
@@ -195,7 +203,7 @@ class Adagrad(Optimizer):
     @opt_init_args_register
     def __init__(self, params, accum=0.1, learning_rate=0.001,
                  update_slots=True, loss_scale=1.0, weight_decay=0.0):
-        super(Adagrad, self).__init__(learning_rate, params, weight_decay, loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale)
         _check_param_value(accum, update_slots, self.cls_name)
         self.accum = self._parameters.clone(prefix="accum", init=accum)
         self.opt = P.ApplyAdagrad(update_slots=update_slots)

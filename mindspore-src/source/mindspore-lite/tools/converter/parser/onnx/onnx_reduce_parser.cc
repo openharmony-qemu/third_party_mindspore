@@ -1,5 +1,5 @@
 /**
- * Copyright 2020 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,7 +17,7 @@
 #include "tools/converter/parser/onnx/onnx_reduce_parser.h"
 #include <memory>
 #include <vector>
-#include "infer/cxx_api/reduce_fusion.h"
+#include "src/common/ops/primitive/reduce_fusion.h"
 #include "nnacl_c/op_base.h"
 
 namespace mindspore {
@@ -38,6 +38,10 @@ PrimitiveCPtr OnnxReduceParser::Parse(const onnx::GraphProto &onnx_graph, const 
       }
     } else if (attribute_name == "keepdims") {
       prim->set_keep_dims(static_cast<bool>(onnx_node_attr.i()));
+    } else if (attribute_name == "noop_with_empty_axes") {
+      MS_LOG(INFO) << "The noop_with_empty_axes attribute for reduction‑type operators in the latest ONNX release "
+                      "controls behavior when axes is omitted or empty (default: false).";
+      prim->set_skip_mode(static_cast<bool>(onnx_node_attr.i()));
     }
   }
   // An empty axis means that for all axes, the axis attributes will be adjusted to input in inputs_adjust.cc

@@ -16,7 +16,6 @@
 import os
 from mindspore import context
 from mindspore import log as logger
-from mindspore.parallel._ps_context import _is_ps_mode, _is_role_pserver, _is_role_sched, _get_ps_context
 from mindspore.communication._comm_helper import Backend, _get_rank_helper, _get_size_helper, \
     _get_world_rank_from_group_rank_helper, _get_group_rank_from_world_rank_helper, \
     _create_group_helper, _destroy_group_helper, HCCL_WORLD_COMM_GROUP, NCCL_WORLD_COMM_GROUP, \
@@ -95,11 +94,14 @@ def _check_parallel_envs():
                            "please export MINDSPORE_HCCL_CONFIG_PATH or RANK_TABLE_FILE.")
 
 
-def _set_envs():
+def _set_envs(group_name=""):
     """
-    Some environmental variables must be set after `init` is completed.
-    This takes compatibility into account because user scripts may get 'DEVICE_ID' or 'RANK_ID' envs.
+    Some environmental variables must be set after `init` is completed. This takes compatibility
+    into account because user scripts may get 'DEVICE_ID' or 'RANK_ID' envs using rank table.
     """
+    if not os.getenv("RANK_TABLE_FILE") or group_name:
+        return
+
     os.environ["RANK_ID"] = str(get_rank())
     os.environ["DEVICE_ID"] = str(context.get_context("device_id"))
     if os.getenv("RANK_SIZE") is None:
@@ -133,16 +135,16 @@ def init(backend_name=None):
           and the instantiation and execution of any operation and net.
 
     Args:
-        backend_name (str): Backend, using ``"hccl"`` / ``"nccl"`` / ``"mccl"``.
-                            ``"hccl"`` should be used for Ascend hardware platforms,
-                            ``"nccl"`` for GPU hardware platforms and ``"mccl"`` for CPU hardware platforms.
-                            If not set, inference is automatically made based on the hardware
-                            platform type (device_target). Default: ``None`` .
+        backend_name (str, optional): Backend, using ``"hccl"`` / ``"nccl"`` / ``"mccl"``.
+            ``"hccl"`` should be used for Ascend hardware platforms,
+            ``"nccl"`` for GPU hardware platforms and ``"mccl"`` for CPU hardware platforms.
+            If not set, inference is automatically made based on the hardware
+            platform type (device_target). Default: ``None`` .
 
     Raises:
         TypeError: If `backend_name` is not a string.
-        RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails,
-                      or the environment variables RANK_ID/MINDSPORE_HCCL_CONFIG_PATH
+        RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails.
+        RuntimeError: If the environment variables RANK_ID/MINDSPORE_HCCL_CONFIG_PATH
                       have not been exported when backend is HCCL.
 
     Supported Platforms:
@@ -154,7 +156,7 @@ def init(backend_name=None):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -171,6 +173,8 @@ def init(backend_name=None):
             backend_name = "nccl"
         elif device_target == "CPU":
             backend_name = "mccl"
+            if os.getenv("MS_SIMULATION_LEVEL"):
+                raise RuntimeError("Dryrun is not supported on CPU device for a distributed job.")
         else:
             raise RuntimeError("For 'set_context', the argument 'device_target' {} is not supported in "
                                "parallel initialization, please use Ascend, GPU or CPU.".format(device_target))
@@ -182,19 +186,11 @@ def init(backend_name=None):
 
     _set_elegant_exit_handle()
     if backend_name == "hccl":
-        if _is_ps_mode():
-            # Use MindSpore cluster to build network for Parameter Server training.
-            init_cluster()
-            if _is_role_sched() or _is_role_pserver():
-                raise RuntimeError("Parameter server and scheduler should use 'CPU' as backend instead of 'Ascend'")
-            if _get_ps_context("worker_num") == 1:
-                GlobalComm.INITED = True
-                return
         if device_target != "Ascend":
             raise RuntimeError("For 'init', the argument 'backend_name' should be '{}' to init '{}', "
                                "but got 'hccl'.".format(DEVICE_TO_BACKEND[device_target], device_target))
         if is_initialized(device_target):
-            logger.warning(f"For 'init' in Ascend backend, the backend is already initialized, please set it before "
+            logger.warning("For 'init' in Ascend backend, the backend is already initialized, please set it before "
                            "the definition of any Tensor and Parameter, and the instantiation and execution of any "
                            "operation and net, otherwise the 'init' may not take effect.")
         if not host_init:
@@ -222,28 +218,29 @@ def init(backend_name=None):
     _set_envs()
 
 
-def _init_without_sched(backend_name=None, init_method=None, timeout=None, world_size=-1, rank=-1, store=None):
+def _init_with_store(
+    backend=None, timeout=None, world_size=-1, rank=-1, store=None, group_name=""
+):
     """
     Initialize the distributed backends required by the communication services through an existing TcpStore or
     by creating a new TcpStore. This approach does not rely on an additional Scheduler process.
 
     Args:
-        backend_name (str, optional): Backend, using ``"hccl"`` / ``"nccl"`` / ``"mccl"``.
+        backend (str, optional): Backend, using ``"hccl"`` / ``"nccl"`` / ``"mccl"``.
             ``"hccl"`` should be used for Ascend hardware platforms,
             ``"nccl"`` for GPU hardware platforms and ``"mccl"`` for CPU hardware platforms.
             If not set, inference is automatically made based on the hardware platform type (device_target).
-            Default: ``None`` .
-        init_method (str, optional): URL specifying how to init collective communication group. Default is ``None``.
-        timeout (timedelta, optional): Timeout for API executed. Default is ``None``. Currently, this parameter is
-            only supported for host-side cluster network configuration using `init_method` or `store`.
-        world_size (int, optional): Number of the processes participating in the job. Default is ``-1``.
-        rank (int, optional): Rank of the current process. Default is ``-1``.
+        world_size (int, optional): Number of the processes participating in the job.
+        rank (int, optional): Rank of the current process.
         store (Store, optional): An object that stores key/value data, facilitating the exchange of inter-process
-            communication addresses and connection information. Default is ``None``. Currently, only the
-            ``TCPStore`` type is supported.
+            communication addresses and connection information. Currently, only the ``TCPStore`` type is supported.
+        timeout (timedelta, optional): Timeout for operations executed against the host cluster and device collective.
+        group_name (str, optional): Set the default global communication group name. Users can also specify different
+            communication group names for multiple communication initializations. The default global communication
+            group name remains ``xxxx_world_group`` during multiple communication initializations.
 
     Raises:
-        TypeError: If `backend_name` is not a string.
+        TypeError: If `backend` is not a string.
         RuntimeError: If device target is invalid, or backend is invalid, or distributed initialization fails,
                       or the environment variables RANK_ID/MINDSPORE_HCCL_CONFIG_PATH
                       have not been exported when backend is HCCL.
@@ -253,50 +250,81 @@ def _init_without_sched(backend_name=None, init_method=None, timeout=None, world
     """
     device_target = context.get_context("device_target")
 
-    if backend_name is None:
+    if backend is None:
         if device_target == "Ascend":
-            backend_name = "hccl"
+            backend = "hccl"
         elif device_target == "GPU":
-            backend_name = "nccl"
+            backend = "nccl"
         elif device_target == "CPU":
-            backend_name = "mccl"
+            backend = "mccl"
         else:
-            raise RuntimeError("For 'set_context', the argument 'device_target' {} is not supported in "
-                               "parallel initialization, please use Ascend, GPU or CPU.".format(device_target))
-    if not isinstance(backend_name, str):
-        raise TypeError("For 'init', the argument 'backend_name' must be a string, "
-                        "but got the type : {}".format(type(backend_name)))
+            raise RuntimeError(
+                "For 'set_context', the argument 'device_target' {} is not supported in "
+                "parallel initialization, please use Ascend, GPU or CPU.".format(
+                    device_target
+                )
+            )
+    if not isinstance(backend, str):
+        raise TypeError(
+            "For 'init', the argument 'backend' must be a string, "
+            "but got the type : {}".format(type(backend))
+        )
+
+    timeout_ms = int(timeout.total_seconds() * 1000)
 
     _set_elegant_exit_handle()
-    if backend_name == "hccl":
+    default_world_group_name = None
+    if backend == "hccl":
         if device_target != "Ascend":
-            raise RuntimeError("For 'init', the argument 'backend_name' should be '{}' to init '{}', "
-                               "but got 'hccl'.".format(DEVICE_TO_BACKEND[device_target], device_target))
+            raise RuntimeError(
+                "For 'init', the argument 'backend' should be '{}' to init '{}', "
+                "but got 'hccl'.".format(
+                    DEVICE_TO_BACKEND[device_target], device_target
+                )
+            )
         if is_initialized(device_target):
-            logger.warning(f"For 'init' in Ascend backend, the backend is already initialized, please set it before "
-                           "the definition of any Tensor and Parameter, and the instantiation and execution of any "
-                           "operation and net, otherwise the 'init' may not take effect.")
+            logger.warning(
+                "For 'init' in Ascend backend, the backend is already initialized, please set it before "
+                "the definition of any Tensor and Parameter, and the instantiation and execution of any "
+                "operation and net, otherwise the 'init' may not take effect."
+            )
         GlobalComm.BACKEND = Backend("hccl")
         _check_hccl()
-        _init_hccl_with_store(init_method, timeout, world_size, rank, store)
-        GlobalComm.WORLD_COMM_GROUP = HCCL_WORLD_COMM_GROUP
-    elif backend_name == "nccl":
+        _init_hccl_with_store(timeout_ms, world_size, rank, store, group_name)
+        default_world_group_name = HCCL_WORLD_COMM_GROUP
+    elif backend == "nccl":
         if device_target != "GPU":
-            raise RuntimeError("For 'init', the argument 'backend_name' should be '{}' to init '{}', "
-                               "but got 'nccl'.".format(DEVICE_TO_BACKEND[device_target], device_target))
-        _init_cluster_with_store(init_method, timeout, world_size, rank, store)
+            raise RuntimeError(
+                "For 'init', the argument 'backend' should be '{}' to init '{}', "
+                "but got 'nccl'.".format(
+                    DEVICE_TO_BACKEND[device_target], device_target
+                )
+            )
+        _init_cluster_with_store(timeout_ms, world_size, rank, store, group_name)
         GlobalComm.BACKEND = Backend("nccl")
-        GlobalComm.WORLD_COMM_GROUP = NCCL_WORLD_COMM_GROUP
-    elif backend_name == "mccl":
-        _init_cluster_with_store(init_method, timeout, world_size, rank, store)
+        default_world_group_name = NCCL_WORLD_COMM_GROUP
+    elif backend == "mccl":
+        _init_cluster_with_store(timeout_ms, world_size, rank, store, group_name)
         GlobalComm.BACKEND = Backend("mccl")
-        GlobalComm.WORLD_COMM_GROUP = MCCL_WORLD_COMM_GROUP
+        default_world_group_name = MCCL_WORLD_COMM_GROUP
     else:
-        raise RuntimeError("For 'init', the argument 'backend_name' must be one of 'hccl', 'nccl' and 'mccl', "
-                           "but got 'backend_name' : {}".format(backend_name))
+        raise RuntimeError(
+            "For 'init', the argument 'backend' must be one of 'hccl', 'nccl' and 'mccl', "
+            "but got 'backend' : {}".format(backend)
+        )
+
+    assigned_world_group_name = group_name if group_name else default_world_group_name
+    if GlobalComm.INITED and GlobalComm.WORLD_COMM_GROUP in (
+        HCCL_WORLD_COMM_GROUP,
+        NCCL_WORLD_COMM_GROUP,
+        MCCL_WORLD_COMM_GROUP,
+    ):
+        pass
+    else:
+        GlobalComm.WORLD_COMM_GROUP = assigned_world_group_name
 
     GlobalComm.INITED = True
-    _set_envs()
+    _set_envs(group_name)
 
 
 def release():
@@ -304,7 +332,7 @@ def release():
     Release distributed resource. e.g. HCCL/NCCL/MCCL.
 
     Note:
-        This method should be used after init(). If not, resource will be released when program ends.
+        This method should be used after `init()` . If not, resource will be released when program ends.
 
     Raises:
         RuntimeError: If failed to release distributed resource.
@@ -318,7 +346,7 @@ def release():
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -337,8 +365,8 @@ def get_rank(group=GlobalComm.WORLD_COMM_GROUP):
         This method should be used after init().
 
     Args:
-        group (str): The communication group to work on. Normally, the group should be created by create_group,
-                     otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP`` .
+        group (str, optional): The communication group to work on. Normally, the group should be created by
+            create_group, otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP`` .
 
     Returns:
         int, the rank ID of the calling process within the group.
@@ -357,7 +385,7 @@ def get_rank(group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -382,8 +410,8 @@ def get_local_rank(group=GlobalComm.WORLD_COMM_GROUP):
         This method should be used after init().
 
     Args:
-        group (str): The communication group to work on. Normally, the group should be created by create_group,
-                     otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP``.
+        group (str, optional): The communication group to work on. Normally, the group should be created by
+            create_group, otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP``.
 
     Returns:
         int, the local rank ID of the calling process within the group.
@@ -402,7 +430,7 @@ def get_local_rank(group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -429,8 +457,8 @@ def get_group_size(group=GlobalComm.WORLD_COMM_GROUP):
         This method should be used after init().
 
     Args:
-        group (str): The communication group to work on. Normally, the group should be created by create_group,
-                     otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP``.
+        group (str, optional): The communication group to work on. Normally, the group should be created by
+            create_group, otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP``.
 
     Returns:
         int, the rank size of the group.
@@ -449,7 +477,7 @@ def get_group_size(group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -475,8 +503,8 @@ def get_local_rank_size(group=GlobalComm.WORLD_COMM_GROUP):
         This method should be used after init().
 
     Args:
-        group (str): The communication group to work on. The group is created by create_group
-                     or the default world communication group. Default: ``GlobalComm.WORLD_COMM_GROUP`` .
+        group (str, optional): The communication group to work on. The group is created by create_group
+            or the default world communication group. Default: ``GlobalComm.WORLD_COMM_GROUP`` .
 
     Returns:
         int, the local rank size where the calling process is within the group.
@@ -495,7 +523,7 @@ def get_local_rank_size(group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -544,7 +572,7 @@ def get_world_rank_from_group_rank(group, group_rank_id):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -599,7 +627,7 @@ def get_group_rank_from_world_rank(world_rank_id, group):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -649,11 +677,15 @@ def create_group(group, rank_ids, options=None):
                     hccl_config(dict)
                 }
 
-            `hccl_config` currently only supports "hccl_buffer_size" or "hccl_comm".
+            `hccl_config` currently supports "hccl_buffer_size", "hccl_comm", or
+            "hccl_op_expansion_mode".
 
-            - hccl_buffer_size (uint32): specifies the size of the HCCL communication buffer.
-            - hccl_comm (int64): specifies an existing HcclComm pointer. If "hccl_comm" is set,
-              "hccl_buffer_size" will be ignored.
+            - hccl_buffer_size (uint32): Specifies the size of the HCCL communication buffer.
+            - hccl_comm (int64): Specifies an existing HcclComm pointer. If "hccl_comm" is set,
+              other HCCL config parameters will be ignored.
+            - hccl_op_expansion_mode (str | uint32): Specifies the HCCL operator expansion mode
+              for the communication group. Supported string values are "DEFAULT", "HOST",
+              "AICPU", and "AIV". Supported integer values are 0, 1, 2, and 3.
 
     Raises:
         TypeError: If group is not a string or `rank_ids` is not a list.
@@ -669,7 +701,7 @@ def create_group(group, rank_ids, options=None):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -720,7 +752,7 @@ def destroy_group(group):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -752,8 +784,8 @@ def get_comm_name(group=GlobalComm.WORLD_COMM_GROUP):
         This method should be used after init().
 
     Args:
-        group (str): The communication group to work on. Normally, the group should be created by create_group,
-                     otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP`` .
+        group (str, optional): The communication group to work on. Normally, the group should be created by
+            create_group, otherwise, using the default group. Default: ``GlobalComm.WORLD_COMM_GROUP`` .
 
     Returns:
         string, the inner communicator name of the group.
@@ -772,7 +804,7 @@ def get_comm_name(group=GlobalComm.WORLD_COMM_GROUP):
 
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -822,7 +854,7 @@ def get_process_group_ranks(group=GlobalComm.WORLD_COMM_GROUP):
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
 
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -862,7 +894,7 @@ def _comm_switch_nic(global_ranks, use_backup):
             For Ascend/GPU/CPU devices, it is recommended to use the msrun startup method
             without any third-party or configuration file dependencies.
 
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 

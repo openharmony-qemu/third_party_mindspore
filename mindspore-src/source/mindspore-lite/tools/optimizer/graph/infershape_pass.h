@@ -21,7 +21,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "include/backend/optimizer/pass.h"
+#include "tools/converter/ms_depend/pass.h"
 #include "tools/optimizer/graph/node_infershape.h"
 
 namespace mindspore {

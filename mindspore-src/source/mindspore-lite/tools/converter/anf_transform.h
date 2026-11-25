@@ -1,5 +1,5 @@
 /**
- * Copyright 2019-2022 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,8 +20,8 @@
 #include <memory>
 #include <vector>
 #include <set>
-#include "include/backend/optimizer/optimizer.h"
-#include "include/backend/optimizer/pass.h"
+#include "tools/converter/ms_depend/optimizer.h"
+#include "tools/converter/ms_depend/pass.h"
 #include "schema/inner/model_generated.h"
 #include "tools/common/meta_graph_serializer.h"
 #include "ir/anf.h"
@@ -66,11 +66,13 @@ class AnfTransform {
 
   static STATUS MarkTrainWeightSharingOp(const FuncGraphPtr &func_graph, const CNodePtr &cnode);
 
-  static STATUS MarkTrainOp(const FuncGraphPtr &func_graph);
+  static STATUS MarkOperatorAsNonFusible(const FuncGraphPtr &func_graph, const std::shared_ptr<ConverterPara> &param);
 
   static bool CheckExternalExtension(const std::shared_ptr<ConverterPara> &param);
 
   static STATUS ProcOnlineTransform(const FuncGraphPtr &old_graph, const std::shared_ptr<ConverterPara> &param);
+
+  static STATUS MarkVariableConstNode(const FuncGraphPtr &func_graph, const std::shared_ptr<ConverterPara> &param);
 
   FuncGraphManagerPtr manager_ = nullptr;
 };

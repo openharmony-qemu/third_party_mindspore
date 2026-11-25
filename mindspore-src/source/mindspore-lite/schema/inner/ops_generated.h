@@ -6520,7 +6520,7 @@ inline ::flatbuffers::Offset<ArgMaxFusion> CreateArgMaxFusion(
 struct ArgMinFusionT : public ::flatbuffers::NativeTable {
   typedef ArgMinFusion TableType;
   int64_t axis = 0;
-  int64_t top_k = 0;
+  int64_t top_k = 1LL;
   bool keep_dims = false;
   bool out_max_value = false;
 };
@@ -6544,10 +6544,10 @@ struct ArgMinFusion FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     return SetField<int64_t>(VT_AXIS, _axis, 0);
   }
   int64_t top_k() const {
-    return GetField<int64_t>(VT_TOP_K, 0);
+    return GetField<int64_t>(VT_TOP_K, 1LL);
   }
-  bool mutate_top_k(int64_t _top_k = 0) {
-    return SetField<int64_t>(VT_TOP_K, _top_k, 0);
+  bool mutate_top_k(int64_t _top_k = 1LL) {
+    return SetField<int64_t>(VT_TOP_K, _top_k, 1LL);
   }
   bool keep_dims() const {
     return GetField<uint8_t>(VT_KEEP_DIMS, 0) != 0;
@@ -6582,7 +6582,7 @@ struct ArgMinFusionBuilder {
     fbb_.AddElement<int64_t>(ArgMinFusion::VT_AXIS, axis, 0);
   }
   void add_top_k(int64_t top_k) {
-    fbb_.AddElement<int64_t>(ArgMinFusion::VT_TOP_K, top_k, 0);
+    fbb_.AddElement<int64_t>(ArgMinFusion::VT_TOP_K, top_k, 1LL);
   }
   void add_keep_dims(bool keep_dims) {
     fbb_.AddElement<uint8_t>(ArgMinFusion::VT_KEEP_DIMS, static_cast<uint8_t>(keep_dims), 0);
@@ -6604,7 +6604,7 @@ struct ArgMinFusionBuilder {
 inline ::flatbuffers::Offset<ArgMinFusion> CreateArgMinFusion(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     int64_t axis = 0,
-    int64_t top_k = 0,
+    int64_t top_k = 1LL,
     bool keep_dims = false,
     bool out_max_value = false) {
   ArgMinFusionBuilder builder_(_fbb);
@@ -12461,8 +12461,7 @@ struct LSTMGrad FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_NUM_DIRECTIONS = 14,
     VT_DROPOUT = 16,
     VT_ZONEOUT_CELL = 18,
-    VT_ZONEOUT_HIDDEN = 20,
-    VT_PROJ_SIZE = 22
+    VT_ZONEOUT_HIDDEN = 20
   };
   bool bidirectional() const {
     return GetField<uint8_t>(VT_BIDIRECTIONAL, 0) != 0;

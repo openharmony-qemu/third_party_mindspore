@@ -15,23 +15,23 @@
  */
 #include "kernel/ascend/aclnn/pyboost_impl/customize/adaptive_max_pool1d.h"
 #include "plugin/ascend/res_manager/stream_manager/ascend_stream_manager.h"
-#include "mindspore/ccsrc/pyboost/op_register.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
-#include "kernel/ascend/aclnn/pyboost_impl/aclnn_utils.h"
-#include "mindspore/ccsrc/pyboost//auto_generate/reshape.h"
-#include "mindspore/ccsrc/pyboost//auto_generate/adaptive_max_pool2d.h"
+#include "include/pynative/utils/pyboost/op_register.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
+#include "kernel/ascend/aclnn/pyboost_impl/pyboost_aclnn_utils.h"
+#include "include/pynative/utils/pyboost/tensor_memory.h"
+#include "mindspore/ccsrc/include/pynative/utils/pyboost/functions/auto_generate/functions.h"
+#include "include/pynative/utils/pyboost/functions/auto_grad_guard.h"
+#include "include/pynative/utils/pyboost/auto_generate/adaptive_max_pool2d.h"
+#include "infer/ops_func_impl/adaptive_pool_1d_check.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
-std::tuple<tensor::TensorPtr, tensor::TensorPtr> AdaptiveMaxPool1DAscendCustomize(const std::shared_ptr<OpRunner> &op,
-                                                                                  const TensorPtr &input_x_tensor,
-                                                                                  const ValueTuplePtr &output_size) {
-  OpRunner::InferOpOutput(op, input_x_tensor, output_size);
-  PyBoostUtils::PrepareOpInputs(op->device_context(), op->stream_id(), input_x_tensor);
-  PyBoostUtils::PrepareOpOutputs(op->device_context(), op->stream_id(), op->outputs());
-
+std::tuple<tensor::TensorPtr, tensor::TensorPtr> AdaptiveMaxPool1DAscendCustomize(
+  const tensor::TensorPtr &input_x_tensor, const ValueTuplePtr &output_size) {
   auto input_shape = input_x_tensor->shape();
+  auto output_size_val = ConvertValueTupleToVector<int64_t>(output_size);
+  ops::CheckAdaptivePool1DInputs("AdaptiveMaxPool1D", input_shape, output_size_val.size());
   auto origin_shape_dim = SizeToLong(input_shape.size());
 
   // unsqueeze shape
@@ -41,10 +41,9 @@ std::tuple<tensor::TensorPtr, tensor::TensorPtr> AdaptiveMaxPool1DAscendCustomiz
   }
   expand_input_shape.emplace_back(1);
   expand_input_shape.emplace_back(input_shape[origin_shape_dim - 1]);
-  auto reshape_op = CREATE_PYBOOST_OP(Reshape, device::DeviceType::kAscend);
-  auto input_x_imm = reshape_op->Call(input_x_tensor, expand_input_shape);
 
-  auto output_size_val = ConvertValueTupleToVector<int64_t>(output_size);
+  kernel::pyboost::RequireGradGuard require_grad_guard(false);
+  auto input_x_imm = reshape(input_x_tensor, expand_input_shape);
   auto output_size_2d = std::make_shared<ValueTuple>(
     std::vector<ValuePtr>{std::make_shared<Int64Imm>(1), std::make_shared<Int64Imm>(output_size_val[0])});
   // call AdaptiveMaxPool2d
@@ -65,9 +64,8 @@ std::tuple<tensor::TensorPtr, tensor::TensorPtr> AdaptiveMaxPool1DAscendCustomiz
     squeeze_input_shape.emplace_back(shape_pool2d[i]);
   }
   squeeze_input_shape.emplace_back(shape_pool2d[shape_pool2d_dim - 1]);
-  auto output_tensor = reshape_op->Call(output_adaptive_max_pool2d_tensor, squeeze_input_shape);
-  auto output_indices = reshape_op->Call(output_adaptive_max_pool2d_indices, squeeze_input_shape);
-  op->set_outputs({output_tensor, output_indices});
+  auto output_tensor = reshape(output_adaptive_max_pool2d_tensor, squeeze_input_shape);
+  auto output_indices = reshape(output_adaptive_max_pool2d_indices, squeeze_input_shape);
   return std::make_tuple(output_tensor, output_indices);
 }
 }  // namespace pyboost

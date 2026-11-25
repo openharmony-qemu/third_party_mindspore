@@ -15,6 +15,7 @@
  */
 
 #include "kernel/ascend/dvm/pyboost_impl/lazy_fusion_dump.h"
+#include <string>
 #include "kernel/ascend/dvm/pyboost_impl/lazy_fusion_flags.h"
 #include "utils/file_utils.h"
 
@@ -31,15 +32,21 @@ LazyFusionDump &LazyFusionDump::Instance() {
 
 LazyFusionDump::LazyFusionDump() { CreateDumpDir(); }
 
-std::string LazyFusionDump::ToString(const TensorPtr &t) {
+std::string LazyFusionDump::TensorStr(const TensorPtr &t) {
   if (t == nullptr) {
-    return "nullptr";
+    return "Tensor(nullptr)";
   }
+  std::stringstream ss;
+  const auto &device_address = t->device_address();
+  const auto device_pointer = (device_address == nullptr) ? nullptr : device_address->device_pointer();
+  ss << "(" << t << ", " << device_address << ", " << device_pointer << ") "
+     << t->ToStringInternal(kTensorSizePrintLimit);
+
   auto storage_info = t->storage_info();
-  if (storage_info == nullptr) {
-    return t->ToStringInternal(kTensorSizePrintLimit);
+  if (storage_info != nullptr) {
+    ss << " " << storage_info->ToString();
   }
-  return t->ToStringInternal(kTensorSizePrintLimit) + " " + storage_info->ToString();
+  return ss.str();
 }
 
 void LazyFusionDump::DumpGraphInfo(std::stringstream *buf) {

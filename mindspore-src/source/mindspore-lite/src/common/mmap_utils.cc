@@ -42,9 +42,9 @@ void *ReadFileByMmap(const std::string &file, size_t *size, bool populate) {
   *size = static_cast<size_t>(fd_stat.st_size);
   void *mmap_buffers;
   if (populate) {
-    mmap_buffers = mmap(nullptr, *size, PROT_READ, MAP_SHARED | MAP_POPULATE, fd, 0);
+    mmap_buffers = mmap(nullptr, *size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0);
   } else {
-    mmap_buffers = mmap(nullptr, *size, PROT_READ, MAP_SHARED, fd, 0);
+    mmap_buffers = mmap(nullptr, *size, PROT_READ, MAP_PRIVATE, fd, 0);
   }  
   (void)close(fd);
   if (mmap_buffers == MAP_FAILED) {

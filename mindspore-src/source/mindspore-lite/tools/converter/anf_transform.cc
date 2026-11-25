@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2023 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,6 +21,8 @@
 #include <unordered_map>
 #include <deque>
 #include <map>
+#include <set>
+#include <vector>
 #include <tuple>
 #include "nnacl_c/op_base.h"
 #include "src/common/log_adapter.h"
@@ -129,7 +131,7 @@
 #include "tools/converter/parser/conv2d_transpose_input_adjust.h"
 #include "tools/converter/parser/parser_utils.h"
 #include "tools/converter/parser/unify_format.h"
-#include "include/backend/optimizer/graph_optimizer.h"
+#include "tools/converter/ms_depend/graph_optimizer.h"
 #include "tools/optimizer/fusion/squeeze_expanddims_fusion.h"
 #include "mindspore/ops/op_def/op_name.h"
 #include "tools/common/string_util.h"
@@ -157,6 +159,7 @@
 #include "tools/optimizer/fusion/adjust_controlflow_pass.h"
 #include "tools/optimizer/fusion/graph_split_pass.h"
 #include "mindspore/core/include/ir/graph_utils.h"
+#include "tools/optimizer/fusion/adjust_reducesum_pass.h"
 
 using std::string;
 namespace mindspore::lite {
@@ -210,6 +213,26 @@ std::map<std::string, std::vector<int64_t>> TransStringToInputShapes(const std::
   }
   return shapes;
 }
+
+std::set<std::string> GetVariableNodeNames(const std::shared_ptr<ConverterPara> &param) {
+  std::string variable_weights_file = "";
+  std::set<std::string> variable_nodes;
+  std::vector<std::string> node_name_list;
+  auto config_infos = param->config_infos;
+  if (config_infos.find(lite::kAscendContextSection) != config_infos.end()) {
+    auto ascend_context = config_infos.at(lite::kAscendContextSection);
+    if (ascend_context.find(lite::kVariableWeightsFile) != ascend_context.end()) {
+      variable_weights_file = ascend_context.at(lite::kVariableWeightsFile);
+    }
+  }
+  if (variable_weights_file != "" &&
+      opt::ParseVariableNode(variable_weights_file, &variable_nodes, &node_name_list) != lite::RET_OK) {
+    MS_LOG(ERROR) << "Parse variable node name failed!";
+    return {};
+  }
+  return variable_nodes;
+}
+
 }  // namespace
 
 AnfTransform::AnfTransform() = default;
@@ -258,8 +281,10 @@ STATUS AnfTransform::MarkTrainWeightSharingOp(const FuncGraphPtr &func_graph, co
   return RET_OK;
 }
 
-STATUS AnfTransform::MarkTrainOp(const FuncGraphPtr &func_graph) {
+STATUS AnfTransform::MarkOperatorAsNonFusible(const FuncGraphPtr &func_graph,
+                                              const std::shared_ptr<ConverterPara> &param) {
   auto node_list = TopoSort(func_graph->get_return());
+  auto variable_node_names = GetVariableNodeNames(param);
   for (auto &node : node_list) {
     if (!utils::isa<CNodePtr>(node)) {
       continue;
@@ -287,6 +312,35 @@ STATUS AnfTransform::MarkTrainOp(const FuncGraphPtr &func_graph) {
   }
   return RET_OK;
 }
+
+STATUS AnfTransform::MarkVariableConstNode(const FuncGraphPtr &func_graph,
+                                           const std::shared_ptr<ConverterPara> &param) {
+  MS_CHECK_TRUE_RET(func_graph != nullptr, RET_ERROR);
+  MS_CHECK_TRUE_RET(param != nullptr, RET_ERROR);
+  auto node_list = TopoSort(func_graph->get_return());
+  auto variable_node_names = GetVariableNodeNames(param);
+  for (auto &node : node_list) {
+    if (!utils::isa<CNodePtr>(node)) {
+      continue;
+    }
+    auto cnode = utils::cast<CNodePtr>(node);
+    MS_CHECK_TRUE_RET(cnode != nullptr, RET_ERROR);
+    auto prim = GetValueNode<PrimitivePtr>(cnode->input(0));
+    if (prim == nullptr) {
+      MS_LOG(DEBUG) << "Primitive is nullptr.";
+      continue;
+    }
+    for (size_t i = 1; i < cnode->inputs().size(); i++) {
+      if (utils::isa<Parameter>(cnode->input(i)) &&
+          variable_node_names.find(cnode->input(i)->fullname_with_scope()) != variable_node_names.end()) {
+        (void)prim->AddAttr("trainOp", MakeValue(true));
+        break;
+      }
+    }
+  }
+  return RET_OK;
+}
+
 std::vector<opt::PassPtr> InitFusions(const std::shared_ptr<ConverterPara> &param) {
   // The training model only does the fusion of the inference part
   // remove quantdtype when awaretraining
@@ -351,9 +405,9 @@ std::vector<opt::PassPtr> InitFusions(const std::shared_ptr<ConverterPara> &para
 }
 
 int AnfTransform::RunFusionPass(const FuncGraphPtr &old_graph, const std::shared_ptr<ConverterPara> &param) {
-  auto status = MarkTrainOp(old_graph);
+  auto status = MarkOperatorAsNonFusible(old_graph, param);
   if (status != RET_OK) {
-    MS_LOG(ERROR) << "MarkTrainOp failed.";
+    MS_LOG(ERROR) << "MarkOperatorAsNonFusible failed!";
     return RET_ERROR;
   }
   auto optimizer = std::make_shared<opt::GraphOptimizer>();
@@ -677,7 +731,12 @@ STATUS AnfTransform::ProcOnlineTransform(const FuncGraphPtr &old_graph, const st
 }
 
 int AnfTransform::RunPass(const FuncGraphPtr &old_graph, const std::shared_ptr<ConverterPara> &param) {
-  auto status = RunConvertPass(old_graph, param);
+  auto status = MarkVariableConstNode(old_graph, param);
+  if (status != RET_OK) {
+    MS_LOG(ERROR) << "MarkVariableConstNode failed.";
+    return RET_ERROR;
+  }
+  status = RunConvertPass(old_graph, param);
   if (status != RET_OK) {
     MS_LOG(ERROR) << "Run convert pass failed.";
     return RET_ERROR;
@@ -852,7 +911,8 @@ bool AnfTransform::StoreBuiltinPass(const std::shared_ptr<ConverterPara> &param)
     {"AdjustAscendQunatPass", std::make_shared<opt::AdjustAscendQunatPass>(), false},
     {"AddStreamLabelPass", std::make_shared<opt::AddStreamLabelPass>(param), false},
     {"AdjustControlflowPass", std::make_shared<opt::AdjustControlflowPass>(), false},
-    {"GraphSplitPass", std::make_shared<opt::GraphSplitPass>(param), false}};
+    {"GraphSplitPass", std::make_shared<opt::GraphSplitPass>(param), false},
+    {"AdjustReduceSumPass", std::make_shared<opt::AdjustReduceSumPass>(), false}};
   for (const auto &pass_info : pass_infos) {
     MS_CHECK_TRUE_RET(std::get<1>(pass_info) != nullptr, false);
     PassStorage::StorePass(std::get<0>(pass_info), std::get<1>(pass_info), std::get<opt::kInputIndexTwo>(pass_info));

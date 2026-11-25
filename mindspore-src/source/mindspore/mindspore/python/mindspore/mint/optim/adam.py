@@ -26,7 +26,6 @@ from mindspore import ops
 
 _optim_adamw_opt = ops.MultitypeFuncGraph("optim_adamw_opt")
 hyper_map = ops.HyperMap()
-assign_add = ops.AssignAdd()
 
 
 @_optim_adamw_opt.register("Float", "Float", "Float", "Tensor", "Tensor", "Tensor", "Tensor",
@@ -43,9 +42,9 @@ def _run_optim_adamw_amsgrad_opt(beta1, beta2, eps, neg_step_size, sqrt_bias_cor
     denom = mint.add(denom, eps)
 
     delta_param = mint.mul(ops.cast(neg_step_size, max_exp_avg_sq.dtype), mint.div(exp_avg_tmp, denom))
-    ops.assign(exp_avg, exp_avg_tmp)
-    ops.assign(exp_avg_sq, exp_avg_sq_tmp)
-    assign_add(parameters, delta_param)
+    exp_avg.copy_(exp_avg_tmp)
+    exp_avg_sq.copy_(exp_avg_sq_tmp)
+    parameters.add_(delta_param)
     return success
 
 
@@ -61,9 +60,9 @@ def _run_optim_adamw_opt(beta1, beta2, eps, neg_step_size, sqrt_bias_correction2
     denom = mint.add(denom, eps)
 
     delta_param = mint.mul(ops.cast(neg_step_size, exp_avg_sq_tmp.dtype), mint.div(exp_avg_tmp, denom))
-    ops.assign(exp_avg, exp_avg_tmp)
-    ops.assign(exp_avg_sq, exp_avg_sq_tmp)
-    assign_add(parameters, delta_param)
+    exp_avg.copy_(exp_avg_tmp)
+    exp_avg_sq.copy_(exp_avg_sq_tmp)
+    parameters.add_(delta_param)
     return success
 
 
@@ -117,7 +116,7 @@ class Adam(Optimizer):
        \end{aligned}
 
     .. warning::
-            This is an experimental API that is subject to change or deletion.
+        This is an experimental API that is subject to change or deletion.
 
     Args:
         params (Union[list(Parameter), list(dict)]): list of parameters to optimize or dicts defining
@@ -125,10 +124,10 @@ class Adam(Optimizer):
         lr (Union[int, float, Tensor], optional): learning rate. Default: ``1e-3``.
         betas (Tuple[float, float], optional): The exponential decay rate for the moment estimations.
             Should be in range (0.0, 1.0). Default: ``(0.9, 0.999)``.
-        eps (float, optional): term added to the denominator to improve
+        eps (float, optional): Term added to the denominator to improve
             numerical stability. Should be greater than 0. Default: ``1e-8``.
-        weight_decay (float, optional): weight decay (L2 penalty). Default: ``0.``.
-        amsgrad (bool, optional): whether to use the AMSGrad algorithm. Default: ``False``.
+        weight_decay (float, optional): Weight decay (L2 penalty). Default: ``0.``.
+        amsgrad (bool, optional): Whether to use the AMSGrad algorithm. Default: ``False``.
 
     Keyword Args:
         maximize (bool, optional): maximize the params based on the objective, instead of minimizing.
@@ -152,7 +151,7 @@ class Adam(Optimizer):
         >>> from mindspore import nn
         >>> from mindspore import mint
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> loss_fn = nn.SoftmaxCrossEntropyWithLogits(sparse=True)
         >>> optimizer = mint.optim.Adam(net.trainable_params(), lr=0.1)
@@ -181,29 +180,33 @@ class Adam(Optimizer):
         if weight_decay < 0.0:
             raise ValueError("Invalid weight_decay value: {}".format(weight_decay))
 
-        defaults = dict(lr=lr, betas=betas, eps=eps,
-                        weight_decay=weight_decay, amsgrad=amsgrad,
-                        maximize=maximize)
+        defaults = {
+                "lr": lr,
+                "betas": betas,
+                "eps": eps,
+                "weight_decay": weight_decay,
+                "amsgrad": amsgrad,
+                "maximize": maximize,
+            }
         self.max_v_group = True
-        super(Adam, self).__init__(params, defaults)
+        super().__init__(params, defaults)
 
         self.exp_avg = self.parameters.clone(prefix="exp_avg", init='zeros')
         self.exp_avg_sq = self.parameters.clone(prefix="exp_avg_sq", init='zeros')
         self.state_step = Parameter(Tensor([0], mstype.float32), "state_step")
         self.increase_tensor = Tensor(1, mstype.float32)
-        self.assignadd = ops.AssignAdd()
         self.pow = ops.Pow()
 
 
     def construct(self, gradients):
-        self.assignadd(self.state_step, self.increase_tensor)
+        self.state_step.add_(self.increase_tensor)
         for group_id, group in enumerate(self.param_groups):
             beta1, beta2 = group['betas']
             maximize = group.get("maximize")
             start_id = self.group_start_id[group_id]
             end_id = self.group_start_id[group_id + 1]
             lr = group.get("lr")
-            grads = tuple([grad if not maximize else mint.neg(grad) for grad in gradients[start_id: end_id]])
+            grads = tuple(grad if not maximize else mint.neg(grad) for grad in gradients[start_id: end_id])
 
             bias_correction1 = 1 - beta1 ** self.state_step
             bias_correction2 = 1 - beta2 ** self.state_step

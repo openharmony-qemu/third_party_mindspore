@@ -19,9 +19,9 @@
 #include <utility>
 #include <string>
 #include <unordered_map>
-#include "mindspore/ccsrc/pyboost/customize/op_common.h"
+#include "include/pynative/utils/pyboost/customize/op_common.h"
 #if defined(__linux__) && defined(WITH_BACKEND)
-#include "include/backend/distributed/collective/collective_manager.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 #include "utils/misc.h"
 #endif
 
@@ -32,17 +32,18 @@ using device::CollectiveOpReduceType;
 #endif
 namespace pyboost {
 void DistCommAllReduceCPUCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &tensor,
-                                   const StringImmPtr &op_type, const StringImmPtr &group) {
+                                   const StringImmPtr &op_type, const StringImmPtr &group, const BoolImmPtr &async_op) {
+  // CPU collective (MCCL/MPI) blocks until completion; async_op has no effect on this path.
+  (void)async_op;
 #if defined(__linux__) && defined(WITH_BACKEND)
   MS_LOG(DEBUG) << "Call start";
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, tensor);
   op->set_outputs({tensor});
 
   std::unordered_map<std::string, CollectiveOpReduceType> kHcomReduceOpTypeMap = {
-    {"min", CollectiveOpReduceType::Reduce_Min},
-    {"max", CollectiveOpReduceType::Reduce_Max},
-    {"prod", CollectiveOpReduceType::Reduce_Prod},
-    {"sum", CollectiveOpReduceType::Reduce_Sum},
+    {"min", CollectiveOpReduceType::Reduce_Min},   {"max", CollectiveOpReduceType::Reduce_Max},
+    {"prod", CollectiveOpReduceType::Reduce_Prod}, {"sum", CollectiveOpReduceType::Reduce_Sum},
+    {"avg", CollectiveOpReduceType::Reduce_Mean},
   };
   auto iter = kHcomReduceOpTypeMap.find(GetValue<std::string>(op_type));
   if (iter == kHcomReduceOpTypeMap.end()) {

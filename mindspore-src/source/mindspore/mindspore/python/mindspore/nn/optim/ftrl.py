@@ -17,8 +17,9 @@ from __future__ import absolute_import
 
 from mindspore.ops import functional as F, composite as C, operations as P
 from mindspore.ops.composite.multitype_ops.zeros_like_impl import zeros_like
-from mindspore.common.api import jit
+from mindspore.graph.api import jit
 from mindspore import _checkparam as validator
+from mindspore.common._decorator import deprecated
 from mindspore.nn.optim.optimizer import Optimizer
 from mindspore.nn.optim.optimizer import opt_init_args_register
 
@@ -116,6 +117,8 @@ def _check_param(initial_accum, learning_rate, lr_power, l1, l2, use_locking, pr
 
 class FTRL(Optimizer):
     r"""
+    `mindspore.nn.FTRL` is deprecated from version 2.9.0 and will be removed in a future version.
+
     Implements the FTRL algorithm.
 
     FTRL is an online convex optimization algorithm that adaptively chooses its regularization function
@@ -208,26 +211,26 @@ class FTRL(Optimizer):
           in optimizer.
 
     Outputs:
-        Tuple[Parameter], the updated parameters, the shape is the same as `params`.
+        tuple[Parameter], the updated parameters, the shape is the same as `params`.
 
     Raises:
         TypeError: If `initial_accum`, `learning_rate`, `lr_power`, `l1`, `l2` or `loss_scale` is not a float.
-        TypeError: If element of `parameters` is neither Parameter nor dict.
+        TypeError: If an element of `params` is neither Parameter nor dict.
         TypeError: If `weight_decay` is neither float nor int.
-        TypeError: If `use_nesterov` is not a bool.
+        TypeError: If `use_locking` is not a bool.
         ValueError: If `lr_power` is greater than 0.
         ValueError: If `loss_scale` is less than or equal to 0.
         ValueError: If `initial_accum`, `l1` or `l2` is less than 0.
 
     Supported Platforms:
-        ``Ascend`` ``GPU``
+        Deprecated
 
     Examples:
         >>> import mindspore as ms
         >>> from mindspore import nn
         >>>
         >>> # Define the network structure of LeNet5. Refer to
-        >>> # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        >>> # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         >>> net = LeNet5()
         >>> #1) All parameters use the same learning rate and weight decay
         >>> optim = nn.FTRL(params=net.trainable_params())
@@ -249,10 +252,11 @@ class FTRL(Optimizer):
         >>> model = ms.train.Model(net, loss_fn=loss, optimizer=optim)
     """
 
+    @deprecated("2.9.0", None, False)
     @opt_init_args_register
     def __init__(self, params, initial_accum=0.1, learning_rate=0.001, lr_power=-0.5, l1=0.0, l2=0.0,
                  use_locking=False, loss_scale=1.0, weight_decay=0.0):
-        super(FTRL, self).__init__(learning_rate, params, weight_decay, loss_scale=loss_scale)
+        super().__init__(learning_rate, params, weight_decay, loss_scale=loss_scale)
         if self.dynamic_lr or self.is_group_lr:
             raise ValueError(f"For 'FTRL', dynamic learning rate and group learning rate are currently not supported "
                              f"in FTRL, they should all be false, but got dynamic learning rate {self.dynamic_lr} and"
@@ -265,7 +269,7 @@ class FTRL(Optimizer):
         self.lr = learning_rate
         self.lr_power = lr_power
         if not self.is_group:
-            self.decay_flags = tuple((lambda: True)() for x in self._parameters)
+            self.decay_flags = tuple(True for x in self._parameters)
         self.opt = P.ApplyFtrl(use_locking=use_locking)
         self.use_locking = use_locking
         self.sparse_opt = P.SparseApplyFtrl(learning_rate, l1, l2, lr_power, use_locking=use_locking)

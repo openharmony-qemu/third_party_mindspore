@@ -15,6 +15,8 @@
  */
 
 #include "src/litert/kernel/cpu/base/arithmetic_base.h"
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <utility>
 #include <vector>
@@ -234,11 +236,21 @@ int ArithmeticBaseCPUKernel::BroadCastInputConstTensor(int input_index, MatricIn
   if (*elements_num == param_->out_elements_num_ || !prefer_explicit_broadcast) {
     return RET_OK;
   }
-  int buffer_size = out_tensors_.front()->ElementsNum() * in_data_size_;
-  if (buffer_size == 0) {
-    MS_LOG(ERROR) << "malloc broadcast buffer size is 0";
+  const int64_t element_num = out_tensors_.front()->ElementsNum();
+  if (element_num <= 0 || in_data_size_ <= 0) {
+    MS_LOG(ERROR) << "malloc broadcast buffer size is invalid, element_num: " << element_num
+                  << ", data size: " << in_data_size_;
     return RET_ERROR;
   }
+  const auto element_count = static_cast<uint64_t>(element_num);
+  const auto data_size = static_cast<uint64_t>(in_data_size_);
+  const auto max_buffer_size = static_cast<uint64_t>(std::numeric_limits<size_t>::max());
+  if (element_count > max_buffer_size / data_size) {
+    MS_LOG(ERROR) << "malloc broadcast buffer size overflow, element_num: " << element_num
+                  << ", data size: " << in_data_size_;
+    return RET_ERROR;
+  }
+  const auto buffer_size = static_cast<size_t>(element_count * data_size);
   matric->data = ms_context_->allocator->Malloc(buffer_size);
   if (matric->data == nullptr) {
     MS_LOG(ERROR) << "malloc broadcast buffer failed";

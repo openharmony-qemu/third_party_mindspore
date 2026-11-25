@@ -13,45 +13,52 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "pynative/utils/pynative_utils.h"
+#include "include/pynative/utils/pynative_utils.h"
+
+#include <string>
+#include <utility>
+#include <memory>
 #include <algorithm>
 #include <vector>
 #include <set>
 
 #include "ir/map_tensor.h"
 #include "ir/tensor_new.h"
-#include "mindspore/ops/op_def/sparse_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "include/backend/optimizer/helper.h"
-#include "include/backend/optimizer/op_adaptation_info_factory.h"
-#include "frontend/operator/primitive_py.h"
+#include "primitive/sparse_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/framework_ops.h"
+#include "include/backend/common/pass_manager/helper.h"
+#include "include/backend/common/pass_manager/op_adaptation_info_factory.h"
+#include "include/frontend/operator/primitive_py.h"
+#include "include/frontend/jit/ps/parse/py_data_convert.h"
 #include "pybind_api/gil_scoped_long_running.h"
 #include "utils/ms_context.h"
 #include "ir/cell.h"
-#include "include/common/utils/utils.h"
-#include "include/common/utils/convert_utils_py.h"
-#include "include/common/utils/primfunc_utils.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "include/common/pynative/common_utils.h"
-#include "frontend/jit/ps/parse/resolve.h"
-#include "include/common/utils/stub_tensor.h"
-#include "frontend/expander/bprop/bprop.h"
+#include "include/utils/utils.h"
+#include "include/utils/convert_utils_py.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/utils/pynative/common_utils.h"
+#include "include/utils/pynative/dispatch/py_convert.h"
+#include "include/utils/stub_tensor.h"
 #include "pynative/backward/jit_grad/jit_grad.h"
-#include "mindspore/ops/op_def/sequence_op_name.h"
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/other_ops.h"
+#include "primitive/sequence_op_name.h"
+#include "primitive/structure_ops.h"
+#include "primitive/other_ops.h"
 #include "pynative/utils/predict_out_type_map.h"
-#include "mindspore/ccsrc/pyboost/auto_generate/contiguous.h"
-#include "runtime/pipeline/pipeline.h"
-#include "include/common/pynative/abstract_converter.h"
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/auto_generate/contiguous.h"
+#include "include/runtime/pipeline/pipeline.h"
+#include "include/utils/pynative/abstract_converter.h"
+#include "include/utils/operator/primitive_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "pynative/backward/grad_utils.h"
-#include "include/common/utils/tensor_py.h"
-#include "mindspore/ccsrc/pyboost/functions/auto_generate/functions.h"
-#include "mindspore/ccsrc/pyboost/functions/auto_grad_guard.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
+#include "include/utils/tensor_py.h"
+#include "mindspore/ccsrc/include/utils/pynative/py_parse.h"
+#include "mindspore/ccsrc/include/pynative/utils/pyboost/functions/auto_generate/functions.h"
+#include "include/pynative/utils/pyboost/functions/auto_grad_guard.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "include/utils/pynative/storage_py.h"
+#include "ops_utils/op_utils.h"
 
 namespace mindspore {
 namespace pynative {
@@ -109,11 +116,9 @@ tensor::TensorPtr GetContiguousTensor(const tensor::TensorPtr &input_tensor, dev
   auto contiguous_op = CREATE_PYBOOST_OP(Contiguous, device_target);
   auto contiguous_tensor = contiguous_op->Call(input_tensor);
   if (requires_grad) {
-    contiguous_op->CreateOutputSimpleInfo();
     const auto &contiguous_run_info = std::make_shared<FrontendOpRunInfo>();
     contiguous_run_info->requires_grad = true;
     auto real_output = AutoGradUtil::MakeOutput(true, contiguous_op);
-    AutoGradUtil::SetInferOutputToGrad(contiguous_run_info->op_grad_info, contiguous_op);
     PyBoost::UpdateStubOutput(contiguous_op, contiguous_run_info->stub_output, contiguous_op->output_abs(),
                               real_output);
     contiguous_run_info->base_op_run_info.device_target = device_target;
@@ -123,9 +128,50 @@ tensor::TensorPtr GetContiguousTensor(const tensor::TensorPtr &input_tensor, dev
 
     contiguous_run_info->op_grad_info->input_value = {input_tensor};
     contiguous_run_info->op_grad_info->out_value = real_output;
-    PyBoost::DoGrad(contiguous_op, contiguous_run_info->op_grad_info, contiguous_run_info->async_status);
+    PyBoost::DoGrad(contiguous_op->clone_tensor(), contiguous_run_info->op_grad_info,
+                    contiguous_run_info->async_status);
   }
   return contiguous_tensor;
+}
+
+bool IsMindSporeDtype(PyObject *obj) {
+  PyObject *ms_module = PyImport_ImportModule("mindspore");
+  if (ms_module && ms_module != Py_None) {
+    PyObject *type_class = PyObject_GetAttrString(ms_module, "Type");
+    Py_DECREF(ms_module);
+    if (type_class && type_class != Py_None) {
+      if (PyObject_IsInstance(obj, type_class)) {
+        Py_DECREF(type_class);
+        return true;
+      }
+      Py_DECREF(type_class);
+    }
+  }
+  return false;
+}
+
+std::string BuildSequenceTypeString(PyObject *obj, bool is_tuple) {
+  std::stringstream ss;
+  ss << (is_tuple ? "Tuple<" : "List<");
+  Py_ssize_t size = is_tuple ? PyTuple_Size(obj) : PyList_Size(obj);
+  for (Py_ssize_t i = 0; i < size; ++i) {
+    PyObject *item = is_tuple ? PyTuple_GetItem(obj, i) : PyList_GetItem(obj, i);
+    if (i == 0) {
+      ss << PyParser::BuildPyObjectInputTypeString(item);
+    } else {
+      ss << ", " << PyParser::BuildPyObjectInputTypeString(item);
+    }
+  }
+  ss << ">";
+  return ss.str();
+}
+
+std::string GetDefaultObjectTypeName(PyObject *obj) {
+  std::stringstream ss;
+  PyObject *obj_type = PyObject_Str(PyObject_Type(obj));
+  ss << PyUnicode_AsUTF8(obj_type);
+  Py_DECREF(obj_type);
+  return ss.str();
 }
 }  // namespace
 
@@ -347,53 +393,66 @@ tensor::TensorPtr Common::StubNodeToTensor(const ValuePtr &v) {
   MS_LOG(EXCEPTION) << "It should be stub tensor, but got " << v->ToString();
 }
 
-tensor::TensorPtr Common::ConvertStubNodeToTensor(const ValuePtr &v, bool need_contiguous, bool requires_grad) {
+tensor::TensorPtr Common::ConvertStubNodeToTensor(const ValuePtr &v, bool need_contiguous, bool requires_grad,
+                                                  bool is_inplace) {
   const auto &tensor = StubNodeToTensor(v);
   MS_EXCEPTION_IF_NULL(tensor);
   if (!need_contiguous || tensor->storage_info() == nullptr) {
     return tensor;
   }
-
   auto device_address = tensor->device_address();
   MS_EXCEPTION_IF_NULL(device_address);
   const auto &device_target = device_address->GetDeviceType();
-  if (device_target == device::DeviceType::kAscend) {
+  static bool op_plugin_loaded = ops::GetOpPluginHandle() != nullptr;
+  if (device_target == device::DeviceType::kAscend || (op_plugin_loaded && device_target == device::DeviceType::kCPU)) {
     return tensor;
+  }
+  if (is_inplace) {
+    const auto &storage_info = tensor->storage_info();
+    if (storage_info->storage_offset == 0 && storage_info->is_contiguous) {
+      return tensor;
+    } else {
+      MS_LOG(WARNING) << "Tensor on CPU with storage_offset " << storage_info->storage_offset
+                      << " and is_contiguous: " << storage_info->is_contiguous
+                      << " cannot use CPU inplace copy normally";
+    }
   }
 
   return GetContiguousTensor(tensor, device_target, requires_grad);
 }
 
 std::optional<tensor::TensorPtr> Common::ConvertStubNodeToTensor(const std::optional<ValuePtr> &v, bool need_contiguous,
-                                                                 bool requires_grad) {
+                                                                 bool requires_grad, bool is_inplace) {
   if (!v.has_value()) {
     return std::nullopt;
   }
-  return std::make_optional(ConvertStubNodeToTensor(v.value(), need_contiguous, requires_grad));
+  return std::make_optional(ConvertStubNodeToTensor(v.value(), need_contiguous, requires_grad, is_inplace));
 }
 
-ValueTuplePtr Common::ConvertStubNodeToValueTuple(const ValueListPtr &v, bool need_contiguous, bool requires_grad) {
+ValueTuplePtr Common::ConvertStubNodeToValueTuple(const ValueListPtr &v, bool need_contiguous, bool requires_grad,
+                                                  bool is_inplace) {
   if (utils::isa<ValueSequence>(v)) {
     const auto &value_seq = utils::cast<ValueSequencePtr>(v);
     const auto &values = value_seq->value();
     std::vector<ValuePtr> tensor_list;
     (void)std::transform(values.begin(), values.end(), std::back_inserter(tensor_list),
-                         [need_contiguous, requires_grad](const ValuePtr &value) {
-                           return ConvertStubNodeToTensor(value, need_contiguous, requires_grad);
+                         [need_contiguous, requires_grad, is_inplace](const ValuePtr &value) {
+                           return ConvertStubNodeToTensor(value, need_contiguous, requires_grad, is_inplace);
                          });
     return std::make_shared<ValueTuple>(tensor_list);
   }
   MS_LOG(EXCEPTION) << "It should be stub tensor sequence, but got " << v->ToString();
 }
 
-ValueTuplePtr Common::ConvertStubNodeToValueTuple(const ValueTuplePtr &v, bool need_contiguous, bool requires_grad) {
+ValueTuplePtr Common::ConvertStubNodeToValueTuple(const ValueTuplePtr &v, bool need_contiguous, bool requires_grad,
+                                                  bool is_inplace) {
   if (utils::isa<ValueSequence>(v)) {
     const auto &value_seq = utils::cast<ValueSequencePtr>(v);
     const auto &values = value_seq->value();
     std::vector<ValuePtr> tensor_list;
     (void)std::transform(values.begin(), values.end(), std::back_inserter(tensor_list),
-                         [need_contiguous, requires_grad](const ValuePtr &value) {
-                           return ConvertStubNodeToTensor(value, need_contiguous, requires_grad);
+                         [need_contiguous, requires_grad, is_inplace](const ValuePtr &value) {
+                           return ConvertStubNodeToTensor(value, need_contiguous, requires_grad, is_inplace);
                          });
     return std::make_shared<ValueTuple>(tensor_list);
   }
@@ -401,11 +460,12 @@ ValueTuplePtr Common::ConvertStubNodeToValueTuple(const ValueTuplePtr &v, bool n
 }
 
 std::optional<ValueTuplePtr> Common::ConvertStubNodeToValueTuple(const std::optional<ValueTuplePtr> &v,
-                                                                 bool need_contiguous, bool requires_grad) {
+                                                                 bool need_contiguous, bool requires_grad,
+                                                                 bool is_inplace) {
   if (!v.has_value()) {
     return std::nullopt;
   }
-  return std::make_optional(ConvertStubNodeToValueTuple(v.value(), need_contiguous, requires_grad));
+  return std::make_optional(ConvertStubNodeToValueTuple(v.value(), need_contiguous, requires_grad, is_inplace));
 }
 
 ValueNodePtr Common::CreateValueNodeByValue(const ValuePtr &v, const abstract::AbstractBasePtr &abs) {
@@ -424,6 +484,7 @@ void Common::ClearDeviceAddress(const ValuePtr &value) {
   TensorValueToTensor(value, &tensors);
   for (const auto &tensor : tensors) {
     tensor->set_device_address(nullptr);
+    tensor->set_storage_info(nullptr);
   }
 }
 
@@ -451,15 +512,10 @@ void Common::SetOutputUsedInBpropGraph(const ValuePtr &value) {
   }
 }
 
-ValuePtr Common::CreateFakeValueWithoutDeviceAddress(const ValuePtr &value, bool is_force_create_fake) {
+ValuePtr Common::CreateFakeValueWithoutDeviceAddress(const ValuePtr &value) {
   MS_EXCEPTION_IF_NULL(value);
   if (value->isa<tensor::Tensor>()) {
     const auto &v_t = value->cast<tensor::TensorPtr>();
-    // If the tensor used in bprop graph, no need create fake value
-    if (!is_force_create_fake && v_t->is_parameter()) {
-      return value;
-    }
-
     auto t = std::make_shared<tensor::Tensor>(*v_t);
     if (v_t->is_parameter()) {
       t->set_param_info(v_t->param_info());
@@ -470,6 +526,11 @@ ValuePtr Common::CreateFakeValueWithoutDeviceAddress(const ValuePtr &value, bool
     }
     t->set_device_address(nullptr);
     t->set_used_in_bprop_graph(false);
+    // Clear source_py_obj from user_data to break reference chain:
+    // FakeValue -> user_data(source_py_obj) -> Python Tensor -> C++ Tensor -> device memory.
+    // Without this, the copied user_data holds a Python object reference that prevents
+    // the original tensor's device memory from being freed until backward.
+    pynative::ClearSourcePyObj(t);
     return t;
   }
   if (value->isa<ValueSequence>()) {
@@ -655,6 +716,9 @@ std::string PyParser::BuildPyObjectInputTypeString(PyObject *obj) {
   if (tensor::IsPyObjectTensorPy(obj)) {
     return "Tensor";
   }
+  if (IsPyObjectStoragePy(obj)) {
+    return "Storage";
+  }
   // bool must before int, because bool is a special int
   if (PyBool_Check(obj)) {
     return "bool";
@@ -671,42 +735,18 @@ std::string PyParser::BuildPyObjectInputTypeString(PyObject *obj) {
   if (obj == Py_None) {
     return "None";
   }
-  PyObject *ms_module = PyImport_ImportModule("mindspore");
-  if (ms_module && ms_module != Py_None) {
-    PyObject *type_class = PyObject_GetAttrString(ms_module, "Type");
-    Py_DECREF(ms_module);
-    if (type_class && type_class != Py_None) {
-      if (PyObject_IsInstance(obj, type_class)) {
-        Py_DECREF(type_class);
-        return "mindspore.dtype";
-      }
-    }
-    Py_DECREF(type_class);
+
+  if (IsMindSporeDtype(obj)) {
+    return "mindspore.dtype";
   }
 
   auto is_tuple = PyTuple_Check(obj);
   auto is_list = PyList_Check(obj);
   if (is_tuple || is_list) {
-    std::stringstream ss;
-    ss << (is_tuple ? "Tuple<" : "List<");
-    Py_ssize_t size = is_tuple ? PyTuple_Size(obj) : PyList_Size(obj);
-    for (Py_ssize_t i = 0; i < size; ++i) {
-      PyObject *item = is_tuple ? PyTuple_GetItem(obj, i) : PyList_GetItem(obj, i);
-      if (i == 0) {
-        ss << BuildPyObjectInputTypeString(item);
-      } else {
-        ss << ", " << BuildPyObjectInputTypeString(item);
-      }
-    }
-    ss << ">";
-    return ss.str();
+    return BuildSequenceTypeString(obj, is_tuple);
   }
 
-  std::stringstream ss;
-  PyObject *obj_type = PyObject_Str(PyObject_Type(obj));
-  ss << PyUnicode_AsUTF8(obj_type);
-  Py_DECREF(obj_type);
-  return ss.str();
+  return GetDefaultObjectTypeName(obj);
 }
 
 void PyParser::PrintTypeCastError(const ops::OpDefPtr &op_def, const py::list &op_inputs, size_t idx) {
@@ -714,7 +754,7 @@ void PyParser::PrintTypeCastError(const ops::OpDefPtr &op_def, const py::list &o
   bool is_suppport_tensor_cast = std::any_of(op_arg.cast_dtype_.begin(), op_arg.cast_dtype_.end(),
                                              [](const auto &type) { return type == ops::DT_TENSOR; });
   if (is_suppport_tensor_cast) {
-    auto tensor = parse::ConvertTensorValue(op_inputs[idx]);
+    auto tensor = py_parse::ConvertTensorValue(op_inputs[idx]);
     auto PrintVectorFunc = [](const ShapeVector &shape) -> std::string {
       std::stringstream ss;
       ss << "[";
@@ -732,7 +772,7 @@ void PyParser::PrintTypeCastError(const ops::OpDefPtr &op_def, const py::list &o
       MS_EXCEPTION(TypeError) << "For " << op_def->name_ << ", the " << idx << "'th input is a Tensor whose shape is "
                               << PrintVectorFunc(tensor->shape()) << " and dtype is ["
                               << TypeIdToString(tensor->data_type()) << "], which can not be converted to "
-                              << ops::EnumToString(op_arg.arg_dtype_) << ".";
+                              << prim::OpDTypeToString(op_arg.arg_dtype_) << ".";
     }
   }
   std::vector<std::string> op_type_list;
@@ -740,7 +780,7 @@ void PyParser::PrintTypeCastError(const ops::OpDefPtr &op_def, const py::list &o
     (void)op_type_list.emplace_back(BuilidPyInputTypeString(op_inputs[index]));
   }
   PyNativeExecutor::GetInstance()->ClearRes();
-  MS_EXCEPTION(TypeError) << ops::BuildOpErrorMsg(op_def, op_type_list);
+  MS_EXCEPTION(TypeError) << prim::BuildOpErrorMsg(op_def, op_type_list);
 }
 
 void PyParser::PrintTypeCastErrorForPyObject(const ops::OpDefPtr &op_def, PyObject *op_inputs, size_t idx) {
@@ -750,7 +790,7 @@ void PyParser::PrintTypeCastErrorForPyObject(const ops::OpDefPtr &op_def, PyObje
                                              [](const auto &type) { return type == ops::DT_TENSOR; });
   if (is_suppport_tensor_cast) {
     PyObject *item = PyList_GetItem(op_inputs, idx);
-    auto tensor = parse::ConvertPyObjectTensorValue(item);
+    auto tensor = py_parse::ConvertPyObjectTensorValue(item);
     auto PrintVectorFunc = [](const ShapeVector &shape) -> std::string {
       std::stringstream ss;
       ss << "[";
@@ -768,7 +808,7 @@ void PyParser::PrintTypeCastErrorForPyObject(const ops::OpDefPtr &op_def, PyObje
       MS_EXCEPTION(TypeError) << "For " << op_def->name_ << ", the " << idx << "'th input is a Tensor whose shape is "
                               << PrintVectorFunc(tensor->shape()) << " and dtype is ["
                               << TypeIdToString(tensor->data_type()) << "], which can not be converted to "
-                              << ops::EnumToString(op_arg.arg_dtype_) << ".";
+                              << prim::OpDTypeToString(op_arg.arg_dtype_) << ".";
     }
   }
   std::vector<std::string> op_type_list;
@@ -778,7 +818,7 @@ void PyParser::PrintTypeCastErrorForPyObject(const ops::OpDefPtr &op_def, PyObje
     (void)op_type_list.emplace_back(BuildPyObjectInputTypeString(item));
   }
   PyNativeExecutor::GetInstance()->ClearRes();
-  MS_EXCEPTION(TypeError) << ops::BuildOpErrorMsg(op_def, op_type_list);
+  MS_EXCEPTION(TypeError) << prim::BuildOpErrorMsg(op_def, op_type_list);
 }
 
 inline ValuePtr ConvertScalarToTensor(const ValuePtr &value) {
@@ -806,7 +846,7 @@ inline ValuePtr ConvertBySignature(const py::object &obj, const FrontendOpRunInf
   }
 
   if (op_run_info->signatures[index].dtype != SignatureEnumDType::kDTypeEmptyDefaultValue) {
-    auto convert_func = parse::GetConverterByType(static_cast<int32_t>(ops::DT_NUMBER));
+    auto convert_func = py_parse::GetConverterByType(static_cast<int32_t>(ops::DT_NUMBER));
     MS_EXCEPTION_IF_NULL(convert_func);
     return convert_func(obj);
   }
@@ -832,7 +872,7 @@ void ParseOpInputByOpDef(const ops::OpDefPtr &op_def, const py::list &op_inputs,
     }
 
     ValuePtr value = nullptr;
-    parse::OpDefConvertFunc convert_func = parse::GetConverterByType(static_cast<int32_t>(op_arg.arg_dtype_));
+    py_parse::OpDefConvertFunc convert_func = py_parse::GetConverterByType(static_cast<int32_t>(op_arg.arg_dtype_));
     MS_EXCEPTION_IF_NULL(convert_func);
     value = convert_func(op_inputs[i]);
     if (value != nullptr) {
@@ -843,7 +883,7 @@ void ParseOpInputByOpDef(const ops::OpDefPtr &op_def, const py::list &op_inputs,
     // type cast has lower priority then signature cast
     if (!op_arg.cast_dtype_.empty()) {
       for (auto cast_dtype : op_arg.cast_dtype_) {
-        convert_func = parse::GetConverterByType(parse::CombineTypesForTypeCast(cast_dtype, op_arg.arg_dtype_));
+        convert_func = py_parse::GetConverterByType(py_parse::CombineTypesForTypeCast(cast_dtype, op_arg.arg_dtype_));
         MS_EXCEPTION_IF_NULL(convert_func);
         value = convert_func(op_inputs[i]);
         if (value != nullptr) {
@@ -1018,21 +1058,17 @@ py::object PyBoost::RunPyFunction(const PrimitivePtr &prim, const py::list &args
   return pynative_executor->RunOpStub(wrap_args);
 }
 
-void PyBoost::DoGrad(const kernel::pyboost::OpPtr &op, const OpGradInfoPtr &grad_info,
-                     const AsyncStatus &async_status) {
+void PyBoost::DoGrad(const TensorPtr &clone_tensor, const OpGradInfoPtr &grad_info, const AsyncStatus &async_status) {
   static const std::string kDoGradName = "DoGrad";
   runtime::ProfilerRecorder profiler(runtime::ProfilerModule::kPynative, runtime::ProfilerEvent::kPyNativeFrontendTask,
                                      kDoGradName, false);
 
   const auto &pynative_executor = Common::GetPyNativeExecutor();
   const auto &forward = pynative_executor->forward_executor();
-  if (op->output_value_simple_info() == nullptr) {
-    MS_LOG(EXCEPTION) << "The simple info of " << op->primitive()->name() << " infer is null";
-  }
   MarkPyBoostInputs(grad_info);
-  if (op->clone_tensor() != nullptr) {
+  if (clone_tensor != nullptr) {
     grad_info->input_value[0] = PyNativeAlgo::Common::CreateFakeValueWithoutDeviceAddress(grad_info->input_value[0]);
-    grad_info->clone_value = op->clone_tensor();
+    grad_info->clone_value = clone_tensor;
   }
   forward->ForwardOpGradImpl(grad_info, async_status);
 }
@@ -1413,6 +1449,38 @@ tensor::TensorPtr Common::CaculateGradNorm(const tensor::TensorPtr &grad) {
                                std::make_shared<BoolImm>(false), std::nullopt);
 }
 }  // namespace PyNativeAlgo
+
+void RegOpCall(const py::module *m) {
+  (void)py::class_<OpCall, std::shared_ptr<OpCall>>(*m, "OpCall")
+    .def(py::init<>())
+    .def("__call__", &OpCall::operator())
+    .def_property_readonly("name", &OpCall::name)
+    .def("__str__", [](const std::shared_ptr<OpCall> &op_call) { return "<OpCall name=" + op_call->name() + ">"; })
+    .def("__repr__", [](const std::shared_ptr<OpCall> &op_call) { return "<OpCall name=" + op_call->name() + ">"; });
+
+  (void)py::class_<TensorOverloadCall, std::shared_ptr<TensorOverloadCall>>(*m, "TensorOverloadCall")
+    .def(py::init<>())
+    .def("__call__", &TensorOverloadCall::operator())
+    .def_property_readonly("name", &TensorOverloadCall::name)
+    .def("__str__",
+         [](const std::shared_ptr<TensorOverloadCall> &op_call) { return "<OpCall name=" + op_call->name() + ">"; })
+    .def("__repr__",
+         [](const std::shared_ptr<TensorOverloadCall> &op_call) { return "<OpCall name=" + op_call->name() + ">"; });
+}
+
+py::object MakeOpCall(const std::string &name, const py::object &callback) {
+  if (callback.ptr() == nullptr || PyCallable_Check(callback.ptr()) == 0) {
+    MS_LOG(EXCEPTION) << "OpCall '" << name << "' callback is not callable";
+  }
+  auto op_call = std::make_shared<OpCall>(name, [callback](const py::args &args, const py::kwargs &kwargs) {
+    PyObject *ret = PyObject_Call(callback.ptr(), args.ptr(), kwargs.ptr());
+    if (ret == nullptr) {
+      throw py::error_already_set();
+    }
+    return py::reinterpret_steal<py::object>(ret);
+  });
+  return py::cast(op_call);
+}
 
 void DispatchOp(const std::shared_ptr<runtime::AsyncTask> &task) {
   GilReleaseWithCheck no_gil;

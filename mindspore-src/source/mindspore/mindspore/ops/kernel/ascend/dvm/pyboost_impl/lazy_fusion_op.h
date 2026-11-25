@@ -19,10 +19,12 @@
 
 #include <utility>
 #include <tuple>
+#include <vector>
 #include "kernel/ascend/dvm/pyboost_impl/lazy_fusion_kernel.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/concat.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/abs.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/add.h"
+#include "kernel/ascend/aclnn/pyboost_impl/auto_generate/addmm.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/cast.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/mul.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/muls.h"
@@ -45,7 +47,9 @@
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/ceil.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/floor.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/trunc.h"
+#include "kernel/ascend/aclnn/pyboost_impl/auto_generate/divs.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/pow.h"
+#include "kernel/ascend/aclnn/pyboost_impl/auto_generate/pow_tensor_scalar.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/maximum.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/minimum.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/logical_not.h"
@@ -74,6 +78,7 @@
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/batch_mat_mul.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/matmul_ext.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/bmm_ext.h"
+#include "kernel/ascend/aclnn/pyboost_impl/auto_generate/grouped_matmul.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/baddbmm.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/batch_norm_stats.h"
 #include "kernel/ascend/aclnn/pyboost_impl/auto_generate/batch_norm_gather_stats_with_counts.h"
@@ -260,12 +265,28 @@ class DivAscendDvm : public DivAscend {
   tensor::TensorPtr Call(const TensorPtr &input_tensor, const TensorPtr &other_tensor) override;
 };
 
+class DivsAscendDvm : public DivsAscend {
+ public:
+  DivsAscendDvm(PrimitivePtr primitive, const DeviceContext *device_context)
+      : DivsAscend(std::move(primitive), device_context) {}
+  ~DivsAscendDvm() = default;
+  tensor::TensorPtr Call(const TensorPtr &input_tensor, const ScalarPtr &other) override;
+};
+
 class PowAscendDvm : public PowAscend {
  public:
   PowAscendDvm(PrimitivePtr primitive, const DeviceContext *device_context)
       : PowAscend(std::move(primitive), device_context) {}
   ~PowAscendDvm() = default;
   tensor::TensorPtr Call(const TensorPtr &input_tensor, const TensorPtr &other_tensor) override;
+};
+
+class PowTensorScalarAscendDvm : public PowTensorScalarAscend {
+ public:
+  PowTensorScalarAscendDvm(PrimitivePtr primitive, const DeviceContext *device_context)
+      : PowTensorScalarAscend(std::move(primitive), device_context) {}
+  ~PowTensorScalarAscendDvm() = default;
+  tensor::TensorPtr Call(const TensorPtr &input_tensor, const ScalarPtr &exponent) override;
 };
 
 class MaximumAscendDvm : public MaximumAscend {
@@ -486,6 +507,18 @@ class MaskedFillAscendDvm : public MaskedFillAscend {
                          const mindspore::tensor::TensorPtr &value_tensor) override;
 };
 
+class AddmmAscendDvm : public AddmmAscend {
+ public:
+  AddmmAscendDvm(PrimitivePtr primitive, const DeviceContext *device_context)
+      : AddmmAscend(std::move(primitive), device_context) {}
+  ~AddmmAscendDvm() = default;
+
+  tensor::TensorPtr Call(const mindspore::tensor::TensorPtr &input_tensor,
+                         const mindspore::tensor::TensorPtr &mat1_tensor,
+                         const mindspore::tensor::TensorPtr &mat2_tensor, const mindspore::ScalarPtr &beta,
+                         const mindspore::ScalarPtr &alpha) override;
+};
+
 class BaddbmmAscendDvm : public BaddbmmAscend {
  public:
   BaddbmmAscendDvm(PrimitivePtr primitive, const DeviceContext *device_context)
@@ -546,6 +579,24 @@ class BatchMatMulExtAscendDvm : public BatchMatMulExtAscend {
 
   tensor::TensorPtr Call(const mindspore::tensor::TensorPtr &input_tensor,
                          const mindspore::tensor::TensorPtr &other_tensor) override;
+};
+
+class GroupedMatmulAscendDvm : public GroupedMatmulAscend {
+ public:
+  GroupedMatmulAscendDvm(PrimitivePtr primitive, const DeviceContext *device_context)
+      : GroupedMatmulAscend(std::move(primitive), device_context) {}
+  ~GroupedMatmulAscendDvm() = default;
+
+  std::vector<mindspore::tensor::TensorPtr> Call(
+    const mindspore::ValueTuplePtr &x_tensor_list, const mindspore::ValueTuplePtr &weight_tensor_list,
+    const std::optional<mindspore::ValueTuplePtr> &bias_tensor_list,
+    const std::optional<mindspore::ValueTuplePtr> &scale_tensor_list,
+    const std::optional<mindspore::ValueTuplePtr> &offset_tensor_list,
+    const std::optional<mindspore::ValueTuplePtr> &antiquant_scale_tensor_list,
+    const std::optional<mindspore::ValueTuplePtr> &antiquant_offset_tensor_list,
+    const std::optional<mindspore::tensor::TensorPtr> &group_list_tensor, const mindspore::Int64ImmPtr &split_item,
+    const mindspore::Int64ImmPtr &group_type, const mindspore::BoolImmPtr &transpose_a,
+    const mindspore::BoolImmPtr &transpose_b) override;
 };
 
 class BatchNormStatsAscendDvm : public BatchNormStatsAscend {

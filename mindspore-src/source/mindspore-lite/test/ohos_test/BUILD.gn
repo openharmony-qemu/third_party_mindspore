@@ -25,16 +25,18 @@ ohos_unittest("mindspore_test") {
     "src/tensor_test.cc",
   ]
 
-  include_dirs = [ "//foundation/ai/mindspore/" ]
+  include_dirs = [ "//third_party/mindspore/mindspore-src/source/" ]
 
   deps = [
-    "//third_party/googletest:gmock",
-    "//third_party/googletest:gtest",
-    "//third_party/mindspore/mindspore-src/mindspore-v1.8.1/mindspore-lite:mindspore_lib",
+    "//third_party/mindspore/mindspore-src/source/mindspore-lite:mindspore_ndk",
   ]
 
-  subsystem_name = "ai"
+  external_deps = [
+    "googletest:gmock",
+    "googletest:gtest",
+  ]
+
+  subsystem_name = "thirdparty"
   part_name = "mindspore"
-  resource_config_file =
-      "//third_party/mindspore/mindspore-src/mindspore-v1.8.1/mindspore-lite/test/ohos_test/ohos_test.xml"
+  resource_config_file = "ohos_test.xml"
 }

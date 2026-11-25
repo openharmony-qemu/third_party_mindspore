@@ -16,14 +16,16 @@
 
 #include "mindspore/ops/kernel/cpu/pyboost/customize/any_ext.h"
 #include <optional>
-#include "mindspore/ccsrc/pyboost/customize/any.h"
+#include "include/pynative/utils/pyboost/customize/any.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
 tensor::TensorPtr AnyExtCPUCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &input_tensor,
                                      const Int64ImmPtr &dim, const BoolImmPtr &keepdim) {
-  return AnyCustomize(op, input_tensor, dim, keepdim);
+  auto out = AnyCustomize(input_tensor, dim, keepdim);
+  op->set_outputs({out});
+  return out;
 }
 }  // namespace pyboost
 }  // namespace kernel

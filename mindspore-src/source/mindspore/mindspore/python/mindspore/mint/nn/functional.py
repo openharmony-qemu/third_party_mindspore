@@ -1,4 +1,4 @@
-# Copyright 2024 Huawei Technologies Co., Ltd
+# Copyright 2024-2025 Huawei Technologies Co., Ltd
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,7 +14,7 @@
 # ============================================================================
 """mint nn functional."""
 from __future__ import absolute_import
-import mindspore.ops as ops
+from mindspore import ops
 from mindspore import _checkparam as validator
 from mindspore.ops.function.nn_func import max_pool2d_ext as max_pool2d
 from mindspore.ops.functional import (
@@ -278,7 +278,7 @@ from mindspore.ops.function.nn_func import kl_div_ext as kl_div
 from mindspore.ops.function.nn_func import logsigmoid_ext as logsigmoid
 
 from mindspore.ops.auto_generate import adaptive_avg_pool1d
-
+from mindspore.ops.auto_generate import cosine_embedding_loss
 from mindspore.ops.functional import adaptive_avg_pool2d_ext as adaptive_avg_pool2d
 from mindspore.ops.function.nn_func import cross_entropy_ext as cross_entropy
 from mindspore.ops.function.nn_func import nll_loss_ext as nll_loss
@@ -291,7 +291,7 @@ def silu(input, inplace=False):
 
         \text{SiLU}(x) = x * \sigma(x),
 
-    where :math:`x` is an element of the input, :math:`\sigma(x)` is Sigmoid function.
+    where :math:`x` is an element of the input, :math:`\sigma(x)` is the Sigmoid function.
 
     .. math::
 
@@ -305,7 +305,7 @@ def silu(input, inplace=False):
     Args:
         input (Tensor): `input` is :math:`x` in the preceding formula. Input with the data type
             float16 or float32.
-        inplace (bool, optional): If it is ``True``, enable the in place update function. Default value: ``False``.
+        inplace (bool, optional): If it is ``True``, enable the in-place update function. Default: ``False``.
 
     Returns:
         Tensor, with the same type and shape as the `input`.
@@ -346,7 +346,7 @@ def elu(input, alpha=1.0, inplace=False):
     where :math:`x_i` represents the element of the input and :math:`\alpha` represents the `alpha` parameter, and
     `alpha` represents the smoothness of the ELU.
 
-    ELU Activation Function Graph:
+    ELU activation function graph:
 
     .. image:: ../images/ELU.png
         :align: center
@@ -364,7 +364,7 @@ def elu(input, alpha=1.0, inplace=False):
 
     Raises:
         RuntimeError: If the dtype of `input` is not float16, float32 or bfloat16.
-        TypeError: If the dtype of `alpha` is not float.
+        TypeError: If `alpha` is not a float.
 
     Supported Platforms:
         ``Ascend``
@@ -399,7 +399,7 @@ def elu_(input, alpha=1.0):
     where :math:`x_i` represents the element of the input and :math:`\alpha` represents the `alpha` parameter, and
     `alpha` represents the smoothness of the ELU.
 
-    ELU Activation Function Graph:
+    ELU activation function graph:
 
     .. image:: ../images/ELU.png
         :align: center
@@ -417,7 +417,7 @@ def elu_(input, alpha=1.0):
 
     Raises:
         RuntimeError: If the dtype of `input` is not float16, float32 or bfloat16.
-        TypeError: If the dtype of `alpha` is not float.
+        TypeError: If `alpha` is not a float.
 
     Supported Platforms:
         ``Ascend``
@@ -502,7 +502,7 @@ def relu6(input, inplace=False):
         :align: center
 
     Args:
-        input (Tensor): input Tensor. Dtype is in int8, int16, int32, int64, uint8, float16, float32, bfloat16.
+        input (Tensor): Input Tensor. The data type can be int8, int16, int32, int64, uint8, float16, float32, bfloat16.
         inplace (bool, optional): Whether to apply erasing inplace. Default: ``False``.
 
     Returns:
@@ -532,7 +532,7 @@ def relu6(input, inplace=False):
 
 def binary_cross_entropy(input, target, weight=None, reduction='mean'):
     r"""
-    Computes the binary cross entropy(Measure the difference information between two probability distributions) between
+    Computes the binary cross entropy (Measure the difference information between two probability distributions) between
     predictive value `input` and target value `target`.
 
     Set `input` as :math:`x`, `target` as :math:`y`, output as :math:`\ell(x, y)`, the
@@ -554,7 +554,7 @@ def binary_cross_entropy(input, target, weight=None, reduction='mean'):
         \end{cases}
 
     .. warning::
-        The value of `input` must range from `0` to `l`.
+        The value of `input` must range from 0 to 1.
 
     .. note::
         Currently, when the platform is Ascend, all gradient calculations are performed on NPU.
@@ -592,7 +592,7 @@ def binary_cross_entropy(input, target, weight=None, reduction='mean'):
     Examples:
         >>> import mindspore
         >>> import numpy as np
-        >>> from mindspore import Tensor, ops
+        >>> from mindspore import Tensor, mint
         >>> input = Tensor(np.array([0.2, 0.7, 0.1]), mindspore.float32)
         >>> target = Tensor(np.array([0., 1., 0.]), mindspore.float32)
         >>> weight = Tensor(np.array([1, 2, 2]), mindspore.float32)
@@ -615,8 +615,8 @@ def binary_cross_entropy_with_logits(input, target, weight=None, reduction='mean
     .. math::
 
         \begin{array}{ll} \\
-            p_{ij} = sigmoid(X_{ij}) = \frac{1}{1 + e^{-X_{ij}}} \\
-            L_{ij} = -[Y_{ij}log(p_{ij}) + (1 - Y_{ij})log(1 - p_{ij})]
+            p_{ij} = \operatorname{sigmoid}(X_{ij}) = \frac{1}{1 + e^{-X_{ij}}} \\
+            L_{ij} = -W_{ij}[Y_{ij}\log(p_{ij}) + (1 - Y_{ij})\log(1 - p_{ij})]
         \end{array}
 
     :math:`i` indicates the :math:`i^{th}` sample, :math:`j` indicates the category. Then,
@@ -634,31 +634,29 @@ def binary_cross_entropy_with_logits(input, target, weight=None, reduction='mean
     and the third method is to calculate the sum of all losses.
 
     This operator will multiply the output by the corresponding weight.
-    The tensor :math:`weight` assigns different weights to each piece of data in the batch,
-    and the tensor :math:`pos\_weight` adds corresponding weights to the positive examples of each category.
+    The tensor `weight` assigns different weights to each piece of data in the batch,
+    and the tensor `pos_weight` adds corresponding weights to the positive examples of each category.
 
     In addition, it can trade off recall and precision by adding weights to positive examples.
     In the case of multi-label classification the loss can be described as:
 
     .. math::
         \begin{array}{ll} \\
-            p_{ij,c} = sigmoid(X_{ij,c}) = \frac{1}{1 + e^{-X_{ij,c}}} \\
-            L_{ij,c} = -[P_{c}Y_{ij,c} * log(p_{ij,c}) + (1 - Y_{ij,c})log(1 - p_{ij,c})]
+            p_{ij,c} = \operatorname{sigmoid}(X_{ij,c}) = \frac{1}{1 + e^{-X_{ij,c}}} \\
+            L_{ij,c} = -W_{ij,c}[P_{c}Y_{ij,c} * \log(p_{ij,c}) + (1 - Y_{ij,c})\log(1 - p_{ij,c})]
         \end{array}
 
-    where c is the class number (c>1 for multi-label binary classification, c=1 for single-label binary classification),
-    n is the number of the sample in the batch and :math:`P_c` is the weight of the positive answer for the class c.
+    where :math:`c` is the class index (:math:`c>1` for multi-label binary classification, :math:`c=1` for
+    single-label binary classification), and :math:`P_c` is the positive weight for class :math:`c`.
     :math:`P_c>1` increases the recall, :math:`P_c<1` increases the precision.
 
     Args:
         input (Tensor): Input `input` with shape :math:`(N, *)` where :math:`*` means, any number
-          of additional dimensions. The data type must be float16, float32 or bfloat16(only Atlas A2 series products
-          are supported).
+          of additional dimensions. The data type must be float16, float32 or bfloat16.
         target (Tensor): Ground truth label, has the same shape as `input`.
-          The data type must be float16, float32 or bfloat16(only Atlas A2 series products are supported).
+          The data type must be float16, float32 or bfloat16.
         weight (Tensor, optional): A rescaling weight applied to the loss of each batch element. It can be
-          broadcast to a tensor with shape of `input`. Data type must be float16, float32 or bfloat16(only
-          Atlas A2 series products are supported).
+          broadcast to a tensor with shape of `input`. Data type must be float16, float32 or bfloat16.
           Default: ``None``, `weight` is a Tensor whose value is ``1``.
         reduction (str, optional): Apply specific reduction method to the output: ``'none'`` , ``'mean'`` ,
             ``'sum'`` . Default: ``'mean'`` .
@@ -668,11 +666,11 @@ def binary_cross_entropy_with_logits(input, target, weight=None, reduction='mean
             - ``'sum'``: the output elements will be summed.
         pos_weight (Tensor, optional): A weight of positive examples. Must be a vector with length equal to the
           number of classes. It can be broadcast to a tensor with shape of `input`.
-          Data type must be float16, float32 or bfloat16(only Atlas A2 series products are supported).
+          Data type must be float16, float32 or bfloat16.
           Default: ``None``, it equals to `pos_weight` is a Tensor whose value is ``1``.
 
     Returns:
-        Tensor or Scalar, if `reduction` is ``'none'``, it's a tensor with the same shape and type as input `input`.
+        Tensor or Scalar. If `reduction` is ``'none'``, it's a tensor with the same shape and type as input `input`.
         Otherwise, the output is a Scalar.
 
     Raises:
@@ -703,19 +701,19 @@ def one_hot(tensor, num_classes=-1):
     r"""
     Computes a one-hot tensor.
 
-    The locations represented by tensor in `tensor` take value `1`, while all
-    other locations take value `0`.
+    The locations represented by indices in `tensor` take the value `1`, while all
+    other locations take the value `0`.
 
     Args:
         tensor (Tensor): A tensor of indices. Tensor of shape :math:`(X_0, \ldots, X_n)`.
             Data type must be int32 or int64. Dimension cannot be greater than 7.
-        num_classes (int, optional): A scalar defining the depth of the one-hot dimension, default: ``-1``.
+        num_classes (int, optional): A scalar defining the depth of the one-hot dimension. Default: ``-1``.
 
     Returns:
         Tensor, one-hot tensor.
 
     Raises:
-        TypeError: If `num_classes` is not an int.
+        TypeError: If `num_classes` is not an integer.
         TypeError: If dtype of `tensor` is not int32 or int64.
         ValueError: If `num_classes` is less than -1.
 
@@ -741,10 +739,10 @@ def smooth_l1_loss(input, target, reduction='mean', beta=1.0):
     r"""
     Computes smooth L1 loss, a robust L1 loss.
 
-    SmoothL1Loss is a Loss similar to MSELoss but less sensitive to outliers as described in the
+    SmoothL1Loss is a loss similar to MSELoss but less sensitive to outliers as described in the
     `Fast R-CNN <https://arxiv.org/abs/1504.08083>`_ by Ross Girshick.
 
-    Given two inputs :math:`x,\  y` of length :math:`N`, the SmoothL1Loss can be described
+    Given two inputs :math:`x, y` of length :math:`N`, the SmoothL1Loss can be described
     as follows:
 
     .. math::
@@ -789,7 +787,7 @@ def smooth_l1_loss(input, target, reduction='mean', beta=1.0):
             - ``'mean'``: compute the mean of elements in the output.
             - ``'sum'``: the output elements will be summed.
         beta (number, optional): A parameter used to control the point where the function will change between
-            L1 to L2 loss. The value should be greater than or equal to zero. Default: ``1.0`` .
+            L1 and L2 loss. The value should be greater than or equal to zero. Default: ``1.0`` .
 
     Returns:
         Tensor, the data type is the same as `input`.
@@ -838,21 +836,21 @@ def normalize(input, p=2.0, dim=1, eps=1e-12):
     along dimension `dim` is transformed as
 
     .. math::
-        v=\frac{v}{\max(\left \| v \right \| _{p},\in )}
+        v=\frac{v}{\max(\left \| v \right \| _{p},\epsilon )}
 
-    With the default arguments it uses the Euclidean norm over vectors along dimension ``1`` for normalization.
+    With the default arguments, it uses the Euclidean norm over vectors along dimension ``1`` for normalization.
 
     .. warning::
         This is an experimental API that is subject to change or deletion.
 
     Args:
         input (Tensor): input tensor of any shape.
-        p (float): the exponent value in the norm formulation. default: ``2``.
-        dim (int): the dimension to reduce. default: ``1``.
-        eps (float): small value to avoid division by zero. default: ``1e-12``.
+        p (float): the exponent value in the norm formulation. Default: ``2``.
+        dim (int): the dimension to reduce. Default: ``1``.
+        eps (float): small value to avoid division by zero. Default: ``1e-12``.
 
     Returns:
-        Tensor, shape and data type are the same as input.
+        Tensor, the shape and data type are the same as `input`.
 
     Supported Platforms:
         ``Ascend``
@@ -889,9 +887,9 @@ def upsample(input, size=None, scale_factor=None, mode="nearest", align_corners=
 
 def threshold(input, threshold, value, inplace=False):  # pylint: disable=W0621
     r"""
-    Compute the Threshold activation function element-wise.
+    Compute the threshold activation function element-wise.
 
-    The Threshold is defined as:
+    The threshold is defined as:
 
     .. math::
         y =
@@ -946,20 +944,17 @@ def adaptive_avg_pool3d(input, output_size):
             \qquad mean(x[D_{istart}:D_{iend}+1,H_{istart}:H_{iend}+1,W_{istart}:W_{iend}+1]) \\
             where, \\
             \qquad D_{istart}= \left\lceil \frac{od * D_{in}}{D_{out}} \right\rceil \\
-            \qquad D_{iend}=\left\lfloor \frac{(od+1)* D_{in}}{D_{out}} \right\rfloor \\
+            \qquad D_{iend}=\left\lfloor \frac{(od+1) * D_{in}}{D_{out}} \right\rfloor \\
             \qquad H_{istart}=\left\lceil \frac{oh * H_{in}}{H_{out}} \right\rceil \\
             \qquad H_{iend}=\left\lfloor \frac{(oh+1) * H_{in}}{H_{out}} \right\rfloor \\
             \qquad W_{istart}=\left\lceil \frac{ow * W_{in}}{W_{out}} \right\rceil \\
             \qquad W_{iend}=\left\lfloor \frac{(ow+1) * W_{in}}{W_{out}} \right\rfloor
         \end{array}
 
-    .. warning::
-        For Ascend, it is only supported on Atlas A2 Training Series Products.
-
     Args:
         input (Tensor): The input of adaptive_avg_pool3d, which is a 4D or 5D Tensor.
         output_size (Union[int, tuple]): The target output size. `output_size` can be a tuple :math:`(D, H, W)`,
-            or an int D for :math:`(D, D, D)`. :math:`D`, :math:`H` and :math:`W` can be int or None
+            or an int D for :math:`(D, D, D)`. :math:`D`, :math:`H` and :math:`W` can be int or ``None``
             which means the output size is the same as that of the input.
 
     Returns:
@@ -984,7 +979,7 @@ def adaptive_avg_pool3d(input, output_size):
         >>> output = mint.nn.functional.adaptive_avg_pool3d(input, output_size)
         >>> print(output.shape)
         (4, 3, 3, 3, 4)
-        >>> # case 2: output_size=4
+        >>> # case 2: output_size=5
         >>> output_size=5
         >>> input_val = np.random.randn(2, 3, 8, 6, 12)
         >>> input = Tensor(input_val, mindspore.float32)
@@ -1024,9 +1019,9 @@ def adaptive_max_pool1d(input, output_size, return_indices=False):
     Returns:
         Union(Tensor, tuple(Tensor, Tensor)).
 
-        - If `return_indices` is False, output is a Tensor, with shape :math:`(N, C, L_{out})`. It has the same data
-          type as `input`.
-        - If `return_indices` is True, output is a Tuple of 2 Tensors, representing the result and where the max
+        - If `return_indices` is ``False``, output is a Tensor, with shape :math:`(N, C, L_{out})`.
+          It has the same data type as `input`.
+        - If `return_indices` is ``True``, output is a Tuple of 2 Tensors, representing the result and where the max
           values are generated.
 
     Raises:
@@ -1078,7 +1073,6 @@ __all__ = [
 
     # 11
     'relu',
-
     'relu_',
 
     # 12
@@ -1291,9 +1285,7 @@ __all__ = [
     # 258
     'mse_loss',
     # 259
-
     'adaptive_avg_pool1d',
-
     'adaptive_avg_pool2d',
 
     # 350
@@ -1310,4 +1302,5 @@ __all__ = [
     'relu6',
     # 548
     'kl_div',
+    'cosine_embedding_loss',
 ]

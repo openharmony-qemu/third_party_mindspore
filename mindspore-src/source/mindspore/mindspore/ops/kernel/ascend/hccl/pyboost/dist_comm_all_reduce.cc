@@ -18,25 +18,32 @@
 
 #include <memory>
 #include <string>
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
 #include "kernel/ascend/hccl/hcom_util.h"
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
 void DistCommAllReduceAscendCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &input_tensor,
-                                      const StringImmPtr &op_type, const StringImmPtr &group) {
-  OpRunner::InferOpOutput(op, input_tensor, op_type, group);
+                                      const StringImmPtr &op_type, const StringImmPtr &group,
+                                      const BoolImmPtr &async_op) {
+  OpRunner::InferOpOutput(op, input_tensor, op_type, group, async_op);
 
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, input_tensor);
   op->set_outputs({input_tensor});
 
+  const bool is_async_op = GetValue<bool>(async_op);
+
   auto run_func = [op, input_tensor, op_type, group]() {
-    PyBoostUtils::MallocOpInputs(op->device_context(), input_tensor);
+    PyBoostUtils::MallocOpInputsWithStream(op->device_context(), kDefaultStreamIndex, input_tensor);
     auto [hccl_count, hccl_data_type] = HcomUtil::GetHcclCountAndTypeFromTensor(op->primitive(), input_tensor);
-    auto op_type_enum = HcomUtil::GetHcomReduceOpType(GetValue<std::string>(op_type));
+    auto op_type_str = GetValue<std::string>(op_type);
+    bool is_avg = (op_type_str == "avg");
+    auto real_op_type = is_avg ? "sum" : op_type_str;
+    auto op_type_enum = HcomUtil::GetHcomReduceOpType(real_op_type);
 
     const auto &op_name = op->primitive()->name();
     auto input_data_ptr = GetDevicePtrFromTensor(op_name, input_tensor);
@@ -51,10 +58,19 @@ void DistCommAllReduceAscendCustomize(const std::shared_ptr<OpRunner> &op, const
     auto post_func = [input_tensor, op](const DeviceEventPtr &event, size_t comm_stream_id) {
       runtime::DeviceAddressUtils::ProcessCrossStreamAddressWithEvent(op->primitive()->name(), op->device_context(),
                                                                       comm_stream_id, event, input_tensor);
+      auto comm_handle = op->comm_handle();
+      comm_handle->UpdateMemoryStreamId(input_tensor);
     };
-    CommonCommAscendFunc(op, input_tensor, group, launch_func, post_func);
+    CommonCommAscendFunc(op, input_tensor, group, launch_func, post_func, -1, is_avg ? input_tensor : nullptr);
   };
   CommonCommRunTask(run_func);
+
+  if (!is_async_op) {
+    // Sync mode: queue a stream-wait task that runs after run_func completes,
+    // so subsequent ops on the op stream serialize after this collective.
+    // Called from the dispatch thread (not the executor worker), so the push is safe.
+    op->comm_handle()->Wait();
+  }
 }
 
 }  // namespace pyboost

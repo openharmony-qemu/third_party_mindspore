@@ -33,6 +33,9 @@ def piecewise_constant_lr(milestone, learning_rates):
     .. math::
         y[i] = x_t,\ for\ i \in [M_{t-1}, M_t)
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         milestone (Union[list[int], tuple[int]]): A list of milestone. When the specified step is reached, use the
             corresponding `learning_rates`. This list is a monotone increasing list.
@@ -97,7 +100,7 @@ def _check_inputs(learning_rate, decay_rate, total_step, step_per_epoch, decay_e
 
 def exponential_decay_lr(learning_rate, decay_rate, total_step, step_per_epoch, decay_epoch, is_stair=False):
     r"""
-    Calculates learning rate base on exponential decay function. The learning rate for each step will
+    Calculates learning rate based on exponential decay function. The learning rate for each step will
     be stored in a list.
 
     For the i-th step, the formula of computing decayed_learning_rate[i] is:
@@ -107,13 +110,16 @@ def exponential_decay_lr(learning_rate, decay_rate, total_step, step_per_epoch, 
 
     Where :math:`current\_epoch=floor(\frac{i}{step\_per\_epoch})`.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         learning_rate (float): The initial value of learning rate.
         decay_rate (float): The decay rate.
         total_step (int): The total number of steps.
-        step_per_epoch (int): The number of steps in per epoch.
+        step_per_epoch (int): The number of steps per epoch.
         decay_epoch (int): Number of epochs to decay over.
-        is_stair (bool): If true, learning rate is decayed once every `decay_epoch` times. Default: ``False`` .
+        is_stair (bool): If true, learning rate decays once every `decay_epoch` times. Default: ``False`` .
 
     Returns:
         list[float]. The size of list is `total_step`.
@@ -162,6 +168,9 @@ def natural_exp_decay_lr(learning_rate, decay_rate, total_step, step_per_epoch, 
 
     Where :math:`current\_epoch=floor(\frac{i}{step\_per\_epoch})`.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         learning_rate (float): The initial value of learning rate.
         decay_rate (float): The decay rate.
@@ -208,7 +217,7 @@ def natural_exp_decay_lr(learning_rate, decay_rate, total_step, step_per_epoch, 
 
 def inverse_decay_lr(learning_rate, decay_rate, total_step, step_per_epoch, decay_epoch, is_stair=False):
     r"""
-    Calculates learning rate base on inverse-time decay function. The learning rate for each step
+    Calculates learning rate based on inverse-time decay function. The learning rate for each step
     will be stored in a list.
 
     For the i-th step, the formula of computing decayed_learning_rate[i] is:
@@ -218,14 +227,17 @@ def inverse_decay_lr(learning_rate, decay_rate, total_step, step_per_epoch, deca
 
     Where :math:`current\_epoch=floor(\frac{i}{step\_per\_epoch})`.
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         learning_rate (float): The initial value of learning rate.
         decay_rate (float): The decay rate.
         total_step (int): The total number of steps.
-        step_per_epoch (int): The number of steps in per epoch.
+        step_per_epoch (int): The number of steps per epoch.
         decay_epoch (int): Number of epochs to decay over.
-        is_stair (bool): If true, learning rate is decayed once every `decay_epoch` times. If False, the learning rate
-            decays for every epoch. Default: ``False`` .
+        is_stair (bool): If true, learning rate decays once every `decay_epoch` times. If False, the learning rate
+            decays every epoch. Default: ``False`` .
 
     Returns:
         list[float]. The size of list is `total_step`.
@@ -273,6 +285,9 @@ def cosine_decay_lr(min_lr, max_lr, total_step, step_per_epoch, decay_epoch):
         (1 + cos(\frac{current\_epoch}{decay\_epoch}\pi))
 
     Where :math:`current\_epoch=floor(\frac{i}{step\_per\_epoch})`.
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         min_lr (float): The minimum value of learning rate.
@@ -349,10 +364,13 @@ def polynomial_decay_lr(learning_rate, end_learning_rate, total_step, step_per_e
     .. math::
         tmp\_decay\_epoch = decay\_epoch
 
-    If `update_decay_epoch` is true, update the value of :math:`tmp\_decay\_epoch` every epoch. The formula is:
+    If `update_decay_epoch` is ``True``, update the value of :math:`tmp\_decay\_epoch` every epoch. The formula is:
 
     .. math::
         tmp\_decay\_epoch = decay\_epoch * ceil(current\_epoch / decay\_epoch)
+
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
 
     Args:
         learning_rate (float): The initial value of learning rate.
@@ -361,14 +379,14 @@ def polynomial_decay_lr(learning_rate, end_learning_rate, total_step, step_per_e
         step_per_epoch (int): The number of steps in per epoch.
         decay_epoch (int): Number of epochs to decay over.
         power (float): The power of polynomial. It must be greater than 0.
-        update_decay_epoch (bool): If ``true``, update `decay_epoch`. Default: ``False`` .
+        update_decay_epoch (bool): If ``True``, update `decay_epoch`. Default: ``False`` .
 
     Returns:
         list[float]. The size of list is `total_step`.
 
     Raises:
-        TypeError: If `learning_rate` or `end_learning_rate` or `power` is not a float.
-        TypeError: If `total_step` or `step_per_epoch` or `decay_epoch` is not an int.
+        TypeError: If `learning_rate`, `end_learning_rate` or `power` is not a float.
+        TypeError: If `total_step`, `step_per_epoch` or `decay_epoch` is not an int.
         TypeError: If `update_decay_epoch` is not a bool.
         ValueError: If `learning_rate` or `power` is not greater than 0.
 
@@ -426,18 +444,21 @@ def warmup_lr(learning_rate, total_step, step_per_epoch, warmup_epoch):
 
     Where :math:`tmp\_epoch= \min(current\_epoch, warmup\_epoch),\ current\_epoch=floor(\frac{i}{step\_per\_epoch})`
 
+    .. warning::
+        This interface is deprecated and will be removed after version 2.9.0.
+
     Args:
         learning_rate (float): The initial value of learning rate.
         total_step (int): The total number of steps.
         step_per_epoch (int): The number of steps in per epoch.
-        warmup_epoch (int): A value that determines the epochs of the learning rate is warmed up.
+        warmup_epoch (int): The number of epochs for warming up the learning rate.
 
     Returns:
         list[float]. The size of list is `total_step`.
 
     Raises:
         TypeError: If `learning_rate` is not a float.
-        TypeError: If `total_step` or `step_per_epoch` or `decay_epoch` is not an int.
+        TypeError: If `total_step`, `step_per_epoch` or `warmup_epoch` is not an int.
         ValueError: If `learning_rate` is less than 0.
 
     Supported Platforms:

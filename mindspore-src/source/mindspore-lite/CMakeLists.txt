@@ -49,18 +49,13 @@ option(MSLITE_ENABLE_CONVERTER "enable converter" on)
 option(MSLITE_ENABLE_TOOLS "enable tools" on)
 set(MSLITE_MICRO_PLATFORM "auto" CACHE STRING "Platform of micro static library micro static, \
     currently supported : cortex-m7/cortex-m4/cortex-m33/auto")
-option(MSLITE_ENABLE_MODEL_ENCRYPTION "enable model encryption" off)
 option(MSLITE_ENABLE_CONVERT_PYTORCH_MODEL "enable to convert pytorch model" off)
-option(MSLITE_ENABLE_MODEL_OBF "enable model obfuscation" off)
 option(MSLITE_ENABLE_FAST_HASH_TABLE "enable fast hash table" ON)
 option(MSLITE_ENABLE_CROPPER "enable cropper tool" OFF)
 
 # pre/post process
 option(MSLITE_ENABLE_OPENCV "enable opencv" on)
-if(NOT((MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)))
-    set(MSLITE_MINDDATA_IMPLEMENT "full" CACHE STRING "minddata mode, \
-    currently supported : off/full/wrapper/lite/lite_cv")
-endif()
+
 # tests
 option(MSLITE_ENABLE_TESTCASES "enable testcase" off)
 option(MSLITE_ENABLE_COVERAGE "enable code coverage" off)
@@ -75,11 +70,12 @@ option(MSLITE_ENABLE_W_NO_ERROR "enable W_NO_ERROR" off)
 
 # backends
 set(MSLITE_GPU_BACKEND "" CACHE STRING "enable gpu backend, \
-    opencl only support arm64 and x86_64 , tensorrt only support x86_64, opencl/cuda/tensorrt/off")
+    opencl only support arm64 and x86_64 , opencl/off")
 option(MSLITE_ENABLE_COREML "enable coreML, only apple ios devices support" off)
 option(MSLITE_ENABLE_NPU "enable npu, only arm64 or arm32 support" off)
 
 # runtime
+option(MSLITE_TARGET_RISCV "target riscv32" off)
 option(MSLITE_ENABLE_TRAIN "enable train" on)
 option(MSLITE_ENABLE_WEIGHT_DECODE "enable weight decode" on)
 
@@ -120,6 +116,14 @@ if(DEFINED ENV{MSLITE_ENABLE_CLOUD_FUSION_INFERENCE})
     set(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE $ENV{MSLITE_ENABLE_CLOUD_FUSION_INFERENCE})
 endif()
 
+if(DEFINED ENV{MSLITE_TARGET_RISCV})
+    set(MSLITE_TARGET_RISCV $ENV{MSLITE_TARGET_RISCV})
+endif()
+
+if(MSLITE_TARGET_RISCV)
+    add_definitions(-DMSLITE_TARGET_RISCV)
+endif()
+
 if(DEFINED ENV{MSLITE_ENABLE_CLOUD_INFERENCE})
     set(MSLITE_ENABLE_CLOUD_INFERENCE $ENV{MSLITE_ENABLE_CLOUD_INFERENCE})
 endif()
@@ -138,6 +142,9 @@ if(DEFINED ENV{MSLITE_ENABLE_COREML})
 endif()
 if(DEFINED ENV{MSLITE_ENABLE_TRAIN})
     set(MSLITE_ENABLE_TRAIN $ENV{MSLITE_ENABLE_TRAIN})
+endif()
+if(DEFINED ENV{MSLITE_GPU_BACKEND})
+    set(MSLITE_GPU_BACKEND $ENV{MSLITE_GPU_BACKEND})
 endif()
 
 if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
@@ -236,10 +243,7 @@ endif()
 if(DEFINED ENV{MSLITE_ENABLE_OPENCV})
     set(MSLITE_ENABLE_OPENCV $ENV{MSLITE_ENABLE_OPENCV})
 endif()
-if(DEFINED ENV{MSLITE_MINDDATA_IMPLEMENT} AND
-NOT(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    set(MSLITE_MINDDATA_IMPLEMENT $ENV{MSLITE_MINDDATA_IMPLEMENT})
-endif()
+
 if(DEFINED ENV{MSLITE_TARGET_SITEAI})
     set(MSLITE_TARGET_SITEAI $ENV{MSLITE_TARGET_SITEAI})
 endif()
@@ -249,17 +253,6 @@ endif()
 
 if(MSLITE_TARGET_SITEAI)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/providers/siteai)
-endif()
-
-if(DEFINED ENV{MSLITE_ENABLE_MODEL_ENCRYPTION})
-    if((${CMAKE_SYSTEM_NAME} MATCHES "Linux") OR (
-        (PLATFORM_ARM64 OR PLATFORM_ARM32) AND (ANDROID_NDK_TOOLCHAIN_INCLUDED OR TARGET_AOS_ARM)))
-        set(MSLITE_ENABLE_MODEL_ENCRYPTION $ENV{MSLITE_ENABLE_MODEL_ENCRYPTION})
-    elseif(MSLITE_ENABLE_ACL)
-        set(MSLITE_ENABLE_MODEL_ENCRYPTION $ENV{MSLITE_ENABLE_MODEL_ENCRYPTION})
-    else()
-        set(MSLITE_ENABLE_MODEL_ENCRYPTION OFF)
-    endif()
 endif()
 
 if(DEFINED ENV{MSLITE_ENABLE_MODEL_PRE_INFERENCE})
@@ -302,8 +295,9 @@ if(DEFINED ENV{ENABLE_FAST_HASH_TABLE})
     add_compile_definitions(ENABLE_FAST_HASH_TABLE)
 endif()
 
-if(DEFINED ENV{MSLITE_ENABLE_MODEL_OBF})
-    set(MSLITE_ENABLE_MODEL_OBF $ENV{MSLITE_ENABLE_MODEL_OBF})
+
+if(DEFINED ENV{MSLITE_ENABLE_CROPPER})
+    set(MSLITE_ENABLE_CROPPER $ENV{MSLITE_ENABLE_CROPPER})
 endif()
 
 if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
@@ -349,8 +343,27 @@ elseif(TOOLCHAIN_NAME STREQUAL "ohos")
     set(TARGET_OHOS on)
     add_compile_definitions(MS_COMPILE_OHOS)
     add_compile_definitions(MS_COMPILE_WITH_OHOS_NDK)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-unused-command-line-argument -Wno-c++17-extensions -Wno-deprecated-builtins")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-command-line-argument -Wno-c++17-extensions -Wno-deprecated-builtins")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-unused-command-line-argument -Wno-c++17-extensions")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-command-line-argument -Wno-c++17-extensions")
+elseif(TOOLCHAIN_NAME STREQUAL "cortex-a15")
+    if((${MSLITE_REGISTRY_DEVICE} STREQUAL "ft78"))
+        set(TARGET_FT78 on)
+        add_compile_definitions(SUPPORT_FT78)
+    elseif((${MSLITE_REGISTRY_DEVICE} STREQUAL "ft04"))
+        set(TARGET_FT04 on)
+        add_compile_definitions(SUPPORT_FT04)
+    endif()
+    set(MSLITE_ENABLE_DSP ON)
+    add_compile_definitions(ENABLE_DSP)
+endif()
+
+if(TARGET_OHOS)
+    if((NOT MSLITE_GPU_BACKEND STREQUAL "off") AND (NOT MSLITE_GPU_BACKEND STREQUAL "OFF"))
+        message(FATAL_ERROR "MSLite on ohos-aarch64 not support gpu backend, please reconfigure your build options!")
+    endif()
+    if((NOT MSLITE_ENABLE_NPU STREQUAL "off") AND (NOT MSLITE_ENABLE_NPU STREQUAL "OFF"))
+        message(FATAL_ERROR "MSLite on ohos-aarch64 not support npu backend, please reconfigure your build options!")
+    endif()
 endif()
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 7.3.0
@@ -381,7 +394,7 @@ else()
     if(MSLITE_GPU_BACKEND STREQUAL "")
         set(MSLITE_GPU_BACKEND "off")
     endif()
-    if((NOT MSLITE_GPU_BACKEND STREQUAL "tensorrt") AND (NOT MSLITE_GPU_BACKEND STREQUAL "off") AND
+    if((NOT MSLITE_GPU_BACKEND STREQUAL "off") AND
     (NOT MSLITE_GPU_BACKEND STREQUAL "cuda") AND (NOT MSLITE_GPU_BACKEND STREQUAL "opencl"))
         message("invalid MSLITE_GPU_BACKEND value ${MSLITE_GPU_BACKEND} for x86_64, MSLITE_GPU_BACKEND is set to off.")
         set(MSLITE_GPU_BACKEND "off")
@@ -529,9 +542,6 @@ if(TARGET_AOS_ARM)
         add_compile_definitions(USE_AOS_GCC_TOOLCHAIN)
     endif()
     add_compile_definitions(ENABLE_AOS_ARM)
-    if(MSLITE_ENABLE_MODEL_ENCRYPTION)
-        add_compile_definitions(ENABLE_OPENSSL)
-    endif()
 endif()
 
 if(MSLITE_ENABLE_W_NO_ERROR)
@@ -566,12 +576,10 @@ message(STATUS "\tMSLITE_ENABLE_AUTO_PARALLEL                = \t${MSLITE_ENABLE
 message(STATUS "\tMSLITE_ENABLE_WEIGHT_DECODE                = \t${MSLITE_ENABLE_WEIGHT_DECODE}")
 message(STATUS "\tMSLITE_ENABLE_CUSTOM_KERNEL                = \t${MSLITE_ENABLE_CUSTOM_KERNEL}")
 message(STATUS "\tMSLITE_ENABLE_MINDRT                       = \t${MSLITE_ENABLE_MINDRT}")
-message(STATUS "\tMSLITE_MINDDATA_IMPLEMENT                  = \t${MSLITE_MINDDATA_IMPLEMENT}")
 message(STATUS "\tMSLITE_ENABLE_DELEGATE                     = \t${MSLITE_ENABLE_DELEGATE}")
 message(STATUS "\tMSLITE_ENABLE_ACL                          = \t${MSLITE_ENABLE_ACL}")
 message(STATUS "\tMSLITE_ENABLE_FP16                         = \t${MSLITE_ENABLE_FP16}")
 message(STATUS "\tMSLITE_ENABLE_INT8                         = \t${MSLITE_ENABLE_INT8}")
-message(STATUS "\tMSLITE_ENABLE_MODEL_ENCRYPTION             = \t${MSLITE_ENABLE_MODEL_ENCRYPTION}")
 message(STATUS "\tMSLITE_ENABLE_SPARSE_COMPUTE               = \t${MSLITE_ENABLE_SPARSE_COMPUTE}")
 message(STATUS "\tMSLITE_ENABLE_RUNTIME_CONVERT              = \t${MSLITE_ENABLE_RUNTIME_CONVERT}")
 message(STATUS "\tMSLITE_ENABLE_RUNTIME_GLOG                 = \t${MSLITE_ENABLE_RUNTIME_GLOG}")
@@ -583,7 +591,6 @@ message(STATUS "\tMSLITE_ENABLE_KERNEL_EXECUTOR              = \t${MSLITE_ENABLE
 message(STATUS "\tMSLITE_ENABLE_CLOUD_FUSION_INFERENCE       = \t${MSLITE_ENABLE_CLOUD_FUSION_INFERENCE}")
 message(STATUS "\tMSLITE_ENABLE_CLOUD_INFERENCE              = \t${MSLITE_ENABLE_CLOUD_INFERENCE}")
 message(STATUS "\tMSLITE_ENABLE_CAPTURE_SIGNALS              = \t${MSLITE_ENABLE_CAPTURE_SIGNALS}")
-message(STATUS "\tMSLITE_ENABLE_MODEL_OBF                    = \t${MSLITE_ENABLE_MODEL_OBF}")
 message(STATUS "\tMSLITE_ENABLE_MODEL_PRE_INFERENCE          = \t${MSLITE_ENABLE_MODEL_PRE_INFERENCE}")
 message(STATUS "\tMSLITE_ENABLE_PACKAGE_WHEEL                = \t${MSLITE_ENABLE_PACKAGE_WHEEL}")
 message(STATUS "\tMSLITE_ENABLE_NNRT                         = \t${MSLITE_ENABLE_NNRT}")
@@ -591,6 +598,8 @@ message(STATUS "\tMSLITE_ENABLE_OPENCV                       = \t${MSLITE_ENABLE
 message(STATUS "\tMSLITE_TARGET_SITEAI                       = \t${MSLITE_TARGET_SITEAI}")
 message(STATUS "\tMSLITE_ENABLE_W_NO_ERROR                   = \t${MSLITE_ENABLE_W_NO_ERROR}")
 message(STATUS "\tMSLITE_ENABLE_FAST_HASH_TABLE              = \t${MSLITE_ENABLE_FAST_HASH_TABLE}")
+message(STATUS "\tMSLITE_TARGET_RISCV                        = \t${MSLITE_TARGET_RISCV}")
+message(STATUS "\tMSLITE_ENABLE_CROPPER                      = \t${MSLITE_ENABLE_CROPPER}")
 
 if(NOT MSLITE_TARGET_SITEAI)
     if((MSLITE_ENABLE_CONVERTER OR MSLITE_ENABLE_TESTCASES) AND (
@@ -617,14 +626,61 @@ else()
     endif()
 endif()
 
-if(((MSLITE_GPU_BACKEND STREQUAL tensorrt) OR MSLITE_ENABLE_NPU OR MSLITE_ENABLE_COREML) AND (
+if((MSLITE_ENABLE_NPU OR MSLITE_ENABLE_COREML) AND (
         NOT MSLITE_ENABLE_DELEGATE))
     message(FATAL_ERROR "If MSLITE_ENABLE_DELEGATE use is configured as off, MSLITE_ENABLE_NPU and MSLITE_ENABLE_COREML
-    must also be configured as off and MSLITE_GPU_BACKEND can not be configured as tensorrt.")
+    must also be configured as off.")
 endif()
 
 if(MSLITE_ENABLE_HIGH_PERFORMANCE)
     add_compile_definitions(ENABLE_HIGH_PERFORMANCE)
+endif()
+
+if(MSLITE_TARGET_RISCV)
+    include(ExternalProject)
+    set(RISCV_PREFIX "${CMAKE_BINARY_DIR}/riscv")
+    set(RISCV_BINARY_DIR "${RISCV_PREFIX}/build")
+    ExternalProject_Add(nnacl_riscv
+            SOURCE_DIR "${TOP_DIR}/mindspore-lite/src/litert/kernel/cpu/nnacl_c"
+            PREFIX ${RISCV_PREFIX}
+            BINARY_DIR  "${RISCV_BINARY_DIR}/nnacl"
+            BUILD_BYPRODUCTS "${RISCV_BINARY_DIR}/nnacl/libnnacl.a"
+            CMAKE_ARGS
+            -DRISCV32=ON
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_TOOLCHAIN_FILE=${CMAKE_SOURCE_DIR}/cmake/riscv.toolchain.cmake
+            BUILD_COMMAND ${CMAKE_MAKE_PROGRAM}
+            INSTALL_COMMAND ""
+            STEP_TARGETS build
+            LOG_BUILD 1
+    )
+    ExternalProject_Add(wrapper_riscv
+            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/converter/micro/coder/wrapper"
+            PREFIX ${RISCV_PREFIX}
+            BINARY_DIR  "${RISCV_BINARY_DIR}/wrapper"
+            BUILD_BYPRODUCTS "${RISCV_BINARY_DIR}/nnacl/libwrapper.a"
+            CMAKE_ARGS
+            -DRISCV32=ON
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            -DCMAKE_BUILD_TYPE=Release
+            -DTOP_DIR=${TOP_DIR}
+            -DCMAKE_TOOLCHAIN_FILE=${CMAKE_SOURCE_DIR}/cmake/riscv.toolchain.cmake
+            -DCMAKE_INSTALL_PREFIX=${RISCV_INSTALL_DIR}
+            BUILD_COMMAND ${CMAKE_MAKE_PROGRAM}
+            INSTALL_COMMAND ""
+            STEP_TARGETS build
+            LOG_BUILD 1
+    )
+
+    add_custom_target(ensure_riscv_libs
+            DEPENDS
+            nnacl_riscv-build
+            wrapper_riscv-build
+            COMMENT "Ensuring RISC-V libraries are built"
+    )
+
+    add_dependencies(ensure_riscv_libs nnacl_riscv wrapper_riscv)
 endif()
 
 if(ENABLE_ASAN)
@@ -640,6 +696,14 @@ if(MSLITE_ENABLE_COVERAGE)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g --coverage -fprofile-arcs -ftest-coverage -lgcov")
 endif()
 
+#
+if("${EXAMPLE_TARGET}" STREQUAL "Ascend" OR MSLITE_ENABLE_ACL)
+    set(ENABLE_ACL ON)
+    include(${TOP_DIR}/mindspore/cmake/ascend_variables.cmake)
+    include(${TOP_DIR}/mindspore/cmake/metadef_variables.cmake)
+    unset(ENABLE_ACL)
+endif()
+
 if(MSLITE_ENABLE_ACL)
     add_definitions(-D ENABLE_LITE_ACL)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wl,--allow-shlib-undefined")
@@ -647,23 +711,17 @@ if(MSLITE_ENABLE_ACL)
     if(MSLITE_ENABLE_ACL_QUANT_PARAM)
         add_definitions(-D ENABLE_ACL_QUANT_PARAM)
     endif()
-    if(DEFINED ENV{ASCEND_CUSTOM_PATH})
-        set(ASCEND_PATH $ENV{ASCEND_CUSTOM_PATH})
-    else()
-        set(ASCEND_PATH /usr/local/Ascend)
-    endif()
+
     if("${MSLITE_REGISTRY_DEVICE}" STREQUAL "SD3403")
+        # only support < cann 8.5
         if(PLATFORM_ARM64)
-            set(ASCEND_CANN_RUNTIME_PATH ${ASCEND_PATH}/ascend-toolkit/latest/arm64-lmixlinux200/lib64)
+            set(ASCEND_CANN_RUNTIME_PATH ${ASCEND_PATH}/arm64-lmixlinux200/lib64)
         elseif(PLATFORM_ARM32 OR WIN32)
             message(FATAL_ERROR "SD3403 compilation only supports x86 and arm64 platform")
         else()
             add_compile_definitions(SUPPORT_SD3403_DAVINCI)
-            set(ASCEND_CANN_RUNTIME_PATH ${ASCEND_PATH}/ascend-toolkit/latest/x86_64-linux/lib64)
+            set(ASCEND_CANN_RUNTIME_PATH ${ASCEND_PATH}/x86_64-linux/lib64)
         endif()
-    else()
-        set(ASCEND_CANN_RUNTIME_PATH ${ASCEND_PATH}/latest/lib64)
-        set(ASCEND_TOOLKIT_RUNTIME_PATH ${ASCEND_PATH}/ascend-toolkit/latest/lib64)
     endif()
 endif()
 
@@ -698,7 +756,7 @@ if(PLATFORM_ARM64)
     endif()
 elseif(PLATFORM_ARM32)
     set(RUNTIME_COMPONENT_NAME "android-aarch32")
-    if(TARGET_HIMIX200)
+    if(TARGET_HIMIX200 OR TARGET_FT04 OR TARGET_FT78)
         set(RUNTIME_COMPONENT_NAME "linux-aarch32")
     elseif(TARGET_OHOS_LITE)
         set(RUNTIME_COMPONENT_NAME "ohos-aarch32")
@@ -748,6 +806,7 @@ find_required_package(Patch)
 
 include_directories(${TOP_DIR})
 include_directories(${TOP_DIR}/mindspore)
+include_directories(${TOP_DIR}/mindspore/mindspore/ops/include)
 include_directories(${CORE_INC_DIR})
 include_directories(${CCSRC_DIR})
 include_directories(${CCSRC_DIR}/include)
@@ -759,13 +818,9 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src/litert/kernel/cpu)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src/)
 include_directories(${TOP_DIR}/third_party)
 include_directories(${CMAKE_BINARY_DIR})
-if(NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    include_directories(${CMAKE_CURRENT_SOURCE_DIR}/minddata/dataset)
-endif()
 include(${TOP_DIR}/cmake/utils.cmake)
 include(${TOP_DIR}/cmake/dependency_utils.cmake)
 include(${TOP_DIR}/cmake/external_libs/securec.cmake)
-include(${TOP_DIR}/cmake/metadef_variables.cmake)
 
 find_and_use_mold()
 
@@ -778,7 +833,7 @@ endif()
 if(MSLITE_ENABLE_FAST_HASH_TABLE AND (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
     set(ENABLE_FAST_HASH_TABLE ON)
     add_definitions(-DENABLE_FAST_HASH_TABLE)
-    include(${TOP_DIR}/cmake/external_libs/robin.cmake)
+    include(${TOP_DIR}/mindspore/cmake/external_libs/robin.cmake)
 endif()
 
 if(MSLITE_ENABLE_COREML)
@@ -793,12 +848,8 @@ if(MSLITE_ENABLE_COREML)
     include(${TOP_DIR}/cmake/external_libs/protobuf_arm.cmake)
 endif()
 
-if(MSLITE_ENABLE_CONVERTER OR MSLITE_ENABLE_TOOLS OR MSLITE_ENABLE_KERNEL_EXECUTOR)
-    set(MSLITE_DEPS_JSON on)
-endif()
-
-if(MSLITE_MINDDATA_IMPLEMENT STREQUAL "full" OR MSLITE_MINDDATA_IMPLEMENT STREQUAL "wrapper"
-    AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
+if(MSLITE_ENABLE_CONVERTER OR MSLITE_ENABLE_TOOLS OR MSLITE_ENABLE_KERNEL_EXECUTOR
+    OR(NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)))
     set(MSLITE_DEPS_JSON on)
 endif()
 
@@ -850,35 +901,6 @@ if(MSLITE_GPU_BACKEND STREQUAL cuda)
     endif()
 endif()
 
-if(MSLITE_GPU_BACKEND STREQUAL tensorrt)
-    add_compile_definitions(SUPPORT_GPU)
-    set(SUPPORT_TENSORRT on)
-    if(DEFINED ENV{TENSORRT_PATH})
-        message("TENSORRT_PATH = $ENV{TENSORRT_PATH}")
-    else()
-        message(FATAL_ERROR "please set TENSORRT_PATH, example: export TENSORRT_PATH=/root/usr/TensorRT-6.0.1.5/")
-    endif()
-    if(DEFINED ENV{CUDA_HOME})
-        message("CUDA_HOME = $ENV{CUDA_HOME}")
-    else()
-        message(FATAL_ERROR "please set CUDA_HOME, example: export CUDA_HOME=/usr/local/cuda-10.1/")
-    endif()
-    find_package(CUDAToolkit)
-    if(NOT CUDAToolkit_FOUND)
-        message(FATAL_ERROR "Required package CUDAToolkit not found, "
-                "please install the package and try building MindSpore again.")
-    endif()
-    if((${CMAKE_SYSTEM_NAME} MATCHES "Linux") AND (${CUDAToolkit_VERSION} VERSION_GREATER "10.1.168"))
-        set(ENABLE_GLIBCXX OFF)
-    else()
-        message(WARNING "Current CUDAToolkit version (${CUDAToolkit_VERSION}) is less than 10.1.168, "
-                "might have unfixed issues with std string, set ENABLE_GLIBCXX = ON automatically to prevent errors. "
-                "However, import mindspore and import mindspore_lite in Python API at the same time cannot be used, "
-                "if you need to import them at the same time, the version higher than 10.1.168 is recommended.")
-        set(ENABLE_GLIBCXX ON)
-    endif()
-endif()
-
 if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     if(NOT ENABLE_GLIBCXX)
         add_compile_definitions(_GLIBCXX_USE_CXX11_ABI=0)
@@ -895,16 +917,6 @@ endif()
 
 include_directories(${CORE_DIR}/mindrt)
 include_directories(${CORE_DIR}/mindrt/include)
-if(MSLITE_ENABLE_MODEL_OBF)
-    if(PLATFORM_ARM32)
-        set(OBF_LIB_DIR ${TOP_DIR}/mindspore-lite/tools/obfuscator/lib/android-aarch32)
-    elseif(PLATFORM_ARM64)
-        set(OBF_LIB_DIR ${TOP_DIR}/mindspore-lite/tools/obfuscator/lib/android-aarch64)
-    else()
-        set(OBF_LIB_DIR ${TOP_DIR}/mindspore-lite/tools/obfuscator/lib/linux-x64)
-    endif()
-    set(OBF_LIBS libmsdeobfuscator-lite.so)
-endif()
 
 if((MSLITE_ENABLE_CONVERTER OR MSLITE_ENABLE_RUNTIME_GLOG))
     set(MSLITE_DEPS_GLOG on)
@@ -918,6 +930,8 @@ if(NOT APPLE)
     if(PLATFORM_X86_64 OR MACHINE_LINUX_ARM64)
         if(NOT MSLITE_TARGET_SITEAI)
             set(MSLITE_DEPS_PYBIND11 on)
+        else()
+            set(MSLITE_DEPS_PYBIND11 off)
         endif()
     endif()
 endif()
@@ -933,25 +947,8 @@ endif()
 if(MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE)
     if(NOT MSLITE_TARGET_SITEAI)
         set(MSLITE_DEPS_PYBIND11 on)
-    endif()
-endif()
-
-# In core/CMakelists, core link mindspore::crypto, and crypto need the OPENSSL lib,
-# So before enter into core/CMakelists, you need to set MSLITE_DEPS_OPENSSL on to contain the OPENSSL lib,
-# Such as when MSLITE_ENABLE_CONVERTER is on or MSLITE_ENABLE_KERNEL_EXECUTOR is on.
-if((${CMAKE_SYSTEM_NAME} MATCHES "Linux" OR APPLE) AND (
-    MSLITE_ENABLE_CONVERTER OR (MSLITE_ENABLE_KERNEL_EXECUTOR AND NOT TARGET_AOS_ARM)))
-    if(NOT MSLITE_TARGET_SITEAI)
-        set(MSLITE_DEPS_OPENSSL on)
-    endif()
-endif()
-
-if(MSLITE_ENABLE_MODEL_ENCRYPTION AND NOT TARGET_AOS_ARM)
-    if(NOT MSLITE_TARGET_SITEAI)
-        set(MSLITE_DEPS_OPENSSL on)
-    endif()
-    if(MSLITE_DEPS_OPENSSL)
-        add_compile_definitions(ENABLE_OPENSSL)
+    else()
+        set(MSLITE_DEPS_PYBIND11 off)
     endif()
 endif()
 
@@ -981,11 +978,6 @@ if(MSLITE_ENABLE_CONVERTER)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/converter)
 endif()
 
-if(NOT WIN32 AND NOT APPLE)
-    if(MSLITE_ENABLE_MODEL_OBF)
-        add_compile_definitions(ENABLE_MODEL_OBF)
-    endif()
-endif()
 
 if(MSLITE_ENABLE_FP16)
     add_compile_definitions(ENABLE_FP16)
@@ -999,7 +991,9 @@ if(MSLITE_ENABLE_MINDRT)
 endif()
 
 if(PLATFORM_ARM32)
-    add_definitions(-mfloat-abi=softfp -mfpu=neon)
+    if(NOT TARGET_FT04 AND NOT TARGET_FT78)
+        add_definitions(-mfloat-abi=softfp -mfpu=neon)
+    endif()
     add_compile_definitions(ENABLE_ARM32)
     add_compile_definitions(ENABLE_ARM)
 endif()
@@ -1028,13 +1022,6 @@ if(NOT PLATFORM_ARM)
     endif()
 endif()
 
-if(MSLITE_MINDDATA_IMPLEMENT STREQUAL "lite" OR MSLITE_MINDDATA_IMPLEMENT STREQUAL "full"
-    OR MSLITE_MINDDATA_IMPLEMENT STREQUAL "wrapper" OR MSLITE_MINDDATA_IMPLEMENT STREQUAL "lite_cv"
-    AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-    add_compile_definitions(ENABLE_ANDROID)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/minddata)
-endif()
-
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/src/common/ops)
 if(ANDROID_NDK_TOOLCHAIN_INCLUDED OR TARGET_OHOS_LITE OR TARGET_HIMIX OR TARGET_OHOS)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/converter/micro/coder)
@@ -1053,8 +1040,10 @@ if(MSLITE_ENABLE_TOOLS)
     if(SUPPORT_TRAIN)
         add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/benchmark_train)
     endif()
-    if(MSLITE_ENABLE_CROPPER AND NOT PLATFORM_ARM AND NOT WIN32 AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
-        add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/cropper)
+    if(NOT PLATFORM_ARM AND NOT WIN32 AND NOT (MSLITE_ENABLE_CLOUD_FUSION_INFERENCE OR MSLITE_ENABLE_CLOUD_INFERENCE))
+        if(MSLITE_ENABLE_CROPPER)
+            add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/cropper)
+        endif()
         add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/schema_gen)
         add_dependencies(fbs_src gen_ops)
         add_dependencies(fbs_inner_src gen_ops)

@@ -16,13 +16,13 @@
 
 #include "kernel/ascend/aclnn/pyboost_impl/customize/any.h"
 #include <optional>
-#include "mindspore/ccsrc/pyboost/customize/any.h"
+#include "include/pynative/utils/pyboost/customize/any.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
-tensor::TensorPtr AnyAscendCustomize(const std::shared_ptr<OpRunner> &op, const TensorPtr &input_tensor) {
-  return AnyCustomize(op, input_tensor, std::nullopt, std::nullopt);
+tensor::TensorPtr AnyAscendCustomize(const TensorPtr &input_tensor) {
+  return AnyCustomize(input_tensor, std::nullopt, std::nullopt);
 }
 }  // namespace pyboost
 }  // namespace kernel

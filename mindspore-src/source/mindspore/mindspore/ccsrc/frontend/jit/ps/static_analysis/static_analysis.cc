@@ -1,7 +1,7 @@
 /**
  * This is the C++ adaptation and derivative work of Myia (https://github.com/mila-iqia/myia/).
  *
- * Copyright 2019-2025 Huawei Technologies Co., Ltd
+ * Copyright 2019-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@
 #include "frontend/jit/ps/static_analysis/static_analysis.h"
 
 #include <algorithm>
+#include <regex>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -26,10 +27,10 @@
 #include <utility>
 #include <atomic>
 
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/math_ops.h"
+#include "primitive/structure_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/framework_ops.h"
+#include "primitive/math_ops.h"
 #include "abstract/abstract_value.h"
 #include "frontend/jit/ps/fallback.h"
 #include "frontend/jit/ps/action.h"
@@ -41,24 +42,31 @@
 #include "ir/func_graph_cloner.h"
 #include "ir/dtype/tensor_type.h"
 #include "frontend/jit/ps/static_analysis/evaluator.h"
+#include "frontend/jit/ps/static_analysis/parameter_forward_hook.h"
 #include "frontend/jit/ps/debug/trace.h"
-#include "include/common/fallback.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "include/common/utils/convert_utils_py.h"
-#include "include/common/utils/python_adapter.h"
+#include "include/utils/pipeline/fallback.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/utils/convert_utils_py.h"
+#include "include/utils/python_adapter.h"
+#include "include/utils/utils.h"
+#include "include/frontend/operator/frontend_primitive_infer.h"
+#include "include/frontend/operator/composite/grad_operation.h"
 #include "frontend/jit/ps/static_analysis/async_eval_result.h"
 #include "frontend/operator/ops_front_infer_function.h"
 #include "mindspore/ccsrc/frontend/operator/meta_dsl/common/meta_impl.h"
 #include "frontend/operator/composite/composite.h"
 #include "ops/op_def.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
 #include "ir/func_graph_flag.h"
+#include "include/frontend/jit/ps/static_analysis/py_infer_convert.h"
+#include "frontend/jit/ps/parse/data_converter.h"
+#include "include/frontend/jit/ps/static_analysis/custom_infer_registry.h"
 
 namespace mindspore {
 namespace abstract {
@@ -595,6 +603,17 @@ EvalResultPtr InsertRealOp(const CNodePtr &cnode, const AnfNodeConfigPtr &conf) 
   auto new_conf = eng->MakeConfig(real_op, conf->context(), conf->func_graph());
   return eng->ForwardConfig(conf, new_conf);
 }
+
+std::string ExtractLoggingInfo(const std::string &info) {
+  // Extract log information based on the keyword "Type Join Failed" or "Shape Join Failed"
+  std::regex e("(Type Join Failed|Shape Join Failed).*?\n.*?(Type%20Join%20Failed|Shape%20Join%20Failed)");
+  std::smatch result;
+  bool found = std::regex_search(info, result, e);
+  if (found) {
+    return result.str();
+  }
+  return "";
+}
 }  // namespace
 
 EvalResultPtr PrimitiveEvalCache::Get(const PrimitivePtr &prim, const AbstractBasePtrList &args) const {
@@ -741,6 +760,15 @@ void AnalysisEngine::SaveEvalResultInCache(const AnfNodeConfigPtr &conf, const E
     SynchronizeSuccessiveInputs(old_arg, new_arg);
   }
   MS_EXCEPTION_IF_NULL(result->abstract());
+  if (result->abstract()->has_user_data("constant_tensor")) {
+    auto clone_abs_res = result->abstract()->Clone();
+    clone_abs_res->set_user_data("constant_tensor", std::make_shared<bool>(true));
+    auto eval_result = std::make_shared<EvalResult>(clone_abs_res, std::make_shared<AttrValueMap>());
+    cache_mgr.SetValue(conf, eval_result);
+    MS_LOG(DEBUG) << "Save result for NodeConfig: " << conf->ToString() << ", result: " << clone_abs_res.get() << "/"
+                  << clone_abs_res->ToString();
+    return;
+  }
   MS_LOG(DEBUG) << "Save result for NodeConfig: " << conf->ToString() << ", result: " << result->abstract().get() << "/"
                 << result->abstract()->ToString();
   cache_mgr.SetValue(conf, result);
@@ -824,6 +852,7 @@ EvalResultPtr AnalysisEngine::Eval(const AnfNodeConfigPtr &conf) {
                                << " NodeInfo: " << trace::GetDebugInfo(node->debug_info());
   }
 #endif
+  MS_EXCEPTION_IF_CHECK_FAIL(eval_result != nullptr, std::string("Eval failed for NodeConfig: ") + conf->ToString());
   MS_EXCEPTION_IF_NULL(eval_result->abstract());
   MS_LOG(DEBUG) << "End Eval NodeConfig " << conf->ToString() << ", res: " << eval_result->abstract()->ToString();
   return eval_result;
@@ -1060,6 +1089,145 @@ EvalResultPtr AnalysisEngine::EvalCNodeMiscellaneous(const CNodePtr &cnode, cons
   return nullptr;
 }
 
+// When %5 and %6 has_side_effect_node is true, %7 has_side_effect_node also become true.
+// program_specialize->ProcessNode skips %7 and does not perform node replacement.
+// Leading to incorrect type_inference output.
+// Identify scenarios where the input contains %1 (a non-side-effect operator)
+// Do not synchronize the non-side-effect labels.
+// This allows the ProcessNode to proceed with normal node replacement.
+// %0(CNode_0) = resolve(NameSpace[SymbolStr: 'Namespace:mindspore.ops.function.random_func'], P)
+// %1(CNode_1) = getattr(%0, "UniformInt")
+// %2(CNode_2) = resolve(NameSpace[SymbolStr: 'Namespace:mindspore.ops.function.random_func'], _get_seed)
+// %3(CNode_3) = %2(None, "randint")
+// %4(CNode_4) = resolve(NameSpace[CommonOPS: 'Namespace:mindspore._extends.parse.trope'], getitem)
+// %5(seed1) = %4(%3, I64(0))
+// %6(seed2) = %4(%3, I64(1))
+// %7(rand_op) = %1(%5, %6)
+// if rand_op->has_side_effect_node(), in type_reference:
+// %7(rand_op) = ClassType[class 'mindspore.ops.operations.random_ops.UniformInt'](I64(999), I64(0))
+// expected:
+// %7(rand_op) = UniformInt(I64(999), I64(0))
+bool AnalysisEngine::IsNoSideEffectGetAttrNode(const CNodePtr &cnode) {
+  MS_EXCEPTION_IF_NULL(cnode);
+  constexpr size_t attr_index = 2;
+  constexpr size_t prim_index = 0;
+  const auto inputs_size = cnode->size();
+  if (inputs_size <= 0 || !IsPrimitiveCNode(cnode->input(prim_index), prim::kPrimGetAttr)) {
+    return false;
+  }
+
+  auto &get_attr_node = cnode->input(prim_index);
+  auto get_attr_cnode = dyn_cast_ptr<CNode>(get_attr_node);
+  if (get_attr_cnode == nullptr || get_attr_cnode->inputs().size() <= attr_index ||
+      !IsValueNode<StringImm>(get_attr_cnode->input(attr_index))) {
+    return false;
+  }
+
+  const AnfNodePtr &attr_node = get_attr_cnode->input(attr_index);
+  const auto &attr_name = GetValue<std::string>(GetValueNode(attr_node));
+  auto prim = std::make_shared<Primitive>(attr_name);
+  bool mem = GetPrimitiveFlag(prim, GRAPH_FLAG_SIDE_EFFECT_MEM);
+  bool io = GetPrimitiveFlag(prim, GRAPH_FLAG_SIDE_EFFECT_IO);
+  MS_LOG(DEBUG) << "Check if cnode is no side effect getattr node, cnode: " << cnode->DebugString() << " mem: " << mem
+                << ", io: " << io;
+  return (!mem && !io);
+}
+
+EvalResultPtr GenerateFuncGraphFromOpWrapper(const CNodePtr &cnode, const AnfNodeConfigPtr &conf,
+                                             const AbstractBasePtrList &args_abs_list) {
+  auto prim_value_node = cnode->input(0);
+  MS_EXCEPTION_IF_NULL(prim_value_node);
+  if (IsValueNode<Primitive>(prim_value_node) && !OpWrapperRegistry::GetInstance()->inferring_wrapped_func() &&
+      OpWrapperRegistry::GetInstance()->type_inference_flag()) {
+    auto prim = GetValueNode<PrimitivePtr>(prim_value_node);
+    auto op_wrapper_func_py = OpWrapperRegistry::GetInstance()->GetFunction(prim->name());
+
+    if (py::isinstance<py::none>(op_wrapper_func_py)) {
+      return nullptr;
+    }
+
+    auto py_args = PreparePyInputs(args_abs_list, true);
+    py::tuple py_vals(py_args.size());
+    FuncGraphPtr wrapper_fg = nullptr;
+    for (size_t i = 0; i < py_args.size(); ++i) {
+      py_vals[i] = py_args[i][ATTR_VALUE];
+    }
+    auto op_wrapper_result = op_wrapper_func_py(*py::args(py_vals));
+    {
+      MS_LOG_TRY_CATCH_SCOPE;
+      wrapper_fg = parse::ParsePythonCode(op_wrapper_result);
+    }
+    if (wrapper_fg != nullptr) {
+      auto eng = conf->engine();
+      MS_EXCEPTION_IF_NULL(eng);
+      FuncGraphManagerPtr manager = eng->func_graph_manager();
+      MS_EXCEPTION_IF_NULL(manager);
+      manager->AddFuncGraph(wrapper_fg);
+      std::vector<AnfNodePtr> new_inputs = {NewValueNode(wrapper_fg)};
+      for (size_t i = 1; i < cnode->size(); i++) {
+        new_inputs.push_back(cnode->input(i));
+      }
+      CNodePtr new_cnode = cnode->func_graph()->NewCNode(new_inputs);
+      OpWrapperRegistry::GetInstance()->set_inferring_wrapped_func(true);
+      try {
+        auto fn_conf = eng->MakeConfig(new_cnode, conf->context(), conf->func_graph());
+        auto forward_config = eng->ForwardConfig(conf, fn_conf);
+        OpWrapperRegistry::GetInstance()->set_inferring_wrapped_func(false);
+        return forward_config;
+      } catch (...) {
+        OpWrapperRegistry::GetInstance()->set_inferring_wrapped_func(false);
+        throw;
+      }
+    } else {
+      MS_LOG(INFO) << "Custom wrapper for prim: " << prim->name() << " not working. Compiling original operator.";
+    }
+  }
+  return nullptr;
+}
+
+void GetCustomInferResult(const CNodePtr &cnode, const AnfNodeConfigPtr &conf, const AbstractBasePtrList &args_abs_list,
+                          EvalResultPtr &eval_result) {
+  MS_EXCEPTION_IF_NULL(eval_result);
+  MS_EXCEPTION_IF_NULL(eval_result->abstract());
+  std::vector<std::string> custom_attr;
+  auto prim_value_node = cnode->input(0);
+  MS_EXCEPTION_IF_NULL(prim_value_node);
+  if (!IsValueNode<Primitive>(prim_value_node)) {
+    return;
+  }
+
+  auto prim = GetValueNode<PrimitivePtr>(prim_value_node);
+  auto custom_op_infer_funcs = OpInferRegistry::GetInstance()->GetFunctions(prim->name());
+  auto custom_op_infer_names = OpInferRegistry::GetInstance()->GetFunctionNames(prim->name());
+  if (custom_op_infer_funcs.size() != custom_op_infer_names.size()) {
+    MS_LOG(INTERNAL_EXCEPTION) << "Number of custom infer functions and names are not the same.";
+  }
+  if (eval_result->abstract()->has_user_data(kCustomAttrName) || custom_op_infer_funcs.empty()) {
+    return;
+  }
+  auto py_args = PreparePyInputs(args_abs_list, true);
+  for (size_t i = 0; i < custom_op_infer_funcs.size(); ++i) {
+    auto custom_op_infer_func_py = custom_op_infer_funcs[i];
+    py::tuple py_vals(py_args.size());
+    for (size_t j = 0; j < py_args.size(); ++j) {
+      py_vals[j] = py_args[j][ATTR_VALUE];
+    }
+    try {
+      auto custom_op_infer_result = custom_op_infer_func_py(*py::args(py_vals));
+      auto custom_op_infer_name_str = custom_op_infer_names[i];
+      custom_attr.emplace_back(custom_op_infer_name_str);
+      eval_result->abstract()->set_user_data<py::object>(custom_op_infer_name_str,
+                                                         std::make_shared<py::object>(custom_op_infer_result));
+    } catch (const py::error_already_set &e) {
+      MS_LOG(ERROR) << "Custom infer function failed for " << custom_op_infer_names[i] << ": " << e.what();
+    }
+  }
+  if (!custom_attr.empty()) {
+    eval_result->abstract()->set_user_data<std::vector<std::string>>(
+      kCustomAttrName, std::make_shared<std::vector<std::string>>(custom_attr));
+  }
+}
+
 EvalResultPtr AnalysisEngine::EvalCNode(const CNodePtr &cnode, const AnfNodeConfigPtr &conf) {
   MS_EXCEPTION_IF_NULL(conf);
   MS_EXCEPTION_IF_NULL(cnode);
@@ -1082,11 +1250,12 @@ EvalResultPtr AnalysisEngine::EvalCNode(const CNodePtr &cnode, const AnfNodeConf
   const auto inputs_size = cnode->size();
   ConfigPtrList args_conf_list;
   args_conf_list.reserve(inputs_size - 1);
+  bool is_no_side_effect_get_attr_node = IsNoSideEffectGetAttrNode(cnode);
   // Ignore the first node which is function name.
   for (std::size_t i = 1; i < inputs_size; ++i) {
     const AnfNodePtr &node = cnode->input(i);
     (void)args_conf_list.emplace_back(MakeConfig(node, conf->context(), conf->func_graph()));
-    if (check_side_effect()) {
+    if (!is_no_side_effect_get_attr_node && check_side_effect()) {
       auto input_cnode = dyn_cast_ptr<CNode>(node);
       if (input_cnode != nullptr) {
         contains_side_effect = contains_side_effect || input_cnode->has_side_effect_node();
@@ -1104,25 +1273,54 @@ EvalResultPtr AnalysisEngine::EvalCNode(const CNodePtr &cnode, const AnfNodeConf
   });
 
   // Run evaluators.
-  EvalResultPtr eval_result = ExecuteEvaluators(evaluators, conf, args_conf_list);
-  // Check if func graph contains isolated side-effect, and sync.
-  if (check_side_effect()) {
-    func->Visit([&contains_side_effect](const AbstractFuncAtomPtr &possible_func) {
-      const auto &real_func_atom = GetRealFuncAtom(possible_func);
-      bool func_has_side_effect = CheckFuncSideEffect(real_func_atom);
-      if (func_has_side_effect) {
-        contains_side_effect = true;
+  EvalResultPtr eval_result = nullptr;
+  AbstractBasePtrList args_abs_list;
+  (void)std::transform(args_conf_list.begin(), args_conf_list.end(), std::back_inserter(args_abs_list),
+                       [](const ConfigPtr &ref) -> AbstractBasePtr {
+                         MS_EXCEPTION_IF_NULL(ref);
+                         const auto &eval_result = ref->ObtainEvalResult();
+                         MS_EXCEPTION_IF_NULL(eval_result);
+                         return eval_result->abstract();
+                       });
+  auto wrapped_eval_result = GenerateFuncGraphFromOpWrapper(cnode, conf, args_abs_list);
+  if (wrapped_eval_result != nullptr) {
+    return wrapped_eval_result;
+  }
+  const auto &expand_node_hook = cnode->get_node_expand_hook();
+  if (expand_node_hook != nullptr) {
+    auto expanded_node = (*expand_node_hook)(args_abs_list, cnode);
+    auto eng = conf->engine();
+    auto new_conf = eng->MakeConfig(expanded_node, conf->context(), conf->func_graph());
+    cnode->clear_node_expand_hook();
+    eval_result = eng->ForwardConfig(conf, new_conf);
+  } else {
+    eval_result = ExecuteEvaluators(evaluators, conf, args_conf_list);
+    // Check if func graph contains isolated side-effect, and sync.
+    if (check_side_effect()) {
+      func->Visit([&contains_side_effect](const AbstractFuncAtomPtr &possible_func) {
+        const auto &real_func_atom = GetRealFuncAtom(possible_func);
+        bool func_has_side_effect = CheckFuncSideEffect(real_func_atom);
+        if (func_has_side_effect) {
+          contains_side_effect = true;
+        }
+      });
+      if (contains_side_effect) {
+        MS_EXCEPTION_IF_NULL(conf->func_graph());
+        MS_LOG(DEBUG) << "Found side-effect, cnode: " << cnode->DebugString()
+                      << ", func_graph: " << conf->func_graph()->ToString();
+        cnode->set_has_side_effect_node(true);
+        conf->func_graph()->set_has_side_effect_node(true);
+        eval_result->set_has_side_effect_node(true);
       }
-    });
-    if (contains_side_effect) {
-      MS_EXCEPTION_IF_NULL(conf->func_graph());
-      MS_LOG(DEBUG) << "Found side-effect, cnode: " << cnode->DebugString()
-                    << ", func_graph: " << conf->func_graph()->ToString();
-      cnode->set_has_side_effect_node(true);
-      conf->func_graph()->set_has_side_effect_node(true);
-      eval_result->set_has_side_effect_node(true);
     }
   }
+  const auto &custom_infer_hook = cnode->get_custom_infer_hook();
+  if (custom_infer_hook.second != nullptr) {
+    auto custom_infer_result = (*custom_infer_hook.second)(args_abs_list, cnode);
+    eval_result->abstract()->set_user_data<Value>(custom_infer_hook.first, custom_infer_result);
+    cnode->clear_custom_infer_hook();
+  }
+  GetCustomInferResult(cnode, conf, args_abs_list, eval_result);
   return eval_result;
 }
 
@@ -1337,7 +1535,7 @@ EvaluatorPtr AnalysisEngine::_GetEvaluatorFor(const std::shared_ptr<PrimInstance
 
 EvaluatorPtr AnalysisEngine::_GetEvaluatorFor(const std::shared_ptr<FunctionalAbstractClosure> &func) {
   MS_EXCEPTION_IF_NULL(func);
-  return std::make_shared<FunctionalEvaluator>(func->name(), func->is_method());
+  return std::make_shared<FunctionalEvaluator>(func->name(), func->functional(), func->is_method());
 }
 
 EvaluatorPtr AnalysisEngine::_GetEvaluatorFor(const std::shared_ptr<FuncGraphAbstractClosure> &func) {
@@ -1475,6 +1673,11 @@ EvalResultPtr AnalysisEngine::ForwardConfig(const AnfNodeConfigPtr &orig_conf, c
       MS_LOG(DEBUG) << "Try to remove forward node from order list, forward node: " << new_cnode->DebugString()
                     << ", as origin node should be in order list, origin_node: " << old_cnode->DebugString();
       old_cnode->func_graph()->EraseUnusedNodeInOrder(new_cnode);
+    } else if (IsHookedParameterCNode(new_cnode)) {
+      MS_LOG(INTERNAL_EXCEPTION)
+        << "Parameter forward hook is not supported when the parameter is shared across different layers/graphs. "
+        << "Hooked parameters must remain within a single layer scope to ensure correct execution semantics. "
+        << "old_node: " << old_cnode->DebugString() << ", new_node: " << new_cnode->DebugString();
     } else {
       MS_LOG(INTERNAL_EXCEPTION) << "Forward orig_node to different func_graph, old_node: " << old_cnode->DebugString()
                                  << ", new_node: " << new_cnode->DebugString();
@@ -2050,6 +2253,8 @@ AbstractBasePtr FromValueInside(const ValuePtr &value, bool broaden) {
 }
 
 EvalResultPtr EvalOnePrim(const PrimitivePtr &primitive, const AbstractBasePtrList &arg_specs) {
+  MS_EXCEPTION_IF_NULL(primitive);
+  MS_LOG(DEBUG) << "Start eval Primitive: " << primitive->ToString();
   auto evaluator = GetPrimEvaluator(primitive, nullptr);
   if (evaluator == nullptr) {
     MS_LOG(ERROR) << "The evaluator of the primitive is not defined (" << primitive->name() << ").";
@@ -2097,6 +2302,26 @@ AnalysisContextPtr NewContext(const AnalysisContextPtr &current_context, const F
                                << trace::GetDebugInfoStr(fg->debug_info());
   }
   return new_context;
+}
+
+void SynchronizeSuccessiveInputs(const AbstractBasePtr &old_arg, const AbstractBasePtr &new_arg) {
+  // Update inputs inplace abstract.
+  if (old_arg != nullptr && old_arg->inplace_abstract() != nullptr && new_arg != nullptr) {
+    new_arg->set_inplace_abstract(old_arg->inplace_abstract());
+  }
+  // Update sequence nodes info, if matched.
+  static const auto enable_eliminate_unused_element = (common::GetCompileConfig("ENABLE_DDE") != "0");
+  if (enable_eliminate_unused_element) {
+    auto new_sequence = dyn_cast<AbstractSequence>(new_arg);
+    auto old_sequence = dyn_cast<AbstractSequence>(old_arg);
+    if (old_sequence != nullptr && new_sequence != nullptr) {
+      MS_LOG(DEBUG) << "Before synchronize sequence nodes use flags, old_sequence: " << old_sequence->ToString()
+                    << ", new_sequence: " << new_sequence->ToString();
+      SynchronizeSequenceElementsUseFlagsRecursively(old_sequence, new_sequence);
+      MS_LOG(DEBUG) << "After synchronize sequence nodes use flags, old_sequence: " << old_sequence->ToString()
+                    << ", new_sequence: " << new_sequence->ToString();
+    }
+  }
 }
 }  // namespace abstract
 }  // namespace mindspore

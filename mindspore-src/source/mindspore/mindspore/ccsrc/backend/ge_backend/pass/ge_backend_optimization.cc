@@ -1,5 +1,5 @@
 /**
- * Copyright 2025 Huawei Technologies Co., Ltd
+ * Copyright 2025-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,13 +20,13 @@
 #include <string>
 #include <set>
 #include <vector>
-#include "include/common/utils/anfalgo.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "mindspore/ccsrc/utils/ir_dump/dump_proto.h"
+#include "include/utils/anfalgo.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/utils/ir_dump/dump_proto_interface.h"
 #include "include/runtime/utils/runtime_conf/runtime_env.h"
 #include "tools/profiler/profiling.h"
-#include "include/backend/optimizer/graph_optimizer.h"
+#include "include/backend/common/pass_manager/graph_optimizer.h"
 #include "ir/graph_utils.h"
 #include "backend/ge_backend/pass/scalar_ops_output_unify_mindir.h"
 #include "backend/ge_backend/pass/shape_unify_mindir.h"
@@ -59,7 +59,13 @@
 #include "backend/ge_backend/pass/expand_dims_for_batchnorm.h"
 #include "backend/ge_backend/pass/dropout_gen_mask_depend.h"
 #include "backend/ge_backend/pass/add_cast_for_ge.h"
+#include "backend/ge_backend/pass/promote_cast_for_binary_ops.h"
 #include "backend/ge_backend/pass/nan_to_num_for_ge.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_e.h"
+#include "primitive/auto_generate/gen_ops_primitive_f.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
 #include "backend/ge_backend/pass/unfold_nested_output.h"
 #include "backend/ge_backend/pass/unfold_maketuple.h"
 #include "backend/ge_backend/pass/broadcast_for_select.h"
@@ -82,7 +88,6 @@
 #include "backend/common/pass/mindir/space_batch_nd_attr_update.h"
 #include "backend/common/pass/mindir/adam_weight_decay_unify_mindir.h"
 #include "backend/common/pass/mindir/add_depend_for_adamw.h"
-#include "backend/common/pass/ir_fission/cdist_fission.h"
 #include "backend/common/pass/ir_fusion/batchmatmul_reducescatter_alltoall_fusion.h"
 #include "backend/common/pass/ir_fusion/alltoall_allgather_batch_matmul_fusion.h"
 #include "backend/common/pass/mindir/sparse_softmax_cross_entropy_with_logits_unify_mindir.h"
@@ -90,6 +95,7 @@
 #include "backend/common/pass/mindir/all_to_all_unify_mindir.h"
 #include "backend/common/pass/mindir/neighbor_exchange_v2_unify_mindir.h"
 #include "backend/common/pass/mindir/all_to_all_v_unify_mindir.h"
+#include "backend/common/pass/ir_fission/cdist_grad_fission.h"
 #include "backend/common/pass/ir_fission/bn_split.h"
 #include "backend/common/pass/mindir/bn_grad_unify_mindir.h"
 #include "backend/common/pass/ir_fission/bn_grad_split.h"
@@ -99,7 +105,7 @@
 #include "backend/common/pass/other/lamb_fission.h"
 #include "backend/common/pass/other/adjust_print_for_ge.h"
 #include "backend/common/pass/other/getnext_for_ge.h"
-#include "backend/common/pass/ir_fusion/adaptive_max_pool2d_fusion.h"
+#include "backend/ge_backend/pass/adaptive_max_pool2d_check.h"
 #include "backend/common/pass/other/avg_pool_grad_for_ge.h"
 #include "backend/common/pass/ir_fusion/mc2_fusion.h"
 #include "backend/common/pass/other/add_attr_to_dump.h"
@@ -118,10 +124,9 @@
 #include "backend/common/pass/convert_tuple_output_to_maketuple.h"
 #include "backend/common/pass/convert_unused_tuple_para_to_make_tuple.h"
 #include "backend/common/pass/add_input_structural_for_py_execute.h"
-#include "backend/common/pass/broadcast_to_fusion.h"
 #include "backend/common/pass/add_attr_to_node/add_attr_to_node.h"
 #include "backend/common/pass/replace_addn_fusion.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
 
 namespace mindspore {
 namespace backend {
@@ -225,12 +230,11 @@ mindspore::opt::PassManagerPtr GetBackendCommonUnifyMindIRPassManager() {
 mindspore::opt::PassManagerPtr GetBackendFusionGroupPassManager() {
   auto pm = std::make_shared<mindspore::opt::PassManager>("backend_fusion");
   pm->AddFusionPass(std::make_shared<mindspore::opt::ClipByNormFission>());
-  pm->AddFusionPass(std::make_shared<mindspore::opt::CdistFission>());
   pm->AddFusionPass(std::make_shared<mindspore::opt::CdistGradFission>());
   pm->AddFusionPass(std::make_shared<mindspore::opt::BatchMatMulReduceScatterAllToAllFusion>());
   pm->AddFusionPass(std::make_shared<mindspore::opt::AllToAllAllGatherBatchMatMulFusion>());
   pm->AddFusionPass(std::make_shared<mindspore::opt::LambFissionGe>());
-  pm->AddFusionPass(std::make_shared<mindspore::opt::AdaptiveMaxPool2DGeFusion>());
+  pm->AddFusionPass(std::make_shared<mindspore::opt::AdaptiveMaxPool2DGeCheck>());
   pm->AddFusionPass(std::make_shared<mindspore::opt::MatmulReduceScatterFusion>());
   pm->AddFusionPass(std::make_shared<mindspore::opt::AllGatherMatmulFusion>());
   pm->AddFusionPass(std::make_shared<mindspore::opt::FlashAttentionFusionV1>());
@@ -332,6 +336,13 @@ void GEBackendOptimization(const KernelGraphPtr &kernel_graph) {
   opt_ge_pm->AddPass(std::make_shared<mindspore::opt::ExpandDimsForBatchNorm>());
   opt_ge_pm->AddPass(std::make_shared<mindspore::opt::DropoutGenMaskDepend>());
   opt_ge_pm->AddPass(std::make_shared<mindspore::opt::AddCastForGe>());
+  opt_ge_pm->AddPass(std::make_shared<mindspore::opt::PromoteCastForBinaryOp>(prim::kPrimMul));
+  opt_ge_pm->AddPass(std::make_shared<mindspore::opt::PromoteCastForBinaryOp>(prim::kPrimDiv));
+  // fallback goes here so floorDiv also needs to be registered
+  opt_ge_pm->AddPass(std::make_shared<mindspore::opt::PromoteCastForBinaryOp>(prim::kPrimFloorDiv));
+  opt_ge_pm->AddPass(std::make_shared<mindspore::opt::PromoteCastForBinaryOp>(prim::kPrimDivMod));
+  opt_ge_pm->AddPass(std::make_shared<mindspore::opt::PromoteCastForBinaryOp>(prim::kPrimLess));
+  opt_ge_pm->AddPass(std::make_shared<mindspore::opt::PromoteCastForBinaryOp>(prim::kPrimEqual));
   opt_ge_pm->AddPass(std::make_shared<mindspore::opt::NanToNumForGe>());
   opt_ge_pm->AddPass(std::make_shared<mindspore::opt::ResizeBilinearAddAttr>());
   opt_ge_pm->AddPass(std::make_shared<mindspore::opt::AscendConvertTupleInputToDynamicInput>(true, true));
@@ -559,7 +570,6 @@ void BackendCommonOptimization(const KernelGraphPtr &kernel_graph) {
   common_pm->AddPass(std::make_shared<mindspore::opt::ConvertTupleOutputToMaketuple>());
   common_pm->AddPass(std::make_shared<mindspore::opt::ConvertUnusedTupleParaToMakeTuple>());
   common_pm->AddPass(std::make_shared<mindspore::opt::AddInputStructuralForPyExecute>());
-  common_pm->AddFusionPass(std::make_shared<mindspore::opt::BroadcastToFusion>());
   common_pm->AddPass(std::make_shared<mindspore::opt::AddAttrToNode>());
   common_pm->AddFusionPass(std::make_shared<mindspore::opt::ReplaceAddNFusion>());
 

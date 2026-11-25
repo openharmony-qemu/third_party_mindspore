@@ -1,4 +1,4 @@
-# Copyright 2022-2023 Huawei Technologies Co., Ltd
+# Copyright 2022 - 2023 Huawei Technologies Co., Ltd
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -15,17 +15,33 @@
 """
 Converter API.
 """
+
 from __future__ import absolute_import
+
+__all__ = ["FmkType", "Converter"]
 import os
 from enum import Enum
 
-from mindspore_lite._checkparam import check_isinstance, check_input_shape, check_config_info
+from mindspore_lite._checkparam import (
+    check_isinstance,
+    check_input_shape,
+    check_config_info,
+)
 from mindspore_lite.lib import _c_lite_wrapper
-from mindspore_lite.tensor import DataType, Format, data_type_py_cxx_map, data_type_cxx_py_map, format_py_cxx_map, \
-    format_cxx_py_map
-from mindspore_lite.model import ModelType, model_type_py_cxx_map, model_type_cxx_py_map, set_env
-
-__all__ = ['FmkType', 'Converter']
+from mindspore_lite.tensor import (
+    DataType,
+    Format,
+    data_type_py_cxx_map,
+    data_type_cxx_py_map,
+    format_py_cxx_map,
+    format_cxx_py_map,
+)
+from mindspore_lite.model import (
+    ModelType,
+    MODEL_TYPE_PY_CXX_MAP,
+    MODEL_TYPE_CXX_PY_MAP,
+    set_env,
+)
 
 
 class FmkType(Enum):
@@ -76,19 +92,12 @@ class Converter:
 
     Convert to MindSpore model is recommended. Currently, Convert to MindSpore Lite model is supported,
     but it will be deprecated in the future. If you want to convert to MindSpore Lite model, please use
-    `converter_tool <https://www.mindspore.cn/lite/docs/en/master/mindir/converter_tool.html>`_  instead of
+    `converter_tool <https://www.mindspore.cn/lite/cloud_docs/en/master/mindir/converter_tool.html>`_  instead of
     The Python interface. The Model api and ModelParallelRunner api only support MindSpore model.
 
     Note:
         Please construct the `Converter` class first, and then generate the model by executing the Converter.convert()
         method.
-
-        The encryption and decryption function is only valid when it is set to `MSLITE_ENABLE_MODEL_ENCRYPTION=on` at
-        compile time, and only supports Linux x86 platforms. `decrypt_key` and `encrypt_key` are string expressed in
-        hexadecimal. Linux platform users can use the `xxd` tool to convert the
-        key expressed in bytes into hexadecimal expressions. It should be noted that the encryption and decryption
-        algorithm has been updated in version 1.7, resulting in the new Python interface does not support the conversion
-        of MindSpore Lite's encryption exported models in version 1.6 and earlier.
 
     Examples:
         >>> # testcase based on cloud inference package.
@@ -101,10 +110,6 @@ class Converter:
         >>> converter.input_data_type = mslite.DataType.FLOAT32
         >>> converter.output_data_type = mslite.DataType.FLOAT32
         >>> converter.save_type = mslite.ModelType.MINDIR
-        >>> converter.decrypt_key = "******"
-        >>> converter.decrypt_mode = "AES-GCM"
-        >>> converter.enable_encryption = True
-        >>> converter.encrypt_key = "******"
         >>> converter.infer = True
         >>> converter.optimize = "general"
         >>> converter.device = "Ascend"
@@ -121,7 +126,6 @@ class Converter:
         input_data_type: DataType.FLOAT32,
         output_data_type: DataType.FLOAT32,
         save_type: ModelType.MINDIR,
-        enable_encryption: True,
         infer: True,
         optimize: general,
         device: Ascend.
@@ -132,73 +136,19 @@ class Converter:
         self.optimize_user_defined = "general"
 
     def __str__(self):
-        res = f"config_info: {self.get_config_info()},\n" \
-              f"weight_fp16: {self.weight_fp16},\n" \
-              f"input_shape: {self.input_shape},\n" \
-              f"input_format: {self.input_format},\n" \
-              f"input_data_type: {self.input_data_type},\n" \
-              f"output_data_type: {self.output_data_type},\n" \
-              f"save_type: {self.save_type},\n" \
-              f"enable_encryption: {self.enable_encryption},\n" \
-              f"infer: {self.infer},\n" \
-              f"optimize: {self.optimize},\n" \
-              f"device: {self.device}."
+        res = (
+            f"config_info: {self.get_config_info()},\n"
+            f"weight_fp16: {self.weight_fp16},\n"
+            f"input_shape: {self.input_shape},\n"
+            f"input_format: {self.input_format},\n"
+            f"input_data_type: {self.input_data_type},\n"
+            f"output_data_type: {self.output_data_type},\n"
+            f"save_type: {self.save_type},\n"
+            f"infer: {self.infer},\n"
+            f"optimize: {self.optimize},\n"
+            f"device: {self.device}."
+        )
         return res
-
-    @property
-    def decrypt_key(self):
-        """
-        .. warning::
-            This function is not supported in the current version.
-
-        Returns:
-            None.
-        """
-        raise TypeError("decrypt_key is write-only.")
-
-    @decrypt_key.setter
-    def decrypt_key(self, decrypt_key):
-        """
-        Set the key used to decrypt the encrypted MindIR file
-
-        Args:
-            decrypt_key (str): Set the key used to decrypt the encrypted MindIR file, expressed in hexadecimal
-                characters. Only valid when fmk_type is FmkType.MINDIR.
-
-        Raises:
-            TypeError: `decrypt_key` is not a str.
-        """
-        check_isinstance("decrypt_key", decrypt_key, str)
-        self._converter.set_decrypt_key(decrypt_key)
-
-    @property
-    def decrypt_mode(self):
-        """
-        Get decryption mode for the encrypted MindIR file.
-
-        Returns:
-            str, decryption mode for the encrypted MindIR file. Only valid when dec_key is set.
-            Options are ``"AES-GCM"``, ``"AES-CBC"``.
-        """
-        return self._converter.get_decrypt_mode()
-
-    @decrypt_mode.setter
-    def decrypt_mode(self, decrypt_mode):
-        """
-        Set decryption mode for the encrypted MindIR file.
-
-        Args:
-            decrypt_mode (str): Set decryption mode for the encrypted MindIR file. Only valid when dec_key is set.
-                Options are "AES-GCM" | "AES-CBC".
-
-        Raises:
-            TypeError: `decrypt_mode` is not a str.
-            ValueError: `decrypt_mode` is neither "AES-GCM" nor "AES-CBC" when it is a str.
-        """
-        check_isinstance("decrypt_mode", decrypt_mode, str)
-        if decrypt_mode not in ["AES-GCM", "AES-CBC"]:
-            raise ValueError(f"decrypt_mode must be in [AES-GCM, AES-CBC], but got {decrypt_mode}.")
-        self._converter.set_decrypt_mode(decrypt_mode)
 
     @property
     def device(self):
@@ -232,58 +182,6 @@ class Converter:
         if device not in ["Ascend"]:
             raise ValueError(f"device must be in [Ascend], but got {device}.")
         self._converter.set_device(device)
-
-    @property
-    def enable_encryption(self):
-        """
-        Get the status whether to encrypt the model when exporting.
-
-        Returns:
-            bool, whether to encrypt the model when exporting. Export encryption can protect the integrity of the model,
-            but it will increase the initialization time at runtime.
-        """
-        return self._converter.get_enable_encryption()
-
-    @enable_encryption.setter
-    def enable_encryption(self, enable_encryption):
-        """
-        Set whether to encrypt the model when exporting.
-
-        Args:
-            enable_encryption (bool): Whether to encrypt the model when exporting. Export encryption can protect the
-                integrity of the model, but it will increase the initialization time at runtime.
-
-        Raises:
-            TypeError: `enable_encryption` is not a bool.
-        """
-        check_isinstance("enable_encryption", enable_encryption, bool)
-        self._converter.set_enable_encryption(enable_encryption)
-
-    @property
-    def encrypt_key(self):
-        """
-        .. warning::
-            This function is not supported in the current version.
-
-        Returns:
-            None.
-        """
-        raise TypeError("encrypt_key is write-only.")
-
-    @encrypt_key.setter
-    def encrypt_key(self, encrypt_key):
-        """
-        Set the key used to encrypt the model when exporting, expressed in hexadecimal characters.
-
-        Args:
-            encrypt_key (str): Set the key used to encrypt the model when exporting, expressed in hexadecimal
-                characters. Only support when `decrypt_mode` is "AES-GCM", the key length is 16.
-
-        Raises:
-            TypeError: `encrypt_key` is not a str.
-        """
-        check_isinstance("encrypt_key", encrypt_key, str)
-        self._converter.set_encrypt_key(encrypt_key)
 
     @property
     def infer(self):
@@ -352,9 +250,16 @@ class Converter:
                 when `input_data_type` is a DataType.
         """
         check_isinstance("input_data_type", input_data_type, DataType)
-        if input_data_type not in [DataType.FLOAT32, DataType.INT8, DataType.UINT8, DataType.UNKNOWN]:
-            raise ValueError(f"input_data_type must be in [DataType.FLOAT32, DataType.INT8, DataType.UINT8, "
-                             f"DataType.UNKNOWN].")
+        if input_data_type not in [
+            DataType.FLOAT32,
+            DataType.INT8,
+            DataType.UINT8,
+            DataType.UNKNOWN,
+        ]:
+            raise ValueError(
+                "input_data_type must be in [DataType.FLOAT32, DataType.INT8, "
+                "DataType.UINT8, DataType.UNKNOWN]."
+            )
         self._converter.set_input_data_type(data_type_py_cxx_map.get(input_data_type))
 
     @property
@@ -392,7 +297,7 @@ class Converter:
         """
         check_isinstance("input_format", input_format, Format)
         if input_format not in [Format.NCHW, Format.NHWC]:
-            raise ValueError(f"input_format must be in [Format.NCHW, Format.NHWC].")
+            raise ValueError("input_format must be in [Format.NCHW, Format.NHWC].")
         self._converter.set_input_format(format_py_cxx_map.get(input_format))
 
     @property
@@ -522,15 +427,14 @@ class Converter:
             elif len(split_str) == 2:
                 chip_name = split_str[1]
             else:
-                raise ValueError(f"chip_name must be single")
+                raise ValueError("chip_name must be single")
             check_isinstance("chip_name", chip_name, str)
             if chip_name not in ["default", "910b"]:
                 raise ValueError(f"chip_name must be in [default, 910b], but got {chip_name}.")
             self._converter.set_chip_name(chip_name)
             self.optimize_user_defined = "ascend_oriented"
         else:
-            raise ValueError(
-                f"optimize must be 'none', 'general', 'gpu_oriented', 'ascend_oriented' or 'ascend_oriented:910b'.")
+            raise ValueError("optimize must be 'none', 'general', 'ascend_oriented'.")
 
     @property
     def output_data_type(self):
@@ -576,9 +480,16 @@ class Converter:
                 when `output_data_type` is a DataType.
         """
         check_isinstance("output_data_type", output_data_type, DataType)
-        if output_data_type not in [DataType.FLOAT32, DataType.INT8, DataType.UINT8, DataType.UNKNOWN]:
-            raise ValueError(f"output_data_type must be in [DataType.FLOAT32, DataType.INT8, DataType.UINT8, "
-                             f"DataType.UNKNOWN].")
+        if output_data_type not in [
+            DataType.FLOAT32,
+            DataType.INT8,
+            DataType.UINT8,
+            DataType.UNKNOWN,
+        ]:
+            raise ValueError(
+                "output_data_type must be in [DataType.FLOAT32, DataType.INT8, "
+                "DataType.UINT8, DataType.UNKNOWN]."
+            )
         self._converter.set_output_data_type(data_type_py_cxx_map.get(output_data_type))
 
     @property
@@ -592,7 +503,7 @@ class Converter:
             but it will be deprecated in the future. For details, see
             `ModelType <https://mindspore.cn/lite/api/en/master/mindspore_lite/mindspore_lite.ModelType.html>`_ .
         """
-        return model_type_cxx_py_map.get(self._converter.get_save_type())
+        return MODEL_TYPE_CXX_PY_MAP.get(self._converter.get_save_type())
 
     @save_type.setter
     def save_type(self, save_type):
@@ -609,7 +520,7 @@ class Converter:
             TypeError: `save_type` is not a ModelType.
         """
         check_isinstance("save_type", save_type, ModelType)
-        self._converter.set_save_type(model_type_py_cxx_map.get(save_type))
+        self._converter.set_save_type(MODEL_TYPE_PY_CXX_MAP.get(save_type))
 
     @property
     def weight_fp16(self):
@@ -753,13 +664,13 @@ class Converter:
         check_isinstance("weight_file", weight_file, str)
         check_isinstance("config_file", config_file, str)
         if not os.path.exists(model_file):
-            raise RuntimeError(f"Perform convert method failed, model_file does not exist!")
+            raise RuntimeError("Perform convert method failed, model_file does not exist!")
         if weight_file != "":
             if not os.path.exists(weight_file):
-                raise RuntimeError(f"Perform convert method failed, weight_file does not exist!")
+                raise RuntimeError("Perform convert method failed, weight_file does not exist!")
         if config_file != "":
             if not os.path.exists(config_file):
-                raise RuntimeError(f"Perform convert method failed, config_file does not exist!")
+                raise RuntimeError("Perform convert method failed, config_file does not exist!")
             self._converter.set_config_file(config_file)
 
         fmk_type_py_cxx_map = {

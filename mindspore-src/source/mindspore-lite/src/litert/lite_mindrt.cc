@@ -485,10 +485,9 @@ std::vector<std::shared_ptr<LiteOpActor>> CreateOpActor(const std::vector<kernel
 
 int MindrtInit() { return mindspore::Initialize("", "", "", ""); }
 
-void MindrtTerminate(const std::vector<std::shared_ptr<LiteOpActor>> &actor_list,
-                     const std::shared_ptr<ActorMgr> &actor_mgr) {
-  for (const auto &actor : actor_list) {
-    mindspore::Terminate(actor->GetAID(), actor_mgr);
+void MindrtTerminate(const std::shared_ptr<ActorMgr> &actor_mgr) {
+  if (actor_mgr != nullptr) {
+    actor_mgr->TerminateAll();
   }
 }
 }  // namespace mindspore::lite

@@ -30,13 +30,15 @@ class AscendEnvChecker(metaclass=ABCMeta):
     def __init__(self):
         # Note: This list contains the compatible Ascend versions for current MSLite version,
         # It MUST be updated when the MSLite Ascend version is upgraded!
-        self.compatible_cann_versions = ["7.7", "7.8", "8.2", "8.3"]
+        self.compatible_cann_versions = ["8.3", "8.5", "9.0", "9.1"]
 
         self.ascend_home_path = None
         # Get ascend install path in several envs.
-        if "ASCEND_HOME_PATH" in os.environ:
+        if ("ASCEND_HOME_PATH" in os.environ and
+            os.path.isfile(os.path.join(os.environ["ASCEND_HOME_PATH"],"compiler/version.info"))):
             self.ascend_home_path = os.environ["ASCEND_HOME_PATH"]
-        if "ASCEND_CUSTOM_PATH" in os.environ:
+        if ("ASCEND_CUSTOM_PATH" in os.environ and
+            os.path.isfile(os.path.join(os.environ["ASCEND_HOME_PATH"],"latest/compiler/version.info"))):
             self.ascend_home_path = os.path.join(os.environ["ASCEND_CUSTOM_PATH"], "latest")
 
         if (self.ascend_home_path is None) or (not os.path.isdir(self.ascend_home_path)):
@@ -91,8 +93,8 @@ class AscendEnvChecker(metaclass=ABCMeta):
 
     def check_lib_path(self) -> bool:
         """Check LI_LIBRARY_PATH is configured correctly."""
-        ld_lib_keyword = r"latest/.*lib64"  # the suffix subdirectories of ascend lib path
-        ascend_opp_keyword = "latest/opp"  # the suffix subdirectories of ascend opp path
+        ld_lib_keyword = r"cann"  # the suffix subdirectories of ascend lib path
+        ascend_opp_keyword = "opp"  # the suffix subdirectories of ascend opp path
 
         if self.env_ld_lib_path is None:
             logging.warning("Env LD_LIBRARY_PATH is not set(needed by Mindspore Lite-Ascend). "

@@ -13,6 +13,7 @@
 # limitations under the License.
 # ============================================================================
 """Operators for random."""
+# pylint: disable=unused-import
 from __future__ import absolute_import
 
 from mindspore.common._decorator import deprecated
@@ -20,11 +21,14 @@ from mindspore import _checkparam as Validator
 from mindspore.common import dtype as mstype
 from mindspore.ops.primitive import PrimitiveWithInfer, prim_attr_register, Primitive
 from mindspore.ops._utils import get_broadcast_shape
-from ..auto_generate import RandpermV2, UniformExt
+from mindspore.ops.auto_generate import RandpermV2, UniformExt
 
 
 class NonDeterministicInts(Primitive):
     r"""
+    `ops.NonDeterministicInts` is deprecated from version 2.8.0 and will be removed in
+    a future version, please use :func:`mindspore.ops.randint_like` instead.
+
     Generates some integers that match the given type.
 
     Returns the tensor with the given shape, the random numbers in it drawn from the data range
@@ -54,7 +58,7 @@ class NonDeterministicInts(Primitive):
         ValueError: If the number of elements of output is more than 1000000.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> shape = Tensor((3,4), mstype.int32)
@@ -64,6 +68,7 @@ class NonDeterministicInts(Primitive):
         (3, 4)
     """
 
+    @deprecated("2.8.0", "ops.randint_like", False)
     @prim_attr_register
     def __init__(self, dtype=mstype.int64):
         """Initialize NonDeterministicInts"""
@@ -77,6 +82,8 @@ class NonDeterministicInts(Primitive):
 
 class TruncatedNormal(Primitive):
     """
+    `mindspore.ops.TruncatedNormal` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Returns a Tensor of the specified shape filled with truncated normal values.
 
     The generated values conform to a Gaussian distribution.
@@ -118,7 +125,7 @@ class TruncatedNormal(Primitive):
         ValueError: If the number of elements of output is more than 1000000.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> shape = Tensor(np.array([2, 2]), mstype.int32)
@@ -131,6 +138,7 @@ class TruncatedNormal(Primitive):
          [ -0.917926  0.650655 ]]
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self, dtype=mstype.float32, seed=0, seed2=0):
         """Initialize TruncatedNormal"""
@@ -261,6 +269,8 @@ class StandardLaplace(Primitive):
 
 class RandomGamma(Primitive):
     r"""
+    `mindspore.ops.RandomGamma` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Produces random positive floating-point values x, distributed according to probability density function:
 
     Note:
@@ -292,7 +302,7 @@ class RandomGamma(Primitive):
         ValueError: If `shape` is not a constant value.
 
     Supported Platforms:
-        ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -307,6 +317,7 @@ class RandomGamma(Primitive):
         (3, 1, 2, 2, 2)
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self, seed=0, seed2=0):
         """Initialize Gamma"""
@@ -327,9 +338,9 @@ class LogNormalReverse(Primitive):
     where \mu, \delta is mean and standard deviation of  lognormal distribution respectively.
 
     Args:
-        mean (float, optional): the mean of normal distribution. With float data type.
+        mean (float, optional): the mean of normal distribution.
             Default: ``1.0`` .
-        std (float, optional): the std of normal distribution. With float data type.
+        std (float, optional): the std of normal distribution.
             Default: ``2.0`` .
 
     Inputs:
@@ -460,6 +471,9 @@ class Gamma(PrimitiveWithInfer):
 
 class ParameterizedTruncatedNormal(Primitive):
     r"""
+    `ops.ParameterizedTruncatedNormal` is deprecated from version 2.8.0 and
+    will be removed in a future version, please use :class:`mindspore.common.initializer.TruncatedNormal` instead.
+
     Returns a tensor of the specified shape filled with truncated normal values.
     When `shape` is :math:`(batch\_size, *)`, the shape of `mean`, `stdevs`,
     `min` and `max` should be :math:`()` or :math:`(batch\_size, )`.
@@ -513,7 +527,7 @@ class ParameterizedTruncatedNormal(Primitive):
         ValueError: If `shape` is not a 1-D tensor.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> shape = Tensor(np.array([2, 3]), mstype.int32)
@@ -530,6 +544,7 @@ class ParameterizedTruncatedNormal(Primitive):
          [ 0.25759354 -1.9593946  -1.5078077 ]]
     """
 
+    @deprecated("2.8.0", "mindspore.common.initializer.TruncatedNormal", False)
     @prim_attr_register
     def __init__(self, seed=0, seed2=0):
         """Initialize ParameterizedTruncatedNormal"""
@@ -616,6 +631,8 @@ class Poisson(PrimitiveWithInfer):
 
 class RandomPoisson(Primitive):
     r"""
+    `mindspore.ops.RandomPoisson` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Produces random non-negative values i, distributed according to discrete probability function:
 
     .. math::
@@ -651,7 +668,7 @@ class RandomPoisson(Primitive):
         ValueError: If `shape` elements are negative.
 
     Supported Platforms:
-        ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -667,6 +684,7 @@ class RandomPoisson(Primitive):
         (2, 3, 2)
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self, seed=0, seed2=0, dtype=mstype.int64):
         """Initialize Poisson"""
@@ -681,6 +699,8 @@ class RandomPoisson(Primitive):
 
 class UniformInt(Primitive):
     r"""
+    `mindspore.ops.UniformInt` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Produces random integer values i, uniformly distributed on the closed interval [minval, maxval), that is,
     distributed according to the discrete probability function:
 
@@ -725,7 +745,7 @@ class UniformInt(Primitive):
         ValueError: If `shape` is not a constant value.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> from mindspore import Tensor, ops
@@ -740,6 +760,7 @@ class UniformInt(Primitive):
         (2, 4)
     """
 
+    @deprecated("2.10.0", "mindspore.mint.randint", False)
     @prim_attr_register
     def __init__(self, seed=0, seed2=0):
         """Initialize UniformInt"""
@@ -752,6 +773,8 @@ class UniformInt(Primitive):
 
 class UniformReal(Primitive):
     r"""
+    `mindspore.ops.UniformReal` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Produces random floating-point values, uniformly distributed to the interval [0, 1).
 
     Note:
@@ -789,7 +812,7 @@ class UniformReal(Primitive):
         ValueError: If `shape` is not a constant value.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> from mindspore import ops
@@ -801,6 +824,7 @@ class UniformReal(Primitive):
         (2, 2)
     """
 
+    @deprecated("2.10.0", "mindspore.mint.rand", False)
     @prim_attr_register
     def __init__(self, seed=0, seed2=0):
         """Initialize UniformReal"""
@@ -1048,6 +1072,8 @@ class MultinomialWithReplacement(Primitive):
 
 class UniformCandidateSampler(Primitive):
     r"""
+    `mindspore.ops.UniformCandidateSampler` is deprecated from version 2.10.0 and will be removed in a future version.
+
     Uniform candidate sampler.
 
     This function samples a set of classes(sampled_candidates) from [0, range_max-1] based on uniform distribution.
@@ -1084,7 +1110,7 @@ class UniformCandidateSampler(Primitive):
           each of sampled_candidates. Shape: :math:`(num\_sampled, )`.
 
     Supported Platforms:
-        ``Ascend`` ``GPU`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -1099,6 +1125,7 @@ class UniformCandidateSampler(Primitive):
         (3,)
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self, num_true, num_sampled, unique, range_max, seed=0, remove_accidental_hits=False):
         """Initialize UniformCandidateSampler"""
@@ -1127,6 +1154,9 @@ class UniformCandidateSampler(Primitive):
 
 class LogUniformCandidateSampler(Primitive):
     r"""
+    `mindspore.ops.LogUniformCandidateSampler` is deprecated from version 2.10.0 and will be removed
+    in a future version.
+
     Generates random labels with a log-uniform distribution for sampled_candidates.
 
     Randomly samples a tensor of sampled classes from the range of integers [0, range_max).
@@ -1159,7 +1189,7 @@ class LogUniformCandidateSampler(Primitive):
         - **sampled_expected_count** (Tensor) - A Tensor with the same shape as `sampled_candidates` and type float32.
 
     Supported Platforms:
-        ``Ascend`` ``CPU``
+        Deprecated
 
     Examples:
         >>> import numpy as np
@@ -1175,6 +1205,7 @@ class LogUniformCandidateSampler(Primitive):
 
     """
 
+    @deprecated("2.10.0", None, False)
     @prim_attr_register
     def __init__(self, num_true=1, num_sampled=5, unique=True, range_max=5, seed=0):
         """Initialize LogUniformCandidateSampler"""

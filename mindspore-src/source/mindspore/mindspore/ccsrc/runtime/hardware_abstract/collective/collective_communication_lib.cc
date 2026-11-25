@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "runtime/hardware_abstract/collective/collective_communication_lib.h"
+#include "include/runtime/hardware_abstract/collective/collective_communication_lib.h"
 
 namespace mindspore {
 namespace device {
@@ -111,14 +111,10 @@ void CollectiveCommunicationLib::SetLocalGroupSize(const std::string &group_name
   group->set_local_size(local_group_size);
 }
 
-const std::string &CollectiveCommunicationLib::global_group_name() const { return global_group_name_; }
-
 uint32_t CollectiveCommunicationLib::global_rank_id() const { return global_rank_id_; }
 
 uint32_t CollectiveCommunicationLib::local_rank_id() const { return local_rank_id_; }
 
 uint32_t CollectiveCommunicationLib::global_rank_size() const { return global_rank_size_; }
-
-void CollectiveCommunicationLib::SetHelperCommLib(CollectiveCommunicationLib *comm_lib) {}
 }  // namespace device
 }  // namespace mindspore

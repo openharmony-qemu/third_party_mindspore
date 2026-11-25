@@ -15,6 +15,10 @@
  */
 
 #include "src/litert/cxx_api/model/model_impl.h"
+#include <fstream>
+#include <cmath>
+#include <sstream>
+#include <unordered_map>
 #include <memory>
 #include <algorithm>
 #include <map>
@@ -34,6 +38,7 @@
 #include "src/litert/model_manager.h"
 #include "src/common/file_utils.h"
 #include "src/litert/delegate/nnrt/nnrt_wrapper.h"
+#include "src/common/utils.h"
 #if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
 #include "src/common/random_data_generator.h"
 #endif
@@ -45,6 +50,7 @@
 #include "src/litert/delegate/nnrt/extension_options_parser.h"
 #endif
 
+#include "nlohmann/json.hpp"
 namespace mindspore {
 namespace {
 const char *const kExecutionPlan = "execution_plan";
@@ -56,8 +62,11 @@ constexpr auto kSharingWorkspaceValue = "true";
 constexpr auto kBuildSection = "build_session";
 constexpr auto kObfRatioKey = "obf_ratio";
 constexpr auto kObfNodeName = "obf_op-obf_mul";
-constexpr size_t kFloatSize = 4;
-constexpr int kDataIndex = 1;
+constexpr size_t kDataIndex = 1;
+constexpr float FloatMSEC = 1000.0f;
+constexpr int DSPTid = 20;
+constexpr int PNNATid = 60;
+constexpr int kJsonIndentSpaces = 4;
 #if defined(ENABLE_PRE_INFERENCE) && defined(__linux__) && !defined(Debug)
 constexpr auto kCommonSection = "common";  // support external user configuration
 constexpr auto kEnablePreInferenceKey = "enable_pre_inference";
@@ -158,11 +167,11 @@ Status ModelImpl::BuildAndRun() {
 
 bool ModelImpl::IsEnablePreInference() {
   if (config_info_.find(kCommonSection) == config_info_.end()) {
-    return true;
+    return false;
   }
   auto common_config = config_info_.at(kCommonSection);
   if (common_config.find(kEnablePreInferenceKey) == common_config.end()) {
-    return true;
+    return false;
   }
   return common_config.at(kEnablePreInferenceKey) == kEnablePreInferenceValue;
 }
@@ -202,6 +211,18 @@ Status ModelImpl::Build(const void *model_data, size_t data_size, ModelType mode
   }
 
   auto ret = session->LoadModelAndCompileByBuf(static_cast<const char *>(model_data), model_type, data_size);
+#ifdef SUPPORT_NNRT_METAGRAPH
+  auto *cache_session = dynamic_cast<lite::CacheSession *>(session.get());
+  if (ret != RET_OK && cache_session != nullptr && cache_session->CacheRestoreFailed()) {
+    MS_LOG(WARNING) << "Restore cache failed; retry model compilation once without cache.";
+    session.reset();
+    session.reset(CreateLiteSession(ContextUtils::Convert(ms_context.get()), false));
+    if (session == nullptr) {
+      return kLiteNullptr;
+    }
+    ret = session->LoadModelAndCompileByBuf(static_cast<const char *>(model_data), model_type, data_size);
+  }
+#endif
   if (ret != RET_OK) {
     MS_LOG(ERROR) << "Init session failed";
     return kLiteError;
@@ -239,6 +260,18 @@ Status ModelImpl::Build(const std::string &model_path, ModelType model_type,
   }
 
   auto ret = session->LoadModelAndCompileByPath(model_path, model_type);
+#ifdef SUPPORT_NNRT_METAGRAPH
+  auto *cache_session = dynamic_cast<lite::CacheSession *>(session.get());
+  if (ret != RET_OK && cache_session != nullptr && cache_session->CacheRestoreFailed()) {
+    MS_LOG(WARNING) << "Restore cache failed; retry model compilation once without cache.";
+    session.reset();
+    session.reset(CreateLiteSession(ContextUtils::Convert(ms_context.get()), false));
+    if (session == nullptr) {
+      return kLiteNullptr;
+    }
+    ret = session->LoadModelAndCompileByPath(model_path, model_type);
+  }
+#endif
   if (ret != RET_OK) {
     MS_LOG(ERROR) << "Init session failed";
     return kLiteError;
@@ -288,8 +321,7 @@ Status ModelImpl::Build() {
     if (session != nullptr) {
       session_ = session;
       MS_LOG(DEBUG) << "Build model success.";
-      auto ret_obf = ModelDeObfuscate();
-      if (ret_obf != RET_OK) {
+      if (ModelDeObfuscate() != RET_OK) {
         MS_LOG(ERROR) << "Model deobfuscate failed.";
         return kLiteError;
       }
@@ -336,8 +368,7 @@ Status ModelImpl::Build() {
   model->buf = model_buf;
   session_.swap(session);
   MS_LOG(DEBUG) << "Build model success.";
-  auto ret_obf = ModelDeObfuscate();
-  if (ret_obf != RET_OK) {
+  if (ModelDeObfuscate() != RET_OK) {
     MS_LOG(ERROR) << "Model deobfuscate failed.";
     return kLiteError;
   }
@@ -428,15 +459,156 @@ Status ModelImpl::UpdateConfig(const std::string &section, const std::pair<std::
   return kSuccess;
 }
 
+std::string ModelImpl::GetConfig(const std::string &section, const std::string &key) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  auto iter = config_info_.find(section);
+  if (iter == config_info_.end()) {
+    return "";
+  }
+  auto elem_iter = iter->second.find(key);
+  if (elem_iter == iter->second.end()) {
+    return "";
+  }
+  return elem_iter->second;
+}
+
+Status ModelImpl::ExportTraceData(const std::vector<KernelInfo> &kernel_infos, uint64_t first_op_start_time) {
+  std::vector<nlohmann::json> trace_events;
+  auto pid = lite::GetCurrentPid();
+  for (const auto &kernel : kernel_infos) {
+    uint64_t relative_start_time = kernel.start_time - first_op_start_time;
+    uint64_t relative_end_time = kernel.end_time - first_op_start_time;
+    uint64_t op_time = relative_end_time - relative_start_time;
+    std::string backend;
+    switch (kernel.arch) {
+      case kernel::kCPU:
+        backend = "CPU";
+        break;
+      case kernel::kGPU:
+        backend = "GPU";
+        break;
+      case kernel::kDSP:
+        backend = "DSP";
+        break;
+      case kernel::kDelegate:
+        backend = "NPU";
+        break;
+      default:
+        backend = "Unknown!";
+        break;
+    }
+    nlohmann::json event;
+    event["name"] = kernel.name + "[" + std::to_string(op_time / FloatMSEC) + "ms]";
+    event["ph"] = "X";
+    event["ts"] = relative_start_time;
+    event["dur"] = op_time;
+    event["pid"] = pid;
+    event["tid"] = kernel.tid;
+    event["cat"] = "Operator";
+    nlohmann::json input_shapes_json = nlohmann::json::array();
+    std::transform(kernel.input_shape.begin(), kernel.input_shape.end(), std::back_inserter(input_shapes_json),
+                   [](const std::vector<int64_t> &shape) { return lite::ShapeVectorToStr(shape); });
+    nlohmann::json input_dtypes_json = nlohmann::json::array();
+    std::transform(kernel.input_dtype.begin(), kernel.input_dtype.end(), std::back_inserter(input_dtypes_json),
+                   [](const DataType &dtype) { return lite::DataTypeToString(dtype); });
+    event["args"] = {{"start_time", relative_start_time},
+                     {"end_time", relative_end_time},
+                     {"backend", backend},
+                     {"op_type", kernel.type},
+                     {"input_shapes", input_shapes_json},
+                     {"input_dtypes", input_dtypes_json}};
+    trace_events.push_back(event);
+  }
+  nlohmann::json output_json;
+  output_json["traceEvents"] = trace_events;
+  std::string filename = std::to_string(first_op_start_time) + "_tracing.json";
+  std::ofstream json_file(filename);
+  if (json_file.is_open()) {
+    json_file << output_json.dump(kJsonIndentSpaces);
+    json_file.close();
+    MS_LOG(INFO) << "Trace file generated: " << filename;
+  } else {
+    MS_LOG(ERROR) << "Failed to open trace file: " << filename;
+    return kLiteError;
+  }
+  return kSuccess;
+}
+
+Status ModelImpl::RunGraphWithTracing() {
+  MSKernelCallBack before = nullptr;
+  MSKernelCallBack after = nullptr;
+  std::vector<KernelInfo> kernel_infos;
+  std::unordered_map<std::string, uint64_t> op_start_times;
+  uint64_t first_op_start_time = 0;
+  bool first_op_set = false;
+  before = [&](const std::vector<mindspore::MSTensor> &before_inputs,
+               const std::vector<mindspore::MSTensor> &before_outputs, const MSCallBackParam &call_param) {
+    if (before_inputs.empty()) {
+      MS_LOG(INFO) << "The num of beforeInputs is empty";
+    }
+    if (before_outputs.empty()) {
+      MS_LOG(INFO) << "The num of beforeOutputs is empty";
+    }
+    auto op_start_time = lite::GetTimeUs();
+    std::string op_name = call_param.node_name;
+    if (!first_op_set) {
+      first_op_start_time = op_start_time;
+      first_op_set = true;
+    }
+    op_start_times[op_name] = op_start_time;
+    return true;
+  };
+  after = [&](const std::vector<mindspore::MSTensor> &after_inputs,
+              const std::vector<mindspore::MSTensor> &after_outputs, const MSCallBackParam &call_param) {
+    if (after_inputs.empty()) {
+      MS_LOG(INFO) << "The num of afterInputs is empty";
+    }
+    if (after_outputs.empty()) {
+      MS_LOG(INFO) << "The num of afterOutputs is empty";
+    }
+    std::string op_name = call_param.node_name;
+    std::string op_type = call_param.node_type;
+    auto arch = call_param.arch;
+    auto it = op_start_times.find(op_name);
+    if (it != op_start_times.end()) {
+      uint64_t op_start_time = it->second;
+      auto op_end_time = lite::GetTimeUs();
+      std::vector<std::vector<int64_t>> input_shapes;
+      std::vector<DataType> input_dtypes;
+      for (const auto &input : after_inputs) {
+        input_shapes.push_back(input.Shape());
+        input_dtypes.push_back(input.DataType());
+      }
+      int tid;
+      if (arch == kernel::kDSP) {
+        tid = DSPTid;
+      } else if (arch == kernel::kDelegate) {
+        tid = PNNATid;
+      } else {
+        tid = lite::GetCurrentTid();
+      }
+      kernel_infos.push_back({op_name, op_type, arch, op_start_time, op_end_time, input_shapes, input_dtypes, tid});
+      op_start_times.erase(it);
+    }
+    return true;
+  };
+  auto result = RunGraph(before, after);
+  if (result == kSuccess) {
+    auto ret = ExportTraceData(kernel_infos, first_op_start_time);
+    if (ret != kSuccess) {
+      MS_LOG(ERROR) << "Failed to export trace data!";
+      return ret;
+    }
+  }
+  return result;
+}
+
 Status ModelImpl::Predict(const std::vector<MSTensor> &inputs, std::vector<MSTensor> *outputs,
                           const MSKernelCallBack &before, const MSKernelCallBack &after) {
   MS_CHECK_TRUE_MSG(session_ != nullptr, kLiteNullptr, "Model has not been Built, or Model Build failed!");
   MS_CHECK_TRUE_MSG(outputs != nullptr, kLiteError, "outputs is nullptr!");
   auto input_tensors = session_->GetInputs();
-  if (input_tensors.empty()) {
-    MS_LOG(ERROR) << "Failed to get input tensor!";
-    return kLiteError;
-  }
+  MS_CHECK_TRUE_MSG(!input_tensors.empty(), kLiteError, "Failed to get input tensor!");
   if (input_tensors.size() != inputs.size()) {
     MS_LOG(ERROR) << "Wrong input size " << inputs.size() << ", session input tensor size " << input_tensors.size();
     return kLiteError;
@@ -462,7 +634,11 @@ Status ModelImpl::Predict(const std::vector<MSTensor> &inputs, std::vector<MSTen
       MS_LOG(ERROR) << "Tensor " << user_input.Name() << " has no data.";
       return kLiteInputTensorError;
     }
-    if (user_input.Name() != input->tensor_name() && user_input.Name() != "MindDataTensor") {
+    if (user_input.Name() == "MindDataTensor") {
+      MS_LOG(ERROR) << "MindDataTensor is not supported since 2.8.0";
+      return kLiteInputTensorError;
+    }
+    if (user_input.Name() != input->tensor_name()) {
       MS_LOG(WARNING) << "Tensor " << user_input.Name() << " has a different name from input" << input->tensor_name()
                       << ".";
     }
@@ -561,7 +737,13 @@ Status ModelImpl::Predict(const std::vector<MSTensor> &inputs, std::vector<MSTen
     }
   }
 
-  auto ret = RunGraph(before, after);
+  auto tracing = GetConfig(lite::kKernelTracingSection, lite::kEnableTracing);
+  Status ret;
+  if (tracing == lite::kEnableValue) {
+    ret = RunGraphWithTracing();
+  } else {
+    ret = RunGraph(before, after);
+  }
   ResetTensorData(old_data, input_tensors);
   if (ret != kSuccess) {
     MS_LOG(ERROR) << "Run graph failed!ret = " << ret;
@@ -591,10 +773,7 @@ Status ModelImpl::Predict(const std::vector<MSTensor> &inputs, std::vector<MSTen
   }
 
   auto res = GetOutputs();
-  if (res.empty()) {
-    MS_LOG(ERROR) << "Empty outputs!";
-    return kLiteError;
-  }
+  MS_CHECK_TRUE_MSG(!res.empty(), kLiteError, "Empty outputs!");
   outputs->clear();
   outputs->insert(outputs->end(), res.begin(), res.end());
   return kSuccess;
@@ -1026,16 +1205,28 @@ float ModelImpl::GetLearningRate() {
   return session_->GetLearningRate();
 }
 
-lite::LiteSession *ModelImpl::CreateLiteSession(const std::shared_ptr<lite::InnerContext> &context) {
+lite::LiteSession *ModelImpl::CreateLiteSession(const std::shared_ptr<lite::InnerContext> &context, bool use_cache) {
   if (context == nullptr) {
     MS_LOG(ERROR) << "context is nullptr";
     return nullptr;
   }
   lite::LiteSession *session = nullptr;
 #ifdef SUPPORT_NNRT_METAGRAPH
+  if (!use_cache) {
+    // This is a fresh converted context; keep the caller's cache settings intact.
+    for (auto &device : context->device_list_) {
+      if (device.device_type_ != lite::DT_NNRT) {
+        continue;
+      }
+      auto &extensions = device.device_info_.nnrt_device_info_.extensions_;
+      extensions.erase(std::remove_if(extensions.begin(), extensions.end(), [](const lite::Extension &extension) {
+        return extension.name == "CachePath" || extension.name == "CacheVersion";
+      }), extensions.end());
+    }
+  }
   auto iter = std::find_if(context->device_list_.begin(), context->device_list_.end(),
                            [](lite::DeviceContext &device) { return device.device_type_ == lite::DT_NNRT; });
-  if (iter != context->device_list_.end()) {
+  if (use_cache && iter != context->device_list_.end()) {
     const auto &nnrt_device_info = iter->device_info_.nnrt_device_info_;
     if (lite::CacheSession::IsKirinNPUWithOnlineInference(nnrt_device_info.device_id_)) {
       const auto &extensions = nnrt_device_info.extensions_;
@@ -1079,77 +1270,68 @@ lite::LiteSession *ModelImpl::CreateLiteSession(const std::shared_ptr<lite::Inne
   return session;
 }
 
-bool ModelImpl::IsValidDoubleNum(const std::string &num_str) {
-  if (num_str.empty()) {
-    return false;
-  }
-  std::istringstream iss(num_str);
-  double d;
-  iss >> std::noskipws >> d;
-  return iss.eof() && !iss.fail();
-}
-
 int ModelImpl::ModelDeObfuscate() {
-  float obf_ratio = -1.0;
-  auto iter = config_info_.find(kBuildSection);
-  if (iter != config_info_.end()) {
-    auto item_runner = iter->second.find(kObfRatioKey);
-    if (item_runner != iter->second.end()) {
-      if (IsValidDoubleNum(iter->second.at(kObfRatioKey))) {
-        float candidate_obf_ratio = std::stof(iter->second.at(kObfRatioKey));
-        if (!lite::FloatCompare(candidate_obf_ratio, 1.0) && !lite::FloatCompare(candidate_obf_ratio, 0.0)) {
-          // obtain legal obf_ratio
-          obf_ratio = candidate_obf_ratio;
-        }
-      } else {
-        MS_LOG(ERROR) << "Obfuscate ratio should be float but got " << iter->second.at(kObfRatioKey);
+  // Keep the ratio-based obfuscation path used by existing OHOS models.
+  float obf_ratio = -1.0f;
+  auto section = config_info_.find(kBuildSection);
+  if (section != config_info_.end()) {
+    auto item = section->second.find(kObfRatioKey);
+    if (item != section->second.end()) {
+      float candidate = 0.0f;
+      std::istringstream stream(item->second);
+      stream >> std::noskipws >> candidate;
+      if (stream.fail() || !stream.eof() || !std::isfinite(candidate)) {
+        MS_LOG(ERROR) << "Invalid obfuscate ratio: " << item->second;
         return RET_ERROR;
+      }
+      if (!lite::FloatCompare(candidate, 1.0f) && !lite::FloatCompare(candidate, 0.0f)) {
+        obf_ratio = candidate;
       }
     }
-  } else {
-    MS_LOG(INFO) << "No obfuscate key find in config file";
   }
-  if (obf_ratio > 50.0) {
-    MS_LOG(ERROR) << "Obf ratio is greater than 50. Please set it within the range of (0, 50]";
+  if (obf_ratio > 50.0f) {
+    MS_LOG(ERROR) << "Obf ratio is greater than 50.";
     return RET_ERROR;
   }
-
+  if (graph_ == nullptr || graph_->graph_data_ == nullptr) {
+    return RET_ERROR;
+  }
   auto model = graph_->graph_data_->lite_model();
-  std::string tensor_name = "";
-  for (auto node : model->graph_.all_nodes_) {
-    if (node->name_.find(kObfNodeName) != std::string::npos) {
-      auto idx = node->input_indices_[kDataIndex];
-      auto *tensor = model->graph_.all_tensors_[idx];
-      if (tensor == nullptr) {
-        MS_LOG(ERROR) << "Obfuscate tensor is null.";
-        return RET_ERROR;
-      }
-      if (tensor->name() != nullptr) {
-        tensor_name = tensor->name()->str();
-      }
+  if (model == nullptr) {
+    return RET_ERROR;
+  }
+  std::string tensor_name;
+  for (auto *node : model->graph_.all_nodes_) {
+    if (node == nullptr || node->name_.find(kObfNodeName) == std::string::npos) {
+      continue;
+    }
+    if (node->input_indices_.size() <= kDataIndex) {
+      MS_LOG(ERROR) << "Obfuscate node has no ratio input.";
+      return RET_ERROR;
+    }
+    auto index = node->input_indices_[kDataIndex];
+    if (index >= model->graph_.all_tensors_.size()) {
+      MS_LOG(ERROR) << "Obfuscate tensor index is invalid.";
+      return RET_ERROR;
+    }
+    auto *tensor = model->graph_.all_tensors_[index];
+    if (tensor == nullptr) {
+      return RET_ERROR;
+    }
+    if (tensor->name() != nullptr) {
+      tensor_name = tensor->name()->str();
     }
   }
   if (tensor_name.empty()) {
-    MS_LOG(INFO) << "Could not find corresponding tensor of the obfuscate value";
     return RET_OK;
   }
-  MS_LOG(DEBUG) << "Find obfuscate value in tensor " << tensor_name;
-
-  float data[1] = {obf_ratio};
-  auto new_tensor =
-    MSTensor::CreateTensor(tensor_name, mindspore::DataType::kNumberTypeFloat32, {1, 1}, data, kFloatSize);
-  if (new_tensor == nullptr) {
-    MS_LOG(ERROR) << "Create tensor failed";
+  using TensorPtr = std::unique_ptr<MSTensor, decltype(&MSTensor::DestroyTensorPtr)>;
+  TensorPtr tensor(MSTensor::CreateTensor(tensor_name, DataType::kNumberTypeFloat32, {1, 1}, &obf_ratio,
+                                        sizeof(obf_ratio)), MSTensor::DestroyTensorPtr);
+  if (tensor == nullptr) {
     return RET_ERROR;
   }
-  std::vector<mindspore::MSTensor> modify_tensors;
-  modify_tensors.emplace_back(*new_tensor);
-  auto ret = this->UpdateWeights(modify_tensors);
-  if (ret != kSuccess) {
-    MS_LOG(ERROR) << "UpdateWeights failed.";
-    return RET_ERROR;
-  }
-  return RET_OK;
+  return UpdateWeights({*tensor}) == kSuccess ? RET_OK : RET_ERROR;
 }
 
 Status ModelImpl::Finalize() {

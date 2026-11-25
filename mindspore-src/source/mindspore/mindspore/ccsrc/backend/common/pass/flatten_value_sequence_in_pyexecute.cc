@@ -21,10 +21,10 @@
 #include <vector>
 #include <string>
 #include "include/runtime/hardware_abstract/kernel_base/kernel_info.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/anfalgo.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/anfalgo.h"
+#include "primitive/framework_ops.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
 
 namespace mindspore {
 namespace opt {
@@ -104,7 +104,7 @@ const AnfNodePtr FlattenValueSequenceInPyExecute::Process(const FuncGraphPtr &fu
   }
   auto input_reshape_types = AnfAlgo::GetAllInputReshapeType(node);
   if (input_num != input_reshape_types.size()) {
-    MS_LOG(WARNING) << "Invalid input reshape type size:" << input_reshape_types.size() << " and fix to:" << input_num;
+    MS_LOG(INFO) << "Invalid input reshape type size:" << input_reshape_types.size() << " and fix to:" << input_num;
     input_reshape_types = std::vector<std::string>(input_num, "");
     auto build_info = AnfAlgo::GetSelectKernelBuildInfo(node);
     MS_EXCEPTION_IF_NULL(build_info);
@@ -149,7 +149,7 @@ const AnfNodePtr FlattenValueSequenceInPyExecute::Process(const FuncGraphPtr &fu
     FlattenSequence(value->cast<ValueSequencePtr>(), func_graph, &new_inputs, &input_build_info);
   }
   if (is_update) {
-    const auto &new_cnode = func_graph->NewCNode(new_inputs);
+    const auto &new_cnode = NewCNode(new_inputs, func_graph);
     MS_EXCEPTION_IF_NULL(new_cnode);
     MS_LOG(DEBUG) << "Update pyexecute node from:" << node->DebugString() << " to:" << new_cnode->DebugString()
                   << " input format size from:" << input_formats.size() << " to:" << input_build_info.formats.size();

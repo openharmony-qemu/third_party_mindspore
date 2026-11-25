@@ -14,35 +14,44 @@
 # ============================================================================
 """Checkpoint related classes and functions."""
 
+import time
+import math
+import json
 import os
+import textwrap
 from mindspore.utils import _tft_handler
 from mindspore.train.serialization import save_checkpoint
 from mindspore.train.callback._callback import Callback
+from mindspore.train.callback._checkpoint import ModelCheckpoint
 from mindspore import context, ops
 from mindspore.common.parameter import Parameter
 from mindspore.common.tensor import Tensor
 from mindspore.communication import get_rank, get_group_size
+from mindspore.communication.management import GlobalComm
 from mindspore import log as logger
+from mindspore.parallel._cell_wrapper import SingleCommunicator
 from mindspore.train.serialization import _get_cur_rank_dp
 from mindspore._c_expression import _repair_device, _stop_device, _tft_sem_post, _tft_sem_enable
-from mindspore._c_expression import _rebuild_world_group, _rebuild_sub_group, _finalize_comm, _clean_rootinfo
+from mindspore._c_expression import _rebuild_group, _finalize_comm
 from mindspore._c_expression import clean_tdt_channel
 from mindspore._c_expression import _pre_launch_send_recv
 from mindspore._c_expression import send_recv, reset_params, direct_copy_to_host
 from mindspore._c_expression import _reg_snapshot_params, _reset_snapshot_state, _clear_snapshot_saving_flag
 from mindspore._c_expression import CollectiveManager
-from mindspore._c_expression import _get_uce_process_strategy, _get_uce_mem_info
+from mindspore._c_expression import _get_uce_process_strategy, _get_uce_mem_info, _reset_opt_event_info
 from mindspore.ops.operations.manually_defined._inner import TensorReport
 import mindspore
 import mindspore.common.dtype as mstype
 from mindspore import runtime
-from mindspore._c_expression import set_is_arf
+from mindspore._c_expression import set_is_arf, check_is_arf
+
+_ATO_SECTION_PREFIX = "__SECTION__:"
 
 
 def _get_ckpt_dir(step, ckpt_save_path, is_tmp_file):
     """ Common func to generate ckpt dir name."""
     tmp = "_tmp" if is_tmp_file else ""
-    mid_dir = f"tft_saved_checkpoints-step_{str(step)}{tmp}"
+    mid_dir = f"ttp_saved_checkpoints-step_{str(step)}{tmp}"
     return os.path.join(ckpt_save_path, mid_dir)
 
 
@@ -153,14 +162,12 @@ def _tft_clean_callback(is_uce_error, args, ctx):
         else:
             ret = 1
     clean_tdt_channel()
-    logger.warning("Enter _tft_clean_callback resume_hccl_comm")
-    CollectiveManager.get_instance().resume_hccl_comm()
+    if ctx.tft.tft_get_repair_type() == "retry":
+        logger.warning("Enter _tft_clean_callback resume_hccl_comm")
+        CollectiveManager.get_instance().resume_hccl_comm()
     logger.warning("Finish _tft_clean_callback, ret: {}".format(ret))
     if ctx.tft.tft_get_repair_type() == "recover":
         _reset_snapshot_state()
-        logger.warning(f"Destroy hcom")
-        _finalize_comm()
-        logger.warning(f"Destroy hcom end")
     return ret
 
 
@@ -172,40 +179,366 @@ def _tft_stop_callback(args, cb_ctx):
     cb_ctx.is_uce_rank = False
     _stop_device(cb_ctx.device_id)
     if cb_ctx.tft.tft_get_repair_type() == "recover":
-        logger.warning(f"Reset limit step")
+        logger.warning("Reset limit step")
         cb_ctx.tft.tft_reset_limit_step()
     logger.warning("Finish _tft_stop_callback")
 
 
-def _tft_rebuild_sub_groups(fault_ranks, args, ctx):
+def _tft_rebuild_groups(fault_ranks, args, ctx):
     """Callback used for TFT Rebuild Group function."""
-    logger.warning(f"Enter _tft_rebuild_sub_groups, device id: {ctx.device_id}")
-    _rebuild_world_group()
-    _rebuild_sub_group()
+    logger.warning(f"Enter _tft_rebuild_groups, device id: {ctx.device_id}")
+    _finalize_comm()
+    _rebuild_group()
     set_is_arf(True)
-    logger.warning(f"try to pre launch send recv before real launch")
+    logger.warning("try to pre launch send recv before real launch")
     _pre_launch_send_recv(context.get_context('device_id'))
-    logger.warning(f"Pre launch send recv before real launch end")
-    logger.warning("Enter _tft_rebuild_sub_groups ok ")
+    logger.warning("Pre launch send recv before real launch end")
+    logger.warning("Enter _tft_rebuild_groups ok ")
+
+
+class AdaptTrainOptimizer():
+    """
+    Adaptive Training checkpoint optimizer for TFT fault handling.
+
+    This class records failure statistics and step/ckpt timing to compute a recommended
+    checkpoint interval based on a failure-rate-based policy. Before reaching the ATO
+    threshold, it only records statistics and reports insufficient statistics without
+    generating a recommendation.
+
+    Note:
+        This class does not save checkpoints by itself. It only collects statistics and
+        computes a recommended interval.
+
+    Args:
+        ato_path (str): Path to the JSON file used to persist ATO statistics.
+        ato_threshold (int): Minimum failure count required before applying the
+            failure-rate-based policy.
+    """
+    def __init__(self, ato_path, ato_threshold):
+        self._ato_path = ato_path
+        self._ato_threshold = ato_threshold
+        self._failure_count = 0
+        self._total_steps = 0
+        self._failure_rate = 0
+        self._avg_checkpoint_time = None
+        self._avg_step_time = None
+        self.ckpt_obj = None
+        self.step_start_time = None
+        self._load_failure_rate_from_json(self._ato_path)
+
+        self._interval_comm = SingleCommunicator(GlobalComm.WORLD_COMM_GROUP)
+        self._group_size = get_group_size()
+        self.step_times = []
+        self.checkpoint_times = []
+
+    def bind_ckpt_obj(self, ckpt_obj):
+        """Bind the ModelCheckpoint instance for ATO checkpoint logic."""
+        if not isinstance(ckpt_obj, ModelCheckpoint):
+            raise ValueError("ATO checkpoint optimization expects a ModelCheckpoint instance.")
+        self.ckpt_obj = ckpt_obj
+
+    def _load_failure_rate_from_json(self, path):
+        """Load failure statistics from a JSON file."""
+        if not os.path.exists(path):
+            self._failure_count = 0
+            self._total_steps = 0
+            self._failure_rate = 0
+        else:
+            with open(path, "r", encoding="utf-8") as f:
+                info = json.load(f)
+            self._failure_count = info.get("failure_count")
+            self._total_steps = info.get("total_steps", 0)
+            self._failure_rate = self._failure_count / self._total_steps if self._total_steps else 0.0
+
+    def _save_fault_info_json(self, failure_count, total_steps):
+        """Persist failure statistics to a JSON file."""
+        if get_rank() != 0:
+            return
+        data = {
+            "failure_count": failure_count,
+            "total_steps": total_steps
+        }
+        ato_dir = os.path.dirname(self._ato_path)
+        if ato_dir:
+            os.makedirs(ato_dir, exist_ok=True)
+        with open(self._ato_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+
+    def handle_fault(self, exc, cur_step):
+        """
+        Record fault info and compute a recommended checkpoint interval.
+
+        This function updates failure statistics, persists them to JSON, and logs a
+        recommended save interval when enough timing data is available.
+        """
+        if isinstance(exc, RuntimeError):
+            self._failure_count += 1
+        save_checkpoint_steps = self.ckpt_obj._config.save_checkpoint_steps  # pylint: disable=W0212
+        self._total_steps += cur_step
+        self._save_fault_info_json(self._failure_count, self._total_steps)
+        self._collect_checkpoint_times()
+
+        self._avg_checkpoint_time = self._get_avg_checkpoint_time()
+        self._avg_step_time = self._get_avg_step_time()
+        if self._avg_checkpoint_time is None or self._avg_step_time is None:
+            logger.warning(f"Insufficient timing data: only {cur_step} steps recorded; "
+                           f"checkpoint interval is {save_checkpoint_steps}.")
+        else:
+            if self._failure_count < self._ato_threshold:
+                logger.warning("Insufficient statistics for ATO checkpoint calculation. "
+                               f"Current failure_count: {self._failure_count}, ato_threshold: "
+                               f"{self._ato_threshold}")
+            else:
+                self._failure_rate = (
+                    self._failure_count / self._total_steps if self._total_steps else 0.0
+                )
+                if self._failure_rate == 0:
+                    logger.warning("Failure rate is zero, cannot compute failure-rate-based checkpoint interval.")
+                else:
+                    new_interval = self._calculate_failure_rate_phase_interval()
+                    old_interval_ratio = self._calculate_effective_training_ratio(save_checkpoint_steps)
+                    new_interval_ratio = self._calculate_effective_training_ratio(new_interval)
+                    self._generate_ckpt_suggestion_log(save_checkpoint_steps, new_interval,
+                                                       old_interval_ratio, new_interval_ratio)
+
+    def _calculate_failure_rate_phase_interval(self):
+        """Compute recommended interval in failure-rate-based phase."""
+        optimal_interval = math.sqrt(2 * self._avg_checkpoint_time / (self._failure_rate * self._avg_step_time))
+        new_interval = self._comm_interval_step(optimal_interval)
+        return new_interval
+
+    def _format_duration(self, duration):  # pylint: disable=H3607
+        """Format duration values for terminal output."""
+        return f"{duration:.3f} s"
+
+    def _format_ratio(self, ratio):  # pylint: disable=H3607
+        """Format ratio values as percentages for terminal output."""
+        return f"{ratio:.2%}"
+
+    def _calculate_effective_training_ratio(self, interval):
+        """Calculate effective training ratio for a checkpoint interval."""
+        failure_recovery_time = 0.5 * self._failure_rate * interval * self._avg_step_time
+        all_train_time = self._avg_step_time + self._avg_checkpoint_time / interval + failure_recovery_time
+        effective_ratio = self._avg_step_time / all_train_time
+        return effective_ratio
+
+    def _get_avg_checkpoint_time(self):
+        """Get the average checkpoint save time."""
+        if self.checkpoint_times:
+            return sum(self.checkpoint_times) / len(self.checkpoint_times)
+        return None
+
+    def _collect_checkpoint_times(self):
+        """Collect completed checkpoint save durations from the bound checkpoint callback."""
+        if not hasattr(self.ckpt_obj, "save_info_list"):
+            return
+        checkpoint_times = []
+        for save_info_dict in self.ckpt_obj.save_info_list.values():
+            ckpt_info = save_info_dict.get("ckpt", {})
+            save_start_time = ckpt_info.get("save_start_time")
+            save_end_time = ckpt_info.get("save_end_time")
+            if save_start_time is None or save_end_time is None:
+                continue
+            checkpoint_times.append(max(0.0, save_end_time - save_start_time))
+        self.checkpoint_times = checkpoint_times
+
+    def _get_avg_step_time(self, interval_step=2000):
+        """Get the average step time."""
+        if len(self.step_times) <= 1:
+            return None
+        if len(self.step_times) <= interval_step:
+            return sum(self.step_times[1:]) / len(self.step_times[1:])
+        return sum(self.step_times[-interval_step:]) / len(self.step_times[-interval_step:])
+
+    def _comm_interval_step(self, interval_step):
+        """Aggregate interval step across ranks and return an integer interval."""
+        if self._group_size == 1:
+            return max(1, int(round(interval_step)))
+        new_interval = self._interval_comm(Tensor(int(round(interval_step)), dtype=mstype.int32))
+        return max(1, int(new_interval.asnumpy().item() / self._group_size))
+
+    @staticmethod
+    def _make_table_border(total_width):
+        """Build a table border line."""
+        return "+" + "-" * total_width + "+"
+
+    @staticmethod
+    def _max_table_line_length(text):
+        """Get max line length in table text."""
+        return max(len(line) for line in str(text).splitlines() or [""])
+
+    @classmethod
+    def _get_ckpt_suggestion_table_layout(cls, info_items, title):
+        """Calculate table column widths and total width."""
+        normal_items = [item for item in info_items if not item[0].startswith(_ATO_SECTION_PREFIX)]
+        section_titles = [item[0][len(_ATO_SECTION_PREFIX):] for item in info_items
+                          if item[0].startswith(_ATO_SECTION_PREFIX)]
+        col_widths = (
+            max(len("Item"), max(cls._max_table_line_length(k) for k, _, _ in normal_items)) + 2,
+            max(len("Value"), max(cls._max_table_line_length(v) for _, v, _ in normal_items)) + 2,
+            min(78, max(len("Description"), max(cls._max_table_line_length(d) for _, _, d in normal_items))) + 2,
+        )
+        total_width = sum(col_widths) + 8
+        total_width = max(total_width, len(title) + 2)
+        if section_titles:
+            total_width = max(total_width, max(len(section_title) for section_title in section_titles) + 2)
+        return col_widths, total_width
+
+    @staticmethod
+    def _format_table_header(col_widths):
+        """Format table header row."""
+        col1_width, col2_width, col3_width = col_widths
+        return f"| {'Item':<{col1_width}} | {'Value':<{col2_width}} | {'Description':<{col3_width}} |"
+
+    @classmethod
+    def _append_table_section(cls, lines, key, total_width, header_line):
+        """Append a table section header."""
+        section_title = key[len(_ATO_SECTION_PREFIX):]
+        lines.append(f"|{section_title:^{total_width}}|")
+        lines.append(cls._make_table_border(total_width))
+        lines.append(header_line)
+        lines.append(cls._make_table_border(total_width))
+
+    def _append_table_row(self, lines, item, col_widths, total_width):
+        """Append a wrapped table row."""
+        key, value, desc = item
+        key_lines = self._wrap_table_cell(key, col_widths[0])
+        value_lines = self._wrap_table_cell(value, col_widths[1])
+        desc_lines = self._wrap_table_cell(desc, col_widths[2])
+        for idx in range(max(len(key_lines), len(value_lines), len(desc_lines))):
+            row_values = (
+                key_lines[idx] if idx < len(key_lines) else "",
+                value_lines[idx] if idx < len(value_lines) else "",
+                desc_lines[idx] if idx < len(desc_lines) else "",
+            )
+            lines.append(
+                f"| {row_values[0]:<{col_widths[0]}} | {row_values[1]:<{col_widths[1]}} | "
+                f"{row_values[2]:<{col_widths[2]}} |")
+        lines.append(self._make_table_border(total_width))
+
+    def _build_ckpt_suggestion_table(self, info_items, title="ATO CKPT Recommendations"):
+        """Build a formatted table string."""
+        col_widths, total_width = self._get_ckpt_suggestion_table_layout(info_items, title)
+        header_line = self._format_table_header(col_widths)
+
+        lines = [self._make_table_border(total_width)]
+        lines.append(f"|{title:^{total_width}}|")
+        lines.append(self._make_table_border(total_width))
+
+        for item in info_items:
+            if item[0].startswith(_ATO_SECTION_PREFIX):
+                self._append_table_section(lines, item[0], total_width, header_line)
+                continue
+            self._append_table_row(lines, item, col_widths, total_width)
+        return "\n".join(lines)
+
+    def _wrap_table_cell(self, text, width):  # pylint: disable=H3607
+        """Wrap table cell content while preserving manual newlines."""
+        wrapped_lines = []
+        content_width = max(1, width - 2)
+        for raw_line in str(text).splitlines() or [""]:
+            if not raw_line:
+                wrapped_lines.append("")
+                continue
+            wrapped_lines.extend(
+                textwrap.wrap(
+                    raw_line,
+                    width=content_width,
+                    break_long_words=False,
+                    break_on_hyphens=False
+                ) or [""])
+        return wrapped_lines
+
+    def _build_current_status_items(self, old_interval, old_interval_ratio):
+        """Build table items for the current status section."""
+        return [
+            ("__SECTION__:Current Status", "", ""),
+            ("Failure Count", str(self._failure_count), "Observed training fault count"),
+            ("Total Steps", str(self._total_steps), "Total training steps used for statistics"),
+            ("Failure Rate", f"{self._failure_rate:.8f}",
+             "Fault count divided by total training steps"),
+            ("Step Time", self._format_duration(self._avg_step_time), "Average time per training step"),
+            ("CKPT Save Time", self._format_duration(self._avg_checkpoint_time), "Average checkpoint save time"),
+            ("Current CKPT Interval", f"{old_interval} steps", "Current checkpoint save interval"),
+            ("Current Effective Training Ratio", self._format_ratio(old_interval_ratio),
+             "Current pure-training share of the overall end-to-end time"),
+        ]
+
+    def _build_effective_training_tuning_items(self, old_interval, new_interval, old_interval_ratio,
+                                               new_interval_ratio):
+        """Build table items for the tuning suggestion."""
+        if old_interval == new_interval:
+            return [
+                ("__SECTION__:Effective Training Time Tuning Suggestion", "", ""),
+                ("Checkpoint Frequency Status", f"{old_interval} steps",
+                 "The computed recommendation matches the current checkpoint save interval.\n"
+                 "The current setting is already the optimal checkpoint save frequency under "
+                 "the observed fault rate and timing statistics.\n"
+                 "No yaml update is required."),
+            ]
+
+        ckpt_prefix = getattr(self.ckpt_obj, "origin_prefix", None)
+        if not isinstance(ckpt_prefix, str) or not ckpt_prefix:
+            ckpt_prefix = "example"
+        yaml_update_hint = (
+            "callbacks:\n"
+            "  - type: MFLossMonitor  # Prints training progress information\n"
+            "  - type: CheckpointMonitor  # Saves model weights during training\n"
+            f"    prefix: \"{ckpt_prefix}\"  # Prefix for saved file names\n"
+            f"    save_checkpoint_steps: {new_interval}  # Interval steps for saving model weights"
+        )
+        value_text = self._format_ratio(new_interval_ratio)
+        if old_interval_ratio > 0:
+            improvement = (new_interval_ratio - old_interval_ratio) / old_interval_ratio * 100
+            value_text = f"{value_text} ({improvement:+.2f}%)"
+
+        return [
+            ("__SECTION__:Effective Training Time Tuning Suggestion", "", ""),
+            ("Suggested CKPT Interval", f"{new_interval} steps",
+             f"Recommended checkpoint save interval derived from the observed fault frequency and timing statistics.\n"
+             f"Update the CheckpointMonitor save interval from {old_interval} to {new_interval}.\n"
+             "Example yaml configuration:\n"
+             f"{yaml_update_hint}\n"
+             "Calculation formula: sqrt(2 * t_ckpt / (failure_rate * t_step))"),
+            ("Suggested Effective Training Ratio",
+             value_text,
+             f"Estimated pure-training share of the end-to-end time after applying the suggested checkpoint interval.\n"
+             f"The effective training ratio is expected to increase from {self._format_ratio(old_interval_ratio)} "
+             f"to {self._format_ratio(new_interval_ratio)}.\n"
+             "Calculation formula: (t_step * N) / (t_step * N + t_ckpt * N / I + "
+             "0.5 * failure_rate * I * t_step * N).\n"
+             "In this formula, I denotes the suggested checkpoint interval."),
+        ]
+
+    def _generate_ckpt_suggestion_log(self, old_interval, new_interval, old_interval_ratio, new_interval_ratio):
+        """Generate and print ATO checkpoint tuning details."""
+        if get_rank() != 0:
+            return None
+        table_items = self._build_current_status_items(old_interval, old_interval_ratio)
+        table_items.extend(self._build_effective_training_tuning_items(
+            old_interval, new_interval, old_interval_ratio, new_interval_ratio))
+        log_text = f"{self._build_ckpt_suggestion_table(table_items)}\n"
+        # Keep stdout output for compatibility with callers/tests that read the generated report directly.
+        print(log_text, flush=True)  # pylint: disable=print-used
+        return log_text
 
 
 class TrainFaultTolerance(Callback):
     """
-    This callback is used to enable the TFT feature
-    `MindIO TFT <https://www.hiascend.com/document/detail/zh/mindx-dl/600/clusterscheduling/ref/mindiottp/mindiotft001.html>`_
-    and will execute TFT operations during training process, such as TFT init, report and exception handle.
+    This callback is used to enable the TFT feature MindIO TFT and will execute TFT operations during training
+    process, such as TFT init, report and exception handling.
 
     Note:
         Required for Ascend graph mode only. And sink size must be less than or equal to 1.
 
     Args:
-        ckpt_save_path (str): Checkpoint save directory when failure occurs. When saved,
+        ckpt_save_path (str, optional): Checkpoint save directory when failure occurs. When saved,
             a new directory named 'ttp_saved_checkpoints-step_{cur_step_num}'
             is created in that directory. Default: ``None``.
         kwargs (dict): Other dictionary type parameters. When argument `ckpt_save_path` is ``None``, `kwargs` must
             provide a parameter named `ckpt_save_fn`, which points to a function used to save checkpoint. The
             prototype of `ckpt_save_fn` is ``def save_ckpt(cb_params, append_dict)``. When both `ckpt_save_path`
-            and `ckpt_save_fn` are provided, `ckpt_save_fn` is used in priority.
+            and `ckpt_save_fn` are provided, `ckpt_save_fn` is used preferentially.
 
     Raises:
         Exception: TFT init failed.
@@ -216,7 +549,7 @@ class TrainFaultTolerance(Callback):
             Before running the following examples, you need to configure the communication environment variables.
 
             It's recommended to use the msrun startup method.
-            Please see the `msrun start up
+            Please see the `msrun startup
             <https://www.mindspore.cn/tutorials/en/master/parallel/msrun_launcher.html>`_
             for more details.
 
@@ -232,7 +565,7 @@ class TrainFaultTolerance(Callback):
         >>> from mindspore.common.initializer import initializer, HeUniform
         >>> from mindspore.train import Model, TrainFaultTolerance
         >>> from mindspore import dataset as ds
-        >>> ms.set_context(mode=ms.GRAPH_MODE, jit_level='O2')
+        >>> ms.set_context(mode=ms.GRAPH_MODE)
         >>> ms.set_auto_parallel_context(parallel_mode=ms.ParallelMode.SEMI_AUTO_PARALLEL, pipeline_stages=2)
         >>> init()
         >>> ms.set_seed(1)
@@ -310,8 +643,12 @@ class TrainFaultTolerance(Callback):
     """
 
     def __init__(self, ckpt_save_path=None, **kwargs):
-        super(TrainFaultTolerance, self).__init__()
-        logger.info(f"MS_ENABLE_TFT: {os.getenv('MS_ENABLE_TFT', '')}")
+        super().__init__()
+        self.envs = None
+        if self._only_enable_ato():
+            ato_path, ato_threshold = self._get_ato_env_args()
+            self.ato = AdaptTrainOptimizer(ato_path, ato_threshold)
+            return
         if self._only_enable_tsp():
             self.tft = _tft_handler.get_tft()
             self._check_init()
@@ -326,7 +663,6 @@ class TrainFaultTolerance(Callback):
         self.device_id = context.get_context("device_id")
         self.cur_step_num = 0
         self.cur_epoch_num = 0
-        self.clean_unique_id = False
         # For TREError(Training Result Error) scene, parameter `ckpt_load_fn` must be provided to load checkpoint
         # from file for resuming training, the `ckpt_load_fn` is a function, prototype of which is:
         # `def load_checkpoint() -> tuple(dict, bool)`, the return value is a tuple containing 2 values,
@@ -349,6 +685,55 @@ class TrainFaultTolerance(Callback):
         _tft_sem_enable()
         self._tft_register()
 
+    def _only_enable_ato(self):
+        """Check whether ATO mode is enabled without other TFT modes."""
+        env_enable = os.getenv("MS_ENABLE_TFT", "")
+        ato_env = "ATO:1" in env_enable
+        non_ato_flags = ["TTP:1", "UCE:1", "ARF:1", "TRE:1", "TSP:1"]
+        if any(flag in env_enable for flag in non_ato_flags):
+            if ato_env:
+                raise ValueError("ATO checkpoint optimization is enabled but other non-ATO flags are also set, "
+                               "which may cause unexpected behavior. Please check environment variable MS_ENABLE_TFT.")
+            return False
+        return ato_env
+
+    def _get_ato_env_args(self):
+        """Get ATO enable flag and initialization arguments from `MS_ENABLE_TFT`."""
+        env_enable = os.getenv("MS_ENABLE_TFT", "")
+        env_content = env_enable.strip()
+        if env_content.startswith("{") and env_content.endswith("}"):
+            env_content = env_content[1:-1]
+        env_config = {}
+        for item in env_content.split(","):
+            item = item.strip()
+            if not item or ":" not in item:
+                continue
+            key, value = item.split(":", 1)
+            env_config[key.strip()] = value.strip()
+
+        ato_threshold_str = env_config.get("ATO_THRESHOLD")
+        if ato_threshold_str is None:
+            ato_threshold = 10
+        else:
+            if ato_threshold_str == "":
+                raise ValueError("ATO_THRESHOLD in MS_ENABLE_TFT cannot be empty")
+            try:
+                ato_threshold = int(ato_threshold_str)
+            except ValueError as e:
+                raise ValueError(f"ATO_THRESHOLD must be an integer, got '{ato_threshold_str}'") from e
+            if ato_threshold < 10:
+                raise ValueError("For ATO, 'ATO_THRESHOLD' in 'MS_ENABLE_TFT' must be "
+                                 "an integer greater than or equal to 10.")
+        ato_path = env_config.get("ATO_PATH")
+        if ato_path is None:
+            ato_path = "./ato_info.json"
+        else:
+            if ato_path == "":
+                raise ValueError("ATO_PATH in MS_ENABLE_TFT cannot be empty")
+            if not ato_path.endswith(".json"):
+                raise ValueError(f"ATO_PATH must be a JSON file path, got '{ato_path}'")
+        return ato_path, ato_threshold
+
     def _only_enable_tre(self):
         """Check if only configured MS_ENABLE_TFT='{TRE:1}'"""
         env_enable = os.getenv("MS_ENABLE_TFT", "")
@@ -366,7 +751,7 @@ class TrainFaultTolerance(Callback):
 
     @staticmethod
     def _enable_snapshot():
-        """Check whether parameter snapshot enabled"""
+        """Check whether parameter snapshot is enabled"""
         enable_step_tre = "TRE:2" in os.getenv("MS_ENABLE_TFT", "")
         enable_ckpt_d2h_async = os.getenv("MS_ENABLE_CKPT_D2H_ASYNC") == "1"
         return enable_step_tre or enable_ckpt_d2h_async
@@ -388,18 +773,18 @@ class TrainFaultTolerance(Callback):
         return "TRE:1" in env_enable and "TSP:1" in env_enable
 
     def _check_init(self):
-        """Check if the mindio-ttp had inited"""
+        """Check if the mindio-ttp had initialized"""
         if self.tft is None:
             tft_env = os.getenv("MS_ENABLE_TFT", "")
             if "ARF:1" in tft_env:
                 raise ValueError("Must init by _tft_handler.init(config=params) if use ARF.")
-            logger.warning(f"TFT handle not init, try to init")
+            logger.warning("TFT handle not init, try to init")
             _tft_handler.init(config=None)
             self.tft = _tft_handler.get_tft()
-            logger.warning(f"TFT handle init ok.")
+            logger.warning("TFT handle init ok.")
         device_target = context.get_context("device_target")
         if device_target != "Ascend":
-            raise ValueError(f"MindIO adataper only support on Ascend device but got device {device_target}!")
+            raise ValueError(f"MindIO adapter only support on Ascend device but got device {device_target}!")
 
     def _is_params_consistent(self):
         for key, param in self.cb_params.train_network.parameters_and_names():
@@ -409,7 +794,7 @@ class TrainFaultTolerance(Callback):
         return False
 
     def _set_tft_optimizer_replica(self, run_context):
-        """ Set Mindio TFT optimizer replica info, used internal. """
+        """Set Mindio TFT optimizer replica info, used internally."""
         cur_rank = get_rank()
         cb_params = run_context.original_args()
         train_network = cb_params.train_network
@@ -446,7 +831,7 @@ class TrainFaultTolerance(Callback):
             """
 
             def __init__(self, *args, **kwargs):
-                super(TFTOptSubCls, self).__init__(*args, **kwargs)
+                super().__init__(*args, **kwargs)
                 self.report = TensorReport()
                 self.report_end = TensorReport()
                 self.report_end.add_prim_attr("optimizer_end", True)
@@ -459,7 +844,7 @@ class TrainFaultTolerance(Callback):
                 tft_g_one_flag = self.depend(self.tft_g_one_flag, gradients)
                 self.tft_g_one_flag = self.allreduce_sum(tft_g_one_flag)
                 grads = self.depend(gradients, self.report("tft_report", self.tft_g_one_flag))
-                opt_ret = super(TFTOptSubCls, self).construct(grads, **kwargs)
+                opt_ret = super().construct(grads, **kwargs)
                 self.report_end("tft_report", self.tft_g_one_flag)
                 return opt_ret
 
@@ -469,7 +854,7 @@ class TrainFaultTolerance(Callback):
             """
 
             def __init__(self, *args, **kwargs):
-                super(TFTOptSnapShotCls, self).__init__(*args, **kwargs)
+                super().__init__(*args, **kwargs)
                 self.report = TensorReport()
                 self.report.add_prim_attr("side_effect_mem", True).add_prim_attr("snapshot", True)
                 self.dummy_input = Tensor([1], dtype=mstype.int32)
@@ -477,12 +862,12 @@ class TrainFaultTolerance(Callback):
             def construct(self, gradients, **kwargs):
                 """Add fake op TensorReport to insert wait event for copying parameters"""
                 self.report("tft_report", self.dummy_input)
-                opt_ret = super(TFTOptSnapShotCls, self).construct(gradients, **kwargs)
+                opt_ret = super().construct(gradients, **kwargs)
                 return opt_ret
 
         env_tft = os.getenv('MS_ENABLE_TFT', '')
-        features = ['TTP:1', 'UCE:1', 'ARF:1']
-        need_redundancy = any([env_tft.find(feat) >= 0 for feat in features])
+        features = ['TTP:1', 'UCE:1', 'ARF:1', 'HCCE:1']
+        need_redundancy = any([env_tft.find(feat) >= 0 for feat in features])  # pylint: disable=R1729
         return TFTOptSubCls if need_redundancy else TFTOptSnapShotCls
 
     def _tft_register(self):
@@ -493,7 +878,7 @@ class TrainFaultTolerance(Callback):
         self.tft.tft_register_stop_handler(_tft_stop_callback, self)
         self.tft.tft_register_clean_handler(_tft_clean_callback, self)
         self.tft.tft_register_repair_handler(_tft_repair_callback, self)
-        self.tft.tft_register_rebuild_group_handler(_tft_rebuild_sub_groups, self)
+        self.tft.tft_register_rebuild_group_handler(_tft_rebuild_groups, self)
         if "TSP:1" in os.getenv("MS_ENABLE_TFT", ""):
             self.tft.tft_register_stream_sync_handler(runtime.synchronize, self)
 
@@ -505,20 +890,17 @@ class TrainFaultTolerance(Callback):
         if reset_params(accu_grad_list) != 0:
             raise ValueError("Call reset_params failed.")
 
-    def _clear_unique_id(self):
-        """Clean unique id on first train step end"""
-        if not self.clean_unique_id and ("ARF:1" in os.getenv("MS_ENABLE_TFT", "")):
-            _clean_rootinfo()
-            self.clean_unique_id = True
-
     def on_train_step_begin(self, run_context):
         """
         Clear saving snapshot state at each step begin.
 
         Args:
             run_context (RunContext): Context of the train running. Refer to
-                                      :class:`mindspore.train.RunContext` for detail.
+                                      :class:`mindspore.train.RunContext` for details.
         """
+        if self._only_enable_ato():
+            self.ato.step_start_time = time.time()
+            return
         if self._enable_snapshot():
             _clear_snapshot_saving_flag()
 
@@ -528,8 +910,16 @@ class TrainFaultTolerance(Callback):
 
         Args:
             run_context (RunContext): Context of the train running. Refer to
-                                      :class:`mindspore.train.RunContext` for detail.
+                                      :class:`mindspore.train.RunContext` for details.
         """
+        if self._only_enable_ato():
+            cb_params = run_context.original_args()
+            if self.ato.step_start_time is not None:
+                step_time = time.time() - self.ato.step_start_time
+                if cb_params.dataset_sink_mode and cb_params.batch_num:
+                    step_time = step_time / cb_params.batch_num
+                self.ato.step_times.append(step_time)
+            return
         if self._only_enable_tre() or self._only_enable_ckpt_d2h_async():
             return
 
@@ -541,26 +931,50 @@ class TrainFaultTolerance(Callback):
             logger.info("Go into tft_pause_train.")
             self.tft.tft_pause_train(self.cur_step_num)
             return
-
         if self.has_init_replica is False:
             self.has_init_replica = True
+            # stable after training
+            self.envs = os.getenv("MS_ENABLE_TFT", "")
             self._set_tft_optimizer_replica(run_context)
+        self._end_update_report(cb_params)
+        self._reset_arf_on_step_end(run_context)
+
+    def _get_optim(self, cb_params):
+        """Get optimizer from cb_params"""
         if cb_params.optimizer is not None:
-            self.global_step = cb_params.optimizer.global_step.clone()
-            self.assign(cb_params.optimizer.tft_g_one_flag, self.g_one)
-        elif hasattr(cb_params.network, 'optimizer') and cb_params.network.optimizer is not None:
-            self.global_step = cb_params.network.optimizer.global_step.clone()
-            self.assign(cb_params.network.optimizer.tft_g_one_flag, self.g_one)
-        else:
-            raise ValueError("TFT feature need optimizer or network's optimizer!")
-        self.tft.tft_end_updating_os(cb_params.cur_step_num + self.initial_step)
+            return cb_params.optimizer
+        if hasattr(cb_params.network, 'optimizer') and cb_params.network.optimizer is not None:
+            return cb_params.network.optimizer
+        raise ValueError("TFT feature need optimizer or network's optimizer!")
+
+    def _end_update_report(self, cb_params):
+        """check overflow: no need end update and pause train if training overflow"""
+        optim = self._get_optim(cb_params)
+        self.global_step = optim.global_step.clone()
+
+        def _reset_status():
+            """reset tft_g_one_flag"""
+            self.assign(optim.tft_g_one_flag, self.g_one)
+
+        if self.envs is None:
+            self.envs = os.getenv("MS_ENABLE_TFT", "")
+        if int(direct_copy_to_host(optim.tft_g_one_flag)) != 1:
+            self.tft.tft_end_updating_os(self.cur_step_num + self.initial_step)
+            logger.info("End updating step to tft.")
+            # pause train
+            if any(opt in self.envs for opt in ["TSP:1", "ARF:1"]):
+                _reset_status()
+                logger.info("Go into tft_pause_train.")
+                self.tft.tft_pause_train(self.cur_step_num + self.initial_step)
+                logger.info("End tft_pause_train.")
+        _reset_status()
+
+    def _reset_arf_on_step_end(self, run_context):
+        """reset arf flag on train step end"""
+        cb_params = run_context.original_args()
         if cb_params.is_arf:
-            self.clean_unique_id = False
-        self._clear_unique_id()
-        logger.info("END Set optimizer finish step status to TFT.")
-        if "TSP:1" in os.getenv("MS_ENABLE_TFT", ""):
-            logger.info("Go into tft_pause_train.")
-            self.tft.tft_pause_train(self.cur_step_num)
+            cb_params.is_arf = False
+            set_is_arf(False)
 
     def on_train_begin(self, run_context):
         """
@@ -568,9 +982,13 @@ class TrainFaultTolerance(Callback):
 
         Args:
             run_context (RunContext): Context of the train running. Refer to
-                                      :class:`mindspore.train.RunContext` for detail.
+                :class:`mindspore.train.RunContext` for details.
         """
         cb_params = run_context.original_args()
+        self.cb_params = cb_params
+        _reset_opt_event_info()
+        if self._only_enable_ato():
+            return
         if self._enable_snapshot():
             param_dict = {}
             for param in cb_params.train_network.trainable_params():
@@ -579,14 +997,13 @@ class TrainFaultTolerance(Callback):
         if self._only_enable_tsp():
             return
         if self._only_enable_tre() or self._only_enable_ckpt_d2h_async():
-            self.cb_params = cb_params
             return
         sink_size = cb_params.get("sink_size", 0)
         if sink_size > 1:
             raise ValueError("TFT feature doesn't support sink_size > 1.")
-        logger.info("Set set args to TFT.")
+        logger.info("Set args to TFT.")
         self.tft.tft_set_step_args(cb_params)
-        self.cb_params = cb_params
+        cb_params.is_arf = check_is_arf()
 
     def end(self, run_context):
         """
@@ -594,8 +1011,16 @@ class TrainFaultTolerance(Callback):
 
         Args:
             run_context (RunContext): Context of the train running. Refer to
-                                      :class:`mindspore.train.RunContext` for detail.
+                                      :class:`mindspore.train.RunContext` for details.
         """
-        if self._only_enable_tre() or self._only_enable_tsp() or self._only_enable_tre_and_tsp():
+        enable_flags = (
+        self._only_enable_tre(),
+        self._only_enable_tsp(),
+        self._only_enable_tre_and_tsp(),
+        self._only_enable_ckpt_d2h_async(),
+        self._only_enable_ato()
+        )
+
+        if any(enable_flags):
             return
         _tft_handler.unregister_tft()

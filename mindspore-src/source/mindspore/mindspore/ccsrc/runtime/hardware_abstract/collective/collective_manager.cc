@@ -14,13 +14,11 @@
  * limitations under the License.
  */
 
-#include "include/backend/distributed/collective/collective_manager.h"
-#if !defined(_WIN32) && !defined(_WIN64)
-#include <arpa/inet.h>
-#endif
+#include "include/runtime/hardware_abstract/collective/collective_manager.h"
 #include <algorithm>
 #include <string>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <numeric>
@@ -29,15 +27,16 @@
 #include <csignal>
 #include <future>
 #include <memory>
+#include <utility>
 #include <cstdint>
 #include "utils/anf_utils.h"
 #include "utils/ms_context.h"
 #include "utils/device_manager_conf.h"
 #include "utils/distributed_meta.h"
 #include "include/runtime/utils/runtime_conf/runtime_env.h"
-#include "include/common/callback.h"
-#include "runtime/hardware_abstract/collective/collective_communication_lib.h"
-#include "runtime/hardware_abstract/collective/dummy_collective_communication_lib.h"
+#include "include/utils/callback.h"
+#include "include/runtime/hardware_abstract/collective/collective_communication_lib.h"
+#include "include/runtime/hardware_abstract/collective/dummy_collective_communication_lib.h"
 #include "utils/ms_exception.h"
 #include "tools/profiler/mstx/mstx_impl.h"
 #include "pybind11/pybind11.h"
@@ -56,7 +55,6 @@ CollectiveManager::CollectiveManager()
     : inited_(false),
       finalized_(true),
       need_init_(false),
-      need_reinit_(false),
       host_ctx_(nullptr),
       device_ctx_(nullptr),
       host_comm_lib_instance_(nullptr),
@@ -66,7 +64,14 @@ CollectiveManager::CollectiveManager()
       local_rank_id_(0),
       global_rank_size_(1),
       local_rank_size_(1),
+      inner_server_ranks_({}),
       global_group_ranks_({}),
+      default_global_rank_id_(0),
+      default_global_rank_size_(1),
+      default_local_rank_id_(0),
+      default_local_rank_size_(1),
+      default_global_group_ranks_({}),
+      default_all_host_hashes_({}),
       device_lib_supported_(true),
       need_host_collective_(false) {}
 
@@ -86,7 +91,6 @@ CollectiveManager::~CollectiveManager() {
   device_comm_lib_instance_ = nullptr;
   comm_lib_instance_ = nullptr;
   group_infos_.clear();
-  inited_groups_.clear();
 }
 
 std::shared_ptr<CollectiveManager> CollectiveManager::instance() {
@@ -142,11 +146,16 @@ bool ExecuteFuncInThread(const std::function<bool()> &func, const int64_t timeou
 }
 }  // namespace
 
-bool CollectiveManager::Initialize() {
+bool CollectiveManager::Initialize(const std::string &init_group_name) {
   need_init_ = true;
   stop_init_comm_ = false;
-  if (inited_ && !need_reinit_) {
-    return true;
+  if (inited_) {
+    if (init_groups_.find(init_group_name) != init_groups_.end()) {
+      MS_LOG(WARNING) << "Collective Manager for group " << init_group_name << " has already been initialized.";
+      return true;
+    }
+
+    MS_LOG(WARNING) << "Re-init Collective Manager with group name: " << init_group_name;
   }
 
   need_host_collective_ = common::UseHostCollective();
@@ -175,7 +184,7 @@ bool CollectiveManager::Initialize() {
   } else {
     // Step 1: Initialize host side collective communication.
     PROF_START(InitHostCommlib);
-    RETURN_IF_FALSE_WITH_LOG(InitHostCommlib(), "Failed to initialize host communication library.");
+    RETURN_IF_FALSE_WITH_LOG(InitHostCommlib(init_group_name), "Failed to initialize host communication library.");
     PROF_END(InitHostCommlib);
     comm_lib_instance_ = host_comm_lib_instance_;
 
@@ -188,7 +197,7 @@ bool CollectiveManager::Initialize() {
 
     // Step 3: Initialize device side collective communication.
     PROF_START(InitDeviceBackend);
-    RETURN_IF_FALSE_WITH_LOG(InitDeviceCommLib(), "Failed to initialize device communication library.");
+    RETURN_IF_FALSE_WITH_LOG(InitDeviceCommLib(init_group_name), "Failed to initialize device communication library.");
     PROF_END(InitDeviceBackend);
 
     // Step 4: Create global communication group asynchronizely
@@ -196,22 +205,64 @@ bool CollectiveManager::Initialize() {
     bool async = IsAsyncInitGlobalComm();
     GroupOptions config = {};
     config.async = async;
-    auto group_name = device_comm_lib_instance_->global_group_name();
+    std::string device_global_group_name = device_comm_lib_instance_->global_group_name();
     PROF_START(CreateGlobalCommunicationGroup);
-    RETURN_IF_FALSE_WITH_LOG(CreateCommunicationGroup(group_name, global_group_ranks_, config),
-                             "Failed to create group " + group_name);
-    if (async) {
-      SubmitCreateDeviceCommTask(group_name);
-    }
+    RETURN_IF_FALSE_WITH_LOG(CreateCommunicationGroup(device_global_group_name, global_group_ranks_, config),
+                             "Failed to create group " + device_global_group_name);
     PROF_END(CreateGlobalCommunicationGroup);
+
+    // Step 5: Create inner server communication group if enable HCCL zero-copy feature.
+    if (common::GetEnv("MS_HCCL_ZERO_COPY") == "1") {
+      PROF_START(CreateHcclGroupForZeroCopy);
+      RETURN_IF_FALSE_WITH_LOG(CreateHcclGroupForZeroCopy(), "Failed to create hccl group for zero copy.");
+      PROF_END(CreateHcclGroupForZeroCopy);
+    }
+  }
+
+  init_groups_.insert({init_group_name, global_rank_id_});
+
+  // When initializing the default communication group, record the information of the default communication group for
+  // restoring the default communication group information after the subsequent creation of non-default communication
+  // groups.
+  if (init_group_name.empty()) {
+    SaveDefaultGroupInfo();
+  } else {
+    RestoreDefaultGroupInfo();
   }
 
   MS_LOG(INFO) << "End initializing collective communication for backend: " << device_type;
   inited_ = true;
   finalized_ = false;
-  need_reinit_ = false;
   SetDistributedMeta();
   return true;
+}
+
+void CollectiveManager::SaveDefaultGroupInfo() {
+  default_global_rank_id_ = global_rank_id_;
+  default_global_rank_size_ = global_rank_size_;
+  default_local_rank_id_ = local_rank_id_;
+  default_local_rank_size_ = local_rank_size_;
+  default_global_group_ranks_ = global_group_ranks_;
+  default_all_host_hashes_ = all_host_hashes_;
+  need_restore_default_ = true;
+}
+
+void CollectiveManager::RestoreDefaultGroupInfo() {
+  MS_EXCEPTION_IF_NULL(host_comm_lib_instance_);
+  host_comm_lib_instance_->RestoreDefaultGroupInfo();
+  MS_EXCEPTION_IF_NULL(device_comm_lib_instance_);
+  device_comm_lib_instance_->RestoreDefaultGroupInfo();
+
+  if (!need_restore_default_) {
+    MS_LOG(INFO) << "No previous default group initialized, skipping default group info restoration.";
+    return;
+  }
+  global_rank_id_ = default_global_rank_id_;
+  global_rank_size_ = default_global_rank_size_;
+  local_rank_id_ = default_local_rank_id_;
+  local_rank_size_ = default_local_rank_size_;
+  global_group_ranks_ = default_global_group_ranks_;
+  all_host_hashes_ = default_all_host_hashes_;
 }
 
 bool CollectiveManager::InitializeDummyCommLib() {
@@ -252,14 +303,13 @@ bool CollectiveManager::InitializeDummyCommLib() {
 
     MS_EXCEPTION_IF_NULL(device_comm_lib_instance_);
     // Create dummy device global communication group.
-    auto group_name = device_comm_lib_instance_->global_group_name();
-    RETURN_IF_FALSE_WITH_LOG(CreateCommunicationGroup(group_name, global_group_ranks_),
-                             "Failed to create group " + group_name);
+    std::string dummy_global_group_name = device_comm_lib_instance_->global_group_name();
+    RETURN_IF_FALSE_WITH_LOG(CreateCommunicationGroup(dummy_global_group_name, global_group_ranks_),
+                             "Failed to create group " + dummy_global_group_name);
   }
 
   inited_ = true;
   finalized_ = false;
-  need_reinit_ = false;
   SetDistributedMeta();
   return true;
 }
@@ -281,31 +331,33 @@ bool CollectiveManager::FinalizeDummyCommLib() {
   return true;
 }
 
-bool CollectiveManager::GetLocalGroupRankAndSize(const std::vector<uint32_t> &group_ranks, uint32_t *local_group_rank,
-                                                 uint32_t *local_group_size) {
+bool CollectiveManager::GetLocalGroupInfo(const std::vector<uint32_t> &group_ranks, uint32_t *local_group_rank,
+                                          uint32_t *local_group_size, std::vector<uint32_t> *local_group_global_ranks) {
   MS_EXCEPTION_IF_NULL(local_group_rank);
   MS_EXCEPTION_IF_NULL(local_group_size);
   auto it =
-    std::find_if(group_ranks.begin(), group_ranks.end(), [&](uint32_t rank) { return rank > global_rank_size_; });
+    std::find_if(group_ranks.begin(), group_ranks.end(), [&](uint32_t rank) { return rank >= global_rank_size_; });
   if (it != group_ranks.end()) {
-    MS_LOG(ERROR) << "The rank " << *it << "is out of global rank size.";
+    MS_LOG(ERROR) << "The rank " << *it << " is out of global rank size.";
     return false;
   }
-  if (all_host_hashs_.size() != static_cast<size_t>(global_rank_size_)) {
+  if (all_host_hashes_.size() != static_cast<size_t>(global_rank_size_)) {
     MS_LOG(ERROR) << "The host hash size should be equal to global rank size " << global_rank_size_ << ", but got "
-                  << all_host_hashs_.size();
+                  << all_host_hashes_.size();
     return false;
   }
-  *local_group_size = static_cast<uint32_t>(std::count_if(group_ranks.begin(), group_ranks.end(), [&](uint32_t rank) {
-    return all_host_hashs_[rank] == all_host_hashs_[global_rank_id_];
-  }));
+
+  std::copy_if(group_ranks.begin(), group_ranks.end(), std::back_inserter(*local_group_global_ranks),
+               [this](uint32_t rank) { return all_host_hashes_[rank] == all_host_hashes_[global_rank_id_]; });
+  *local_group_size = static_cast<uint32_t>(local_group_global_ranks->size());
+
   auto pos = find(group_ranks.begin(), group_ranks.end(), global_rank_id_);
   if (pos == group_ranks.end()) {
     *local_group_rank = UINT32_MAX;
     return true;
   }
   *local_group_rank = static_cast<uint32_t>(std::count_if(group_ranks.begin(), pos, [&](uint32_t rank) {
-    return all_host_hashs_[rank] == all_host_hashs_[global_rank_id_];
+    return all_host_hashes_[rank] == all_host_hashes_[global_rank_id_];
   }));
   return true;
 }
@@ -313,11 +365,15 @@ bool CollectiveManager::GetLocalGroupRankAndSize(const std::vector<uint32_t> &gr
 bool CollectiveManager::CreateCommunicationGroup(const std::string &group_name,
                                                  const std::vector<uint32_t> &group_ranks, const GroupOptions &config) {
   PROF_START(distributed_create_group);
-  MS_LOG(INFO) << "Start to create communication group: " << group_name << " " << group_ranks
-               << ", async: " << config.async;
+  MS_LOG(WARNING) << "Create collective communication group: " << group_name << " " << group_ranks
+                  << ", async: " << config.async;
   if (std::find(group_ranks.begin(), group_ranks.end(), global_rank_id_) == group_ranks.end()) {
     MS_LOG(WARNING) << "This rank: " << global_rank_id_ << " is not in the group ranks: " << group_ranks
                     << ". This may cause some exception when initializing the group.";
+  }
+  if (group_map_.count(group_name)) {
+    MS_LOG(WARNING) << "The group " << group_name << " has already existed.";
+    return true;
   }
   if (group_map_.count(group_name) == 0) {
     (void)group_infos_.emplace_back(std::make_pair(group_name, group_ranks));
@@ -337,8 +393,10 @@ bool CollectiveManager::CreateCommunicationGroup(const std::string &group_name,
   }
   uint32_t local_group_rank = 0;
   uint32_t local_group_size = 0;
-  RETURN_IF_FALSE_WITH_LOG(GetLocalGroupRankAndSize(group_ranks, &local_group_rank, &local_group_size),
-                           "GetLocalGroupRankAndSize failed for group " + group_name);
+  std::vector<uint32_t> local_group_global_ranks;
+  RETURN_IF_FALSE_WITH_LOG(
+    GetLocalGroupInfo(group_ranks, &local_group_rank, &local_group_size, &local_group_global_ranks),
+    "GetLocalGroupInfo failed for group " + group_name);
   MS_EXCEPTION_IF_NULL(host_comm_lib_instance_);
   // Step 1: Create communication group on host side.
   PROF_START(CreateCommunicationGroupOnHostSide);
@@ -354,18 +412,7 @@ bool CollectiveManager::CreateCommunicationGroup(const std::string &group_name,
                            "Failed to create device communication group" + group_name);
   PROF_END(CreateCommunicationGroupOnDeviceSide);
 
-  // save pipeline parallel local rank for silent check
-  if (group_name.find(kPipelineGroupNamePrefix) == 0) {
-    constexpr char kSilentCheckSetPipelineStage[] = "SilentCheckSetPipelineStage";
-    static const auto silent_check_set_pipeline_stage =
-      callback::CommonCallback::GetInstance()
-        .GetCallback<void, uint32_t, const string &, const std::vector<uint32_t> &, uint32_t>(
-          kSilentCheckSetPipelineStage);
-    if (silent_check_set_pipeline_stage) {
-      silent_check_set_pipeline_stage(local_group_rank, group_name, group_ranks, local_group_size);
-    }
-  }
-
+  SubmitCreateDeviceCommTask(group_name, config);
   if (config.async) {
     // If this is in async manner, it's user's duty to call SubmitCreateDeviceCommTask and join the result.
     MS_LOG(WARNING) << "This group's communicator is async created " << group_name;
@@ -373,7 +420,6 @@ bool CollectiveManager::CreateCommunicationGroup(const std::string &group_name,
   } else {
     // To ensure the initialization order of async and sync created communicators, we invoke submit and wait methods
     // for sync ones.
-    SubmitCreateDeviceCommTask(group_name);
     if (!WaitCommInitDone(group_name)) {
       MS_LOG(EXCEPTION) << "Failed to wait for communicator of " << group_name
                         << " init done. Please check ERROR log above.";
@@ -393,6 +439,9 @@ bool CollectiveManager::DestroyDeviceSideCommunicationGroup(const std::string &g
   }
   RETURN_IF_FALSE_WITH_LOG(device_comm_lib_instance_->DestroyCommunicationGroup(group_name),
                            "Failed to destroy device communication group " + group_name);
+  if (group_map_.count(group_name)) {
+    group_map_.erase(group_name);
+  }
   return true;
 }
 
@@ -408,6 +457,9 @@ bool CollectiveManager::DestroyCommunicationGroup(const std::string &group_name)
                            "Failed to destroy host communication group " + group_name);
   RETURN_IF_FALSE_WITH_LOG(device_comm_lib_instance_->DestroyCommunicationGroup(group_name),
                            "Failed to destroy device communication group " + group_name);
+  if (group_map_.count(group_name)) {
+    group_map_.erase(group_name);
+  }
   return true;
 }
 
@@ -435,6 +487,13 @@ uint32_t CollectiveManager::GetRankId(const std::string &group_name) {
     MS_LOG(DEBUG) << "Distributed module is not initialized, return 0 as rank id.";
     return kIndex0;
   }
+
+  // To obtain the rank_id of a non-default-init group, the global_rank_id for non-default-init group
+  // must be passed in.
+  if (init_groups_.find(group_name) != init_groups_.end()) {
+    return comm_lib_instance_->GetGroupRankFromWorldRank(init_groups_[group_name], group_name);
+  }
+
   return comm_lib_instance_->GetRankId(group_name);
 }
 
@@ -485,6 +544,14 @@ std::vector<uint32_t> CollectiveManager::GetGroupRanks(const std::string &group_
   return group->group_ranks();
 }
 
+void CollectiveManager::ClearInitResult() {
+  std::unique_lock<std::mutex> result_lock(init_result_mutex_);
+  MS_LOG(WARNING) << "Clean init result.";
+  group_name_to_result_.clear();
+  group_map_.clear();
+  group_infos_.clear();
+}
+
 bool CollectiveManager::Finalize() {
   if (!inited_.load() || finalized_.load()) {
     return true;
@@ -495,8 +562,12 @@ bool CollectiveManager::Finalize() {
   }
 
   std::function<bool()> finalize_comm_lib_func = [&, this]() {
-    // Ensure all comms are initialized to avoid exiting error.
-    (void)WaitAllCommInitDone();
+    // Ensure all comms are initialized to avoid exiting error, ignore exception when calling WaitAllCommInitDone.
+    try {
+      (void)WaitAllCommInitDone();
+    } catch (const std::exception &e) {
+      MS_LOG(INFO) << "Ignore exception for waiting communication group init done when finalizing.";
+    }
     stop_init_comm_ = true;
     task_queue_blocker_.notify_one();
     group_name_to_result_.clear();
@@ -525,6 +596,7 @@ bool CollectiveManager::Finalize() {
     inited_ = false;
     finalized_ = true;
     need_init_ = false;
+    need_restore_default_ = false;
     host_ctx_ = nullptr;
     device_ctx_ = nullptr;
     host_comm_lib_instance_ = nullptr;
@@ -533,8 +605,8 @@ bool CollectiveManager::Finalize() {
     local_rank_id_ = 0;
     local_rank_size_ = 1;
     group_infos_.clear();
-    inited_groups_.clear();
     group_map_.clear();
+    init_groups_.clear();
     while (!init_comm_task_queue_.empty()) {
       init_comm_task_queue_.pop();
     }
@@ -543,8 +615,8 @@ bool CollectiveManager::Finalize() {
 
   MS_LOG(INFO) << "Begin finalizing collective manager.";
 
-  // Timeout limit 30 seconds to wait to finish finalizing device communication group.
-  const int64_t kTimeToWait = 30;
+  // Timeout limit 60 seconds to wait to finish finalizing device communication group.
+  const int64_t kTimeToWait = 60;
   // Finalize collective manager in thread with timeout limit.
   bool ret = ExecuteFuncInThread(finalize_comm_lib_func, kTimeToWait, "finalize_comm_lib_func",
                                  "to destroy communication groups and finalize communication lib");
@@ -553,19 +625,7 @@ bool CollectiveManager::Finalize() {
   return ret;
 }
 
-void CollectiveManager::set_global_rank_id(uint32_t global_rank_id) { global_rank_id_ = global_rank_id; }
-
-void CollectiveManager::set_global_rank_size(uint32_t global_rank_size) { global_rank_size_ = global_rank_size; }
-
-uint32_t CollectiveManager::global_rank_id() const { return global_rank_id_; }
-
-uint32_t CollectiveManager::global_rank_size() const { return global_rank_size_; }
-
-uint32_t CollectiveManager::local_rank_id() const { return local_rank_id_; }
-
-uint32_t CollectiveManager::local_rank_size() const { return local_rank_size_; }
-
-bool CollectiveManager::InitHostCommlib() {
+bool CollectiveManager::InitHostCommlib(const std::string &init_group_name) {
   device::DeviceContextKey host_key = {device::DeviceType::kCPU, 0};
   host_ctx_ = device::DeviceContextManager::GetInstance().GetOrCreateDeviceContext(host_key);
   MS_EXCEPTION_IF_NULL(host_ctx_);
@@ -580,6 +640,10 @@ bool CollectiveManager::InitHostCommlib() {
   // MindSpore communication. For other communication libraries, global rank id and size is generated by itself, e.g.,
   // OpenMPI, and parameters 'global_rank_id_', 'global_rank_size_' will not be used.
   MS_LOG(INFO) << "Start initializing communication library on host side...";
+  if (!init_group_name.empty()) {
+    std::string mccl_group_name = "mccl_" + init_group_name;
+    host_comm_lib_instance_->set_global_group_name(mccl_group_name);
+  }
   RETURN_IF_FALSE_WITH_LOG(host_comm_lib_instance_->Initialize(global_rank_id_, global_rank_size_),
                            "Failed to initialize communication library on host side.");
 
@@ -595,16 +659,16 @@ bool CollectiveManager::InitHostCommlib() {
   }
 
   // Create world group on host side for AllGather operation of host name while assigning local rank.
-  host_global_group_name_ = host_comm_lib_instance_->global_group_name();
+  std::string host_global_group_name = host_comm_lib_instance_->global_group_name();
   RETURN_IF_FALSE_WITH_LOG(
-    host_comm_lib_instance_->CreateCommunicationGroup(host_global_group_name_, global_group_ranks_, 0, 0),
-    "Failed to create host communication group " + host_global_group_name_);
+    host_comm_lib_instance_->CreateCommunicationGroup(host_global_group_name, global_group_ranks_, 0, 0),
+    "Failed to create host communication group " + host_global_group_name);
   MS_LOG(INFO) << "Communication library on host side is successfully initialized. Global rank id: " << global_rank_id_
                << ", global rank size: " << global_rank_size_;
   return true;
 }
 
-bool CollectiveManager::InitDeviceCommLib() {
+bool CollectiveManager::InitDeviceCommLib(const std::string &init_group_name) {
   std::string device_type = MsContext::GetInstance()->get_param<std::string>(MS_CTX_DEVICE_TARGET);
   uint32_t device_id = MsContext::GetInstance()->get_param<uint32_t>(MS_CTX_DEVICE_ID);
   // If library on device side is not supported, replace it with host library.
@@ -615,7 +679,9 @@ bool CollectiveManager::InitDeviceCommLib() {
   device_ctx_ = device::DeviceContextManager::GetInstance().GetOrCreateDeviceContext(device_key);
   MS_EXCEPTION_IF_NULL(device_ctx_);
   // We can initialize device context now because device id(local_rank_id_) is already assigned.
+  PROF_START(Initialize);
   device_ctx_->Initialize();
+  PROF_END(Initialize);
 
   MS_EXCEPTION_IF_NULL(device_ctx_->device_res_manager_);
   RETURN_IF_FALSE_WITH_LOG(device_ctx_->device_res_manager_->LoadCollectiveCommLib(),
@@ -624,6 +690,9 @@ bool CollectiveManager::InitDeviceCommLib() {
   MS_EXCEPTION_IF_NULL(device_comm_lib_instance_);
 
   MS_LOG(INFO) << "Start initializing communication library on device side...";
+  if (!init_group_name.empty()) {
+    device_comm_lib_instance_->set_global_group_name(init_group_name);
+  }
   RETURN_IF_FALSE_WITH_LOG(device_comm_lib_instance_->Initialize(global_rank_id_, global_rank_size_, device_id),
                            "Failed to initialize communication library on device side.");
   if (DistributedMeta::GetInstance()->enable_cross_cluster()) {
@@ -631,6 +700,31 @@ bool CollectiveManager::InitDeviceCommLib() {
     device_comm_lib_instance_->SetHelperCommLib(host_comm_lib_instance_);
   }
   MS_LOG(INFO) << "Communication library on device side is successfully initialized.";
+  return true;
+}
+
+bool CollectiveManager::CreateHcclGroupForZeroCopy() {
+  std::string device_type = MsContext::GetInstance()->get_param<std::string>(MS_CTX_DEVICE_TARGET);
+  if (device_type != kAscendDevice) {
+    MS_LOG(ERROR) << "HCCL zero copy is only supported on Ascend devices, but the current device type is "
+                  << device_type;
+    return false;
+  }
+
+  if (!device_ctx_->device_res_manager_->IsEnableVmm()) {
+    MS_LOG(ERROR) << "HCCL zero copy requires VMM (Virtual Memory Management) to be enabled.";
+    return false;
+  }
+
+  size_t host_hash = all_host_hashes_[global_rank_id_];
+  std::string inner_server_group_name = "hccl_zero_copy_" + std::to_string(host_hash);
+  GroupOptions config;
+  config.async = false;
+
+  RETURN_IF_FALSE_WITH_LOG(CreateCommunicationGroup(inner_server_group_name, inner_server_ranks_, config),
+                           "Failed to create group " + inner_server_group_name);
+  MS_LOG(INFO) << "HCCL zero copy is successfully enabled. Created inner server communication group: "
+               << inner_server_group_name;
   return true;
 }
 
@@ -789,35 +883,33 @@ bool CollectiveManager::AssignLocalRank() {
   // that local rank id won't repeat.
   size_t host_hash = std::hash<std::string>()(host_name);
   const uint32_t kGlobalRankSize = global_rank_size_;
-  all_host_hashs_.resize(kGlobalRankSize);
+  all_host_hashes_.resize(kGlobalRankSize);
   if (global_rank_id_ >= global_rank_size_) {
     MS_LOG(ERROR) << "The global rank id " << global_rank_id_ << " should be less than global rank size "
                   << global_rank_size_;
     return false;
   }
-  all_host_hashs_[global_rank_id_] = host_hash;
+  all_host_hashes_[global_rank_id_] = host_hash;
   // some case, call init("hccl"), though is one card case and DEVICE_ID is set by user.
   if (global_rank_size_ <= 1) {
     local_rank_id_ = MsContext::GetInstance()->get_param<uint32_t>(MS_CTX_DEVICE_ID);
     return true;
   }
   MS_EXCEPTION_IF_NULL(host_comm_lib_instance_);
-  RETURN_IF_FALSE_WITH_LOG(host_comm_lib_instance_->AllGatherHostHashName(host_hash, &all_host_hashs_),
+  RETURN_IF_FALSE_WITH_LOG(host_comm_lib_instance_->AllGatherHostHashName(host_hash, &all_host_hashes_),
                            "AllGather for host names failed.");
   MS_LOG(INFO) << "Successfully get all nodes' hostname.";
 
   // Accumulate rank id.
   std::vector<uint32_t> world_ranks(global_rank_size_);
   std::iota(world_ranks.begin(), world_ranks.end(), 0);
-  uint32_t local_group_size = 0;
-  RETURN_IF_FALSE_WITH_LOG(GetLocalGroupRankAndSize(world_ranks, &local_rank_id_, &local_group_size),
-                           "GetLocalGroupRankAndSize for world group failed.");
+  RETURN_IF_FALSE_WITH_LOG(GetLocalGroupInfo(world_ranks, &local_rank_id_, &local_rank_size_, &inner_server_ranks_),
+                           "GetLocalGroupInfo for world group failed.");
 
   // Need to reset local_rank_id_(device id) if it's set by user.
   SetDeviceIDEnvByRuntimeConf();
   host_comm_lib_instance_->SetLocalGroupRank(host_comm_lib_instance_->global_group_name(), local_rank_id_);
-  host_comm_lib_instance_->SetLocalGroupSize(host_comm_lib_instance_->global_group_name(), local_group_size);
-  local_rank_size_ = local_group_size;
+  host_comm_lib_instance_->SetLocalGroupSize(host_comm_lib_instance_->global_group_name(), local_rank_size_);
 
   MS_LOG(INFO) << "The local rank id assigned for this process is " << local_rank_id_;
   MS_LOG(INFO) << "The env 'DEVICE_ID' assigned for this process is: " << common::GetEnv("DEVICE_ID");
@@ -904,56 +996,11 @@ bool CollectiveManager::ResumeHcclComm() {
   if (!device_comm_lib_instance_->ResumeHcclComm()) {
     MS_LOG(EXCEPTION) << "Failed to resume comm group.";
   }
-  MS_LOG(INFO) << "Resume hccl comm, and clear force stop state.";
-  UCEException::GetInstance().set_force_stop_flag(false);
+  MS_LOG(INFO) << "Resume hccl comm.";
   return true;
 }
 
-void CollectiveManager::SetGlobalCommInfo(CommunicationGroupPtr group, const std::string &group_name) {
-#if !defined(_WIN32) && !defined(_WIN64)
-  // Only hccl_world_group will call SetGlobalCommInfo.
-  if (group_name != "hccl_world_group") {
-    return;
-  }
-
-  MS_LOG(INFO) << "Begin setting global communication info: " << group_name;
-  std::string master_addr = common::GetEnv("MS_SCHED_HOST");
-  if (master_addr.empty()) {
-    MS_LOG(INFO) << "MS_SCHED_HOST is not set, will not call HcclSetGlobalCommInfo.";
-    return;
-  }
-  struct sockaddr_in sa;
-  inet_pton(AF_INET, master_addr.c_str(), &(sa.sin_addr));
-  uint32_t master_ip = ntohl(sa.sin_addr.s_addr);
-  if (common::GetEnv("MS_SCHED_PORT").empty()) {
-    MS_LOG(INFO) << "MS_SCHED_PORT is not set, will not call HcclSetGlobalCommInfo.";
-    return;
-  }
-  uint32_t master_port = static_cast<uint32_t>(std::stoi(common::GetEnv("MS_SCHED_PORT")));
-  uint32_t node_rank;
-  std::string env_node_rank = common::GetEnv("MS_NODE_RANK");
-  if (env_node_rank.empty() || std::stoi(env_node_rank) < 0) {
-    std::string worker_addr = common::GetEnv("MS_WORKER_IP");
-    if (worker_addr.empty()) {
-      MS_LOG(INFO) << "MS_WORKER_IP is not set while MS_NODE_RANK is not set to a non-negative integer, will not call "
-                      "HcclSetGlobalCommInfo.";
-      return;
-    }
-    struct sockaddr_in sa_worker;
-    inet_pton(AF_INET, worker_addr.c_str(), &(sa_worker.sin_addr));
-    node_rank = ntohl(sa_worker.sin_addr.s_addr);
-  } else {
-    node_rank = static_cast<uint32_t>(std::stoi(env_node_rank));
-  }
-  if (!group->SetGlobalCommInfo(master_ip, master_port, global_rank_size_, node_rank, local_rank_size_)) {
-    MS_LOG(WARNING) << "Failed to SetGlobalCommInfo " << group_name;
-    return;
-  }
-  MS_LOG(INFO) << "End set global communication info: " << group_name;
-#endif
-}
-
-bool CollectiveManager::CreateDeviceCommunicator(const std::string &group_name, const int32_t buffsize) {
+bool CollectiveManager::CreateDeviceCommunicator(const std::string &group_name, const GroupOptions &config) {
   MS_LOG(INFO) << "Create device communicator for " << group_name;
   MS_EXCEPTION_IF_NULL(device_comm_lib_instance_);
   CommunicationGroupPtr group = device_comm_lib_instance_->GetGroup(group_name);
@@ -964,14 +1011,13 @@ bool CollectiveManager::CreateDeviceCommunicator(const std::string &group_name, 
   }
   MS_EXCEPTION_IF_NULL(group);
 
-  SetGlobalCommInfo(group, group_name);
-
   // Step 1: Generate and broadcast device information of the root node (required for NPU backend without rank table).
   static bool use_ranktable = !common::GetEnv("RANK_TABLE_FILE").empty();
   bool use_cross_cluster = DistributedMeta::GetInstance()->enable_cross_cluster();
+  bool use_config_hcom = (config.hccl_config.find("hccl_comm") != config.hccl_config.end());
   bool ret = false;
   void *root_info;
-  if (!is_mccl && (!use_ranktable || use_cross_cluster)) {
+  if (!is_mccl && !use_config_hcom && (!use_ranktable || use_cross_cluster)) {
     size_t root_info_size = 0;
     PROF_START(GenerateRootInfo);
     root_info = group->GenerateRootInfo(&root_info_size);
@@ -987,12 +1033,13 @@ bool CollectiveManager::CreateDeviceCommunicator(const std::string &group_name, 
     // group's rootinfo within func 'GenerateRootInfo', do not need to broadcast outer comm group's rootinfo.
     if (!use_cross_cluster) {
       PROF_START(BroadcastUniqueID);
+      MS_LOG(WARNING) << "Start to send/fetch unqiueid for communication group " << group_name;
       while (!ret) {
         RETURN_IF_FALSE_WITH_LOG(host_comm_lib_instance_->BroadcastUniqueID(group_name, root_info_size, root_info),
                                  "Broadcast for device root info failed on the host side.");
         ret = true;
-        MS_LOG(INFO) << "Successfully send/fetch unqiueid for communication group " << group_name;
       }
+      MS_LOG(WARNING) << "End to send/fetch unqiueid for communication group " << group_name;
       PROF_END(BroadcastUniqueID);
     }
   }
@@ -1003,7 +1050,7 @@ bool CollectiveManager::CreateDeviceCommunicator(const std::string &group_name, 
     device_ctx_->Initialize();
     return group->Initialize(root_info);
   };
-  MS_LOG(WARNING) << "Begin initialize communication group on the device side: " << group_name;
+  MS_LOG(INFO) << "Begin initialize communication group on the device side: " << group_name;
   // Timeout limit in seconds to wait finish initializing device communication group.
   int64_t comm_init_timout = GetCommunicatorInitTimeout();
   PROF_START(InitDeviceCommunicator);
@@ -1014,7 +1061,7 @@ bool CollectiveManager::CreateDeviceCommunicator(const std::string &group_name, 
   if (!ret) {
     MS_LOG(ERROR) << "Failed to create comm group on device side for " << group_name;
   }
-  MS_LOG(WARNING) << "End initialize communication group on the device side: " << group_name;
+  MS_LOG(INFO) << "End initialize communication group on the device side: " << group_name;
   return ret;
 }
 
@@ -1064,6 +1111,10 @@ bool CollectiveManager::WaitAllCommInitDone() {
     MS_LOG(INFO) << "This is dry run, no need to wait for communciators init done";
     return true;
   }
+  static auto skip_wait = callback::CommonCallback::GetInstance().GetCallback<bool>("SkipHcomInitWait");
+  if (skip_wait && skip_wait()) {
+    return true;
+  }
   // This is a shared lock so the cost is little, but we need to guarantee there's no thread-safe issue.
   // Because WaitCommInitDone also acquires this lock, we just copy this task_list_ and release the lock immediately to
   // avoid dead lock.
@@ -1083,6 +1134,10 @@ bool CollectiveManager::WaitAllCommInitDone() {
 bool CollectiveManager::WaitCommInitDone(const std::string &group_name) {
   if (!common::GetEnv(kSimulationLevel).empty()) {
     MS_LOG(INFO) << "This is dry run, no need to wait for communciator init done for " << group_name;
+    return true;
+  }
+  static auto skip_wait = callback::CommonCallback::GetInstance().GetCallback<bool>("SkipHcomInitWait");
+  if (skip_wait && skip_wait()) {
     return true;
   }
 
@@ -1120,13 +1175,17 @@ bool CollectiveManager::WaitCommInitDone(const std::string &group_name) {
   return true;
 }
 
-void CollectiveManager::SubmitCreateDeviceCommTask(const std::string &group_name, const int32_t buffsize) {
+void CollectiveManager::SubmitCreateDeviceCommTask(const std::string &group_name, const GroupOptions &config) {
   if (!run_init_comm_task_thread_.joinable()) {
     run_init_comm_task_thread_ = std::thread(&CollectiveManager::RunInitCommTasks, this);
     MS_LOG(INFO) << "Launch init comm thread.";
   }
+  static auto skip_submit = callback::CommonCallback::GetInstance().GetCallback<bool>("SkipSubmitTask");
+  if (skip_submit && skip_submit()) {
+    return;
+  }
   std::unique_lock<std::mutex> lock(task_queue_mutex_);
-  init_comm_task_queue_.push(std::make_pair(group_name, buffsize));
+  init_comm_task_queue_.push(std::make_pair(group_name, config));
   task_list_.push_back(group_name);
   task_queue_blocker_.notify_one();
   MS_LOG(INFO) << "Submit init communicator task for " << group_name
@@ -1151,10 +1210,10 @@ void CollectiveManager::RunInitCommTasks() {
     lock.unlock();
 
     std::string group_name = task_element.first;
-    int32_t buffsize = task_element.second;
+    GroupOptions config = task_element.second;
     try {
       MS_LOG(INFO) << "Create device communicator in thread for group: " << group_name;
-      if (!CreateDeviceCommunicator(group_name, buffsize)) {
+      if (!CreateDeviceCommunicator(group_name, config)) {
         MS_LOG(EXCEPTION) << "Failed to init communicator asynchronizely for group " << group_name
                           << ". Please check ERROR log.";
       }
@@ -1192,20 +1251,6 @@ void CollectiveManager::SetDistributedMeta() {
   DistributedMeta::GetInstance()->set_global_rank_size(global_rank_size_);
   DistributedMeta::GetInstance()->set_local_rank_id(local_rank_id_);
   DistributedMeta::GetInstance()->set_local_rank_size(local_rank_size_);
-}
-
-void CollectiveManager::CacheInitedGroups(const std::string &name) {
-  MS_LOG(INFO) << "Cache inited group: " << name;
-  std::unique_lock<std::mutex> result_lock(cache_mutes_);
-  (void)inited_groups_.emplace_back(name);
-  MS_LOG(INFO) << "Cache inited group: " << name << " end.";
-}
-
-void CollectiveManager::ClearCacheInitedGroups() { inited_groups_.clear(); }
-
-size_t CollectiveManager::InitedGroupSize() {
-  std::unique_lock<std::mutex> result_lock(cache_mutes_);
-  return inited_groups_.size();
 }
 }  // namespace collective
 }  // namespace distributed

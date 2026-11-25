@@ -20,7 +20,7 @@
 #include <string>
 #include <memory>
 #include <set>
-#include "mindspore/ccsrc/pyboost/comm_handle.h"
+#include "include/pynative/utils/pyboost/comm_handle.h"
 
 namespace mindspore {
 namespace hal {
@@ -39,6 +39,8 @@ class CommHandlePy {
     MS_EXCEPTION_IF_NULL(comm_handle_);
     return comm_handle_;
   }
+
+  std::string GetCommHandlePtrStr() const;
 
  private:
   const device::DeviceContext *device_ctx_;

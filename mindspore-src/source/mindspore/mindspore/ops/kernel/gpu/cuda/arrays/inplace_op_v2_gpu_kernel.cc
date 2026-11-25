@@ -17,7 +17,7 @@
 #include "kernel/gpu/cuda/arrays/inplace_op_v2_gpu_kernel.h"
 #include <unordered_map>
 #include <string>
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_i.h"
+#include "primitive/auto_generate/gen_ops_primitive_i.h"
 namespace mindspore {
 namespace kernel {
 static std::unordered_map<std::string, int> op_type_map = {{"InplaceUpdateV2", INPLACE_OP_TYPE_UPDATE}};
@@ -69,8 +69,10 @@ int InplaceOpV2GpuKernelMod::Resize(const std::vector<KernelTensor *> &inputs,
     band_size_ *= input_shape_x[i];
   }
   first_dimension_ = input_shape_x[kIndex0];
-  input_elements_x = std::accumulate(input_shape_x.begin(), input_shape_x.end(), 1, std::multiplies<int64_t>());
-  input_elements_v = std::accumulate(input_shape_v.begin(), input_shape_v.end(), 1, std::multiplies<int64_t>());
+  input_elements_x =
+    std::accumulate(input_shape_x.begin(), input_shape_x.end(), static_cast<int64_t>(1), std::multiplies<int64_t>());
+  input_elements_v =
+    std::accumulate(input_shape_v.begin(), input_shape_v.end(), static_cast<int64_t>(1), std::multiplies<int64_t>());
   size_t input_size_x = input_elements_x * unit_size_;
   constexpr size_t kSizeOne = 1;
   size_t indices_size = (input_shape_indices.empty() ? kSizeOne : input_shape_indices[kIndex0]) * indices_size_;

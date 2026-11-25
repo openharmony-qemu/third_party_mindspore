@@ -75,8 +75,8 @@ class LineageMetadata:
 
 class SummaryCollector(Callback):
     """
-    SummaryCollector can help you to collect some common information,
-    such as loss, learning late, computational graph and so on.
+    SummaryCollector can help collect some common information,
+    such as loss, learning rate, computational graph and so on.
 
     SummaryCollector also enables the summary operator to collect data to summary files.
 
@@ -85,14 +85,14 @@ class SummaryCollector(Callback):
         2. Not all information is collected at the training phase or at the eval phase.
         3. SummaryCollector always record the data collected by the summary operator.
         4. SummaryCollector only supports Linux systems.
-        5. The Summary is not supported when compile source with `-s on` option.
+        5. The Summary is not supported when compiling source with `-s on` option.
 
     Args:
         summary_dir (str): The collected data will be persisted to this directory.
             If the directory does not exist, it will be created automatically.
         collect_freq (int): Set the frequency of data collection, it should be greater than zero,
             and the unit is `step`. If a frequency is set, we will collect data
-            when (current steps % freq) equals to 0, and the first step will be collected at any time.
+            when (current steps % freq) equals 0, and the first step will be collected at any time.
             It is important to note that if the data sink mode is used, the unit will become the `epoch`.
             It is not recommended to collect data too frequently, which can affect performance. Default: ``10`` .
         num_process (int): Number of processes saving summary data. The more processes there are, the better the
@@ -130,20 +130,20 @@ class SummaryCollector(Callback):
                 For example, if it is set to ``128`` , the resolution of the landscape is 128 * 128.
                 The calculation time increases with the increase of resolution.
                 Default: ``40`` . Optional values: between 3 and 256.
-              - unit (str): Specify the interval strength of the training process. Default: ``"step"`` .
+              - unit (str): Specify the interval unit of the training process. Default: ``"step"`` .
                 Optional: epoch/step.
               - create_landscape (dict): Select how to create loss landscape.
                 Training process loss landscape(train) and training result loss landscape(result).
                 Default: ``{"train": True, "result": True}``. Optional: ``True`` / ``False`` .
               - num_samples (int): The size of the dataset used to create the loss landscape.
-                For example, in image dataset, You can set num_samples is 128,
+                For example, in image dataset, you can set num_samples is 128,
                 which means that 128 images are used to create loss landscape.
                 Default: ``128`` .
               - intervals (List[List[int]]): Specifies the interval
-                in which the loss landscape. For example: If the user wants to
+                in which the loss landscape. For example, if the user wants to
                 create loss landscape of two training processes, they are 1-5 epoch
-                and 6-10 epoch respectively. They anc set [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]].
-                Note: Each interval have at least three epochs.
+                and 6-10 epoch respectively. They can set [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]].
+                Note: Each interval has at least three epochs.
 
         keep_default_action (bool): This field affects the collection behavior of the 'collect_specified_data' field.
             True: it means that after specified data is set, non-specified data is collected as the default behavior.
@@ -154,16 +154,17 @@ class SummaryCollector(Callback):
             and float. Default: ``None`` , it means there is no custom data.
         collect_tensor_freq (Optional[int]): The same semantics as the `collect_freq`, but controls TensorSummary only.
             Because TensorSummary data is too large to be compared with other summary data, this parameter is used to
-            reduce its collection. By default, The maximum number of steps for collecting TensorSummary data is 20,
+            reduce its collection. By default, the maximum number of steps for collecting TensorSummary data is 20,
             but it will not exceed the number of steps for collecting other summary data.
-            For example, given `collect_freq=10`, when the total steps is 600, TensorSummary will be collected 20 steps,
+            For example, given `collect_freq=10`, when the total steps are 600,
+            TensorSummary will be collected 20 steps,
             while other summary data 61 steps,
-            but when the total steps is 20, both TensorSummary and other summary will be collected 3 steps.
+            but when the total steps are 20, both TensorSummary and other summary will be collected 3 steps.
             Also note that when in parallel mode, the total steps will be split evenly, which will
             affect the number of steps TensorSummary will be collected.
             Default: ``None`` , which means to follow the behavior as described above.
         max_file_size (Optional[int]): The maximum size in bytes of each file that can be written to the disk.
-            For example, to write not larger than 4GB, specify `max_file_size=4*1024*3`.
+            For example, to write not larger than 4GB, specify `max_file_size=4*1024*1024*1024`.
             Default: ``None`` , which means no limit.
         export_options (Union[None, dict]): Perform custom operations on the export data.
             Note that the size of export files is not limited by the max_file_size.
@@ -177,7 +178,7 @@ class SummaryCollector(Callback):
               - npy: export tensor as npy file.
 
     Raises:
-        ValueError: The Summary is not supported, please without `-s on` and recompile source.
+        ValueError: The Summary is not supported, please recompile source without `-s on`.
 
     Examples:
         >>> import mindspore as ms
@@ -189,10 +190,10 @@ class SummaryCollector(Callback):
         ...     ms.set_context(mode=ms.GRAPH_MODE, device_target="Ascend")
         ...     mnist_dataset_dir = '/path/to/mnist_dataset_directory'
         ...     # Create the dataset taking MNIST as an example. Refer to
-        ...     # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
+        ...     # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/mnist.py
         ...     ds_train = create_dataset()
         ...     # Define the network structure of LeNet5. Refer to
-        ...     # https://gitee.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
+        ...     # https://atomgit.com/mindspore/docs/blob/master/docs/mindspore/code/lenet.py
         ...     network = LeNet5(10)
         ...     net_loss = nn.SoftmaxCrossEntropyWithLogits(sparse=True, reduction="mean")
         ...     net_opt = nn.Momentum(network.trainable_params(), 0.01, 0.9)
@@ -239,7 +240,7 @@ class SummaryCollector(Callback):
         if security.enable_security():
             raise ValueError('The Summary is not supported, please without `-s on` and recompile source.')
 
-        super(SummaryCollector, self).__init__()
+        super().__init__()
 
         self._summary_dir = _make_directory(summary_dir, "summary_dir")
         self._record = None
@@ -436,7 +437,7 @@ class SummaryCollector(Callback):
         if specified_data is None:
             if action:
                 return dict(self._DEFAULT_SPECIFIED_DATA)
-            return dict()
+            return {}
 
         for param_name in specified_data:
             check_value_type(param_name, param_name, [str])
@@ -609,7 +610,7 @@ class SummaryCollector(Callback):
         meta_path = os.path.join(self._ckpt_dir, 'train_metadata.json')
         if platform.system() != "Linux":
             try:
-                with open(meta_path, 'w') as file:
+                with open(meta_path, 'w', encoding='utf-8') as file:
                     json.dump(data, file)
                 os.chmod(meta_path, stat.S_IRUSR)
             except OSError as e:
@@ -619,9 +620,9 @@ class SummaryCollector(Callback):
         lock_file = f"{meta_path}.lock"
         try:
             with os.fdopen(os.open(lock_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IWUSR), 'w') as f:
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX)  # pylint: disable=E0606
                 if not os.path.isfile(meta_path):
-                    with open(meta_path, 'w') as file:
+                    with open(meta_path, 'w', encoding='utf-8') as file:
                         json.dump(data, file)
                     os.chmod(meta_path, stat.S_IRUSR)
         except OSError as e:
@@ -640,10 +641,7 @@ class SummaryCollector(Callback):
             param.init_data()
             param_data = param.data if isinstance(param.data, Tensor) else Tensor(param.data)
 
-            param_list.append(dict(
-                name=param.name,
-                data=param_data
-            ))
+            param_list.append({"name": param.name, "data": param_data})
 
         ckpt_file_name = f"{type(backbone).__name__}_{cur_num}_{unit}.ckpt"
         file_path = os.path.join(self._ckpt_dir, ckpt_file_name)
@@ -658,7 +656,7 @@ class SummaryCollector(Callback):
         lock_file = f"{file_path}.lock"
         try:
             with os.fdopen(os.open(lock_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IWUSR), 'w') as f:
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX)  # pylint: disable=E0606
                 if not os.path.isfile(file_path):
                     save_checkpoint(param_list, file_path)
         except OSError as e:
@@ -688,7 +686,7 @@ class SummaryCollector(Callback):
             self._save_model_params(cur_num, unit, backbone)
 
     def _check_callbacks(self, cb_params):
-        """Check there if there are duplicate instances of SummaryCollector."""
+        """Check if there are duplicate instances of SummaryCollector."""
         callbacks = cb_params.list_callback
 
         is_find = False
@@ -856,7 +854,7 @@ class SummaryCollector(Callback):
             cb_params (_InternalCallbackParam): Callback parameters.
 
         Returns:
-            Union[Optimizer, None], if parse optimizer success, will return a optimizer, else return None.
+            Union[Optimizer, None], if parse optimizer success, will return an optimizer, else return None.
         """
         # 'optimizer_failed' means find optimizer failed, so we will not collect data about optimizer.
         optimizer_failed = 'Failed'
@@ -882,7 +880,7 @@ class SummaryCollector(Callback):
 
     @staticmethod
     def _parse_optimizer_by_network(network):
-        """Parse optimizer from network, if parse success will return a optimizer, else return None."""
+        """Parse optimizer from network, if parse success will return an optimizer, else return None."""
         optimizer = None
         for _, cell in network.cells_and_names():
             if isinstance(cell, Optimizer):
@@ -931,7 +929,7 @@ class SummaryCollector(Callback):
         Parse the learning rate from optimizer.
 
         Args:
-            optimizer (Optimizer): A optimizer which inherit the MindSpore Optimizer class.
+            optimizer (Optimizer): An optimizer which inherits the MindSpore Optimizer class.
 
         Returns:
             Union[Tensor, None], if parse learning rate success, will return a Tensor, else return None.
@@ -975,7 +973,7 @@ class SummaryCollector(Callback):
         train_lineage[LineageMetadata.device_num] = cb_params.device_number
 
         ckpt_file_path = self._get_ckpt_file_path(cb_params)
-        train_lineage[LineageMetadata.model_path] = json.dumps(dict(ckpt=ckpt_file_path))
+        train_lineage[LineageMetadata.model_path] = json.dumps({"ckpt": ckpt_file_path})
 
         model_size = os.path.getsize(ckpt_file_path) if ckpt_file_path else 0
         train_lineage[LineageMetadata.model_size] = model_size
@@ -1183,7 +1181,7 @@ class SummaryCollector(Callback):
         """Collect eval lineage data, the detail refer to lineage_pb2.EvaluationLineage."""
         if not self._collect_specified_data.get('collect_eval_lineage'):
             return
-        eval_lineage = dict()
+        eval_lineage = {}
         try:
             eval_lineage[LineageMetadata.metrics] = json.dumps(cb_params.metrics)
         except TypeError as exc:

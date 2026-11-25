@@ -1,5 +1,5 @@
 /**
- * Copyright 2020 Huawei Technologies Co., Ltd
+ * Copyright 2020-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,8 +18,10 @@
 #define MINDSPORE_LITE_SRC_COMMON_UTILS_H_
 
 #include <ctime>
+#include <regex>
 #include <cstdint>
 #include <vector>
+#include <complex>
 #include <set>
 #include <limits>
 #include <cmath>
@@ -32,6 +34,7 @@
 #include "tools/common/option.h"
 #include "include/errorcode.h"
 #include "ir/dtype/type_id.h"
+#include "include/api/data_type.h"
 
 namespace mindspore {
 namespace lite {
@@ -61,6 +64,11 @@ size_t GetMaxMallocSize();
 
 int GetCoreNum();
 
+bool IsPowerOfTwo(int n);
+
+int GetCurrentPid();
+
+int GetCurrentTid();
 #ifdef __ANDROID__
 uint32_t getHwCap(int hwcap_type);
 #endif
@@ -281,6 +289,26 @@ std::string GetShortVersionStr(const std::string &str);
 // compare string
 bool IsVersionGreaterThan(const std::string &str1, const std::string &str2);
 
+inline std::vector<int> ConvertStringToIntVector(const std::string &input) {
+  std::regex pattern(R"(^(?!,$)(\d+(,\s*\d+)*,?)?$)");  // "num1, num2, num3"
+  if (!std::regex_match(input, pattern)) {
+    MS_LOG(ERROR) << "Format of pids should like '123, 456, 789'! input pids:" << input;
+    return {};
+  }
+  std::stringstream ss(input);
+  std::string token;
+  std::vector<int> result = {};
+  while (std::getline(ss, token, ',')) {
+    int32_t pid = 0;
+    if (!ConvertStrToInt(token, &pid)) {
+      MS_LOG(ERROR) << "Invalid pids";
+      return {};
+    }
+    result.push_back(static_cast<int>(pid));
+  }
+  return result;
+}
+
 template <typename T>
 inline Option<T> GenericParseValue(const std::string &value) {
   T ret;
@@ -343,6 +371,10 @@ inline size_t DataTypeSize(TypeId type) {
       return 0;
     case kMetaTypeTypeType:
       return sizeof(int);
+    case kNumberTypeComplex64:
+      return sizeof(std::complex<float>);
+    case kNumberTypeComplex128:
+      return sizeof(std::complex<double>);
     default:
       MS_LOG(ERROR) << "Not support the type: " << type;
       return 0;
@@ -377,6 +409,45 @@ inline std::string StringTolower(const std::string &str) {
   std::string ret = str;
   std::transform(ret.begin(), ret.end(), ret.begin(), [](unsigned char c) { return std::tolower(c); });
   return ret;
+}
+
+inline std::string DataTypeToString(DataType dtype) {
+  switch (dtype) {
+    case DataType::kObjectTypeString:
+      return "String";
+    case DataType::kNumberTypeBool:
+      return "Bool";
+    case DataType::kNumberTypeInt8:
+      return "Int8";
+    case DataType::kNumberTypeInt16:
+      return "Int16";
+    case DataType::kNumberTypeInt32:
+      return "Int32";
+    case DataType::kNumberTypeInt64:
+      return "Int64";
+    case DataType::kNumberTypeUInt8:
+      return "UInt8";
+    case DataType::kNumberTypeUInt16:
+      return "UInt16";
+    case DataType::kNumberTypeUInt32:
+      return "UInt32";
+    case DataType::kNumberTypeUInt64:
+      return "UInt64";
+    case DataType::kNumberTypeFloat16:
+      return "Float16";
+    case DataType::kNumberTypeFloat32:
+      return "Float32";
+    case DataType::kNumberTypeFloat64:
+      return "Float64";
+    case DataType::kNumberTypeBFloat16:
+      return "BFloat16";
+    case DataType::kNumberTypeComplex64:
+      return "Complex64";
+    case DataType::kNumberTypeComplex128:
+      return "Complex128";
+    default:
+      return "Unknown_" + std::to_string(static_cast<int>(dtype));
+  }
 }
 }  // namespace lite
 }  // namespace mindspore

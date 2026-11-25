@@ -13,40 +13,43 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "backend/common/kernel_graph/kernel_graph_mgr.h"
+#include "include/backend/common/kernel_graph/kernel_graph_mgr.h"
 
 #include <algorithm>
 #include <queue>
 #include <utility>
 #include <functional>
 #include <unordered_map>
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
-#include "mindspore/ccsrc/utils/ir_dump/anf_ir_dump.h"
-#include "backend/common/pass_manager/common_backend_optimization.h"
+#include <vector>
+#include <string>
+#include <memory>
+#include <map>
+#include <set>
+#include "primitive/sequence_ops.h"
+#include "primitive/framework_ops.h"
+#include "include/utils/ir_dump/anf_ir_dump_interface.h"
+#include "include/backend/common/pass_manager/common_backend_optimization.h"
 #include "backend/common/kernel_graph/jit_call_graph.h"
 #include "utils/log_adapter.h"
 #include "utils/trace_base.h"
 #include "utils/trace_info.h"
 #include "ir/func_graph_cloner.h"
 #include "ir/tensor_new.h"
-#include "include/backend/debug/data_dump/dump_json_parser.h"
-#include "include/backend/debug/data_dump/e2e_dump.h"
-#include "include/backend/anf_runtime_algorithm.h"
-#include "include/common/utils/compile_cache_context.h"
-#include "include/common/utils/config_manager.h"
+#include "include/backend/common/kernel_graph/anf_runtime_algorithm.h"
+#include "include/utils/compile_cache_context.h"
+#include "utils/config_manager.h"
 #include "include/runtime/utils/runtime_conf/runtime_env.h"
 #include "load_mindir/load_model.h"
-#include "mindspore/ccsrc/utils/ir_dump/dump_proto.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_c.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_d.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_p.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_t.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_u.h"
+#include "include/utils/ir_dump/dump_proto_interface.h"
+#include "primitive/auto_generate/gen_ops_primitive_c.h"
+#include "primitive/auto_generate/gen_ops_primitive_d.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_p.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
+#include "primitive/auto_generate/gen_ops_primitive_t.h"
+#include "primitive/auto_generate/gen_ops_primitive_u.h"
 #include "ir/func_graph_flag.h"
 
 namespace mindspore {
@@ -740,6 +743,34 @@ void AddKernelGraphItems(nlohmann::json *const kg_json, const KernelGraphPtr &kg
   }
 }
 
+void GetValidParamForMakeTupleSingleCache(const CNodePtr &cnode, std::vector<AnfNodePtr> *inputs,
+                                          std::vector<bool> *valid_inputs, size_t depth) {
+  MS_EXCEPTION_IF_NULL(cnode);
+  MS_EXCEPTION_IF_NULL(inputs);
+  MS_EXCEPTION_IF_NULL(valid_inputs);
+  const size_t max_depth = 100;
+  if (depth > max_depth) {
+    MS_LOG(WARNING) << "Current recursion depth is:" << depth
+                    << ", and exceeds the max recursion depth for cnode:" << cnode->DebugString();
+  }
+  MS_LOG(DEBUG) << "Cnode:" << cnode->DebugString() << ", input num:" << cnode->size();
+  for (size_t j = 1; j < cnode->size(); ++j) {
+    const auto &param = cnode->input(j);
+    if (param == nullptr) {
+      MS_LOG(DEBUG) << "Parameter index[" << j << "] is null for cnode:" << cnode->DebugString();
+      continue;
+    }
+    if (param->isa<Parameter>()) {
+      inputs->emplace_back(param);
+      valid_inputs->emplace_back(true);
+    } else if (param->isa<CNode>()) {
+      const auto &current_cnode = param->cast<CNodePtr>();
+      MS_EXCEPTION_IF_NULL(current_cnode);
+      GetValidParamForMakeTupleSingleCache(current_cnode, inputs, valid_inputs, depth + 1);
+    }
+  }
+}
+
 std::pair<std::vector<AnfNodePtr>, std::vector<bool>> FetchValidInputs(const KernelGraphPtr &graph) {
   MS_EXCEPTION_IF_NULL(graph);
   std::vector<AnfNodePtr> inputs;
@@ -752,7 +783,7 @@ std::pair<std::vector<AnfNodePtr>, std::vector<bool>> FetchValidInputs(const Ker
   for (size_t i = 0; i < graph->inputs().size(); ++i) {
     const auto &input = graph->inputs()[i];
     if (input == nullptr) {
-      MS_LOG(WARNING) << "Parameter index:" << i << "is null for graph:" << graph->ToString();
+      MS_LOG(WARNING) << "Parameter index[" << i << "] is null for graph:" << graph->ToString();
       continue;
     }
     if (input->isa<Parameter>()) {
@@ -761,12 +792,9 @@ std::pair<std::vector<AnfNodePtr>, std::vector<bool>> FetchValidInputs(const Ker
     } else if (common::AnfAlgo::CheckPrimitiveType(input, prim::kPrimMakeTuple)) {
       const auto &cnode = input->cast<CNodePtr>();
       MS_EXCEPTION_IF_NULL(cnode);
-      for (size_t j = 1; j < cnode->size(); ++j) {
-        if (cnode->input(j) != nullptr && cnode->input(j)->isa<Parameter>()) {
-          inputs.emplace_back(cnode->input(j));
-          valid_inputs.emplace_back(true);
-        }
-      }
+      GetValidParamForMakeTupleSingleCache(cnode, &inputs, &valid_inputs, 1);
+      MS_LOG(DEBUG) << "Success to get parameters by cnode:" << cnode->DebugString()
+                    << " in graph:" << graph->ToString();
     }
   }
   return {inputs, valid_inputs};
@@ -1242,11 +1270,9 @@ AnfNodePtr KernelGraphMgr::CreateParameterFromTuple(const AnfNodePtr &node, Kern
     const auto &parameter = parameters[i];
     auto context_ptr = MsContext::GetInstance();
     MS_EXCEPTION_IF_NULL(context_ptr);
-    if (context_ptr->get_param<bool>(MS_CTX_ENABLE_MINDRT)) {
-      // In control flow, if the input of the cnode is a call node, it will be processed as a make_tuple input,
-      // which needs to be linked when processing the internal node.
-      graph->CacheInternalParameterToFrontNode(parameter, {node, i});
-    }
+    // In control flow, if the input of the cnode is a call node, it will be processed as a make_tuple input,
+    // which needs to be linked when processing the internal node.
+    graph->CacheInternalParameterToFrontNode(parameter, {node, i});
     auto valid_inputs = graph->MutableValidInputs();
     MS_EXCEPTION_IF_NULL(valid_inputs);
     auto graph_inputs = graph->MutableInputs();
@@ -1576,20 +1602,23 @@ CNodePtr KernelGraphMgr::CreateSwitchInput(const CNodePtr &cnode, const AnfNodeP
   return partial_node;
 }
 
-void KernelGraphMgr::CacheKernelGraph(const std::vector<KernelGraphPtr> &kgs) {
+bool KernelGraphMgr::CacheKernelGraph(const std::vector<KernelGraphPtr> &kgs) {
   if (kgs.empty() || kgs[0] == nullptr) {
     MS_LOG(EXCEPTION) << "Invalid kernel graphs for cache.";
+    return false;
   }
   const auto &kg = kgs[0];
   auto &context = CompileCacheContext::GetInstance();
   auto fg = context.FrontGraph();
   if (fg == nullptr) {
     MS_LOG(EXCEPTION) << "The frontend graph to be cached is null";
+    return false;
   }
   if (!fg->func_graphs_used_total().empty() && kgs.size() > 1) {
-    MS_LOG(INFO) << "Cache multi backend kernel graph.";
-    CacheMultiKernelGraph(kgs);
-    return;
+    MS_LOG(INFO) << "Start to cache multi backend kernel graph.";
+    auto cache_multi_graph_res = CacheMultiKernelGraph(kgs);
+    MS_LOG(INFO) << "Cache multi backend kernel graph " << (cache_multi_graph_res == true ? "success" : "failed.");
+    return cache_multi_graph_res;
   }
   MS_LOG(INFO) << "Begin to cache kernel graph " << kg->ToString();
   std::set<KernelGraphPtr> visit;
@@ -1643,16 +1672,17 @@ void KernelGraphMgr::CacheKernelGraph(const std::vector<KernelGraphPtr> &kgs) {
   std::vector<FuncGraphPtr> child_graphs_for_dump(child_graphs.begin(), child_graphs.end());
   if (!DumpBinaryProto(kg, child_graphs_for_dump, isolated_nodes, mindir_path)) {
     MS_LOG(ERROR) << "Failed to cache kernel graph to mindir: " << fg->ToString();
-    return;
+    return false;
   }
   (void)(std::for_each(front_backend_graph_map_.begin(), front_backend_graph_map_.end(),
                        [&context](const auto &fb) { context.AddBackendGraphToFrontendGraph(fb.second, fb.first); }));
   const std::string &json_path = cache_path + kJsonSuffix;
   if (!DumpKernelGraphJson(kg, child_graphs, isolated_nodes_map, json_path)) {
     MS_LOG(ERROR) << "Failed to cache kernel graph to json.";
-    return;
+    return false;
   }
   MS_LOG(INFO) << "Cache kernel graph " << kg->ToString() << " success.";
+  return true;
 }
 
 std::vector<AnfNodePtr> KernelGraphMgr::CreateCallSwitchInputs(const CNodePtr &cnode, KernelGraph *graph) const {
@@ -2268,22 +2298,6 @@ KernelGraphPtr KernelGraphMgr::ConstructKernelGraph(const AnfNodePtrList &lst, c
 
   if (ExistSummaryNode(graph.get())) {
     graph->set_summary_node_exist(true);
-  }
-  MS_EXCEPTION_IF_NULL(MsContext::GetInstance());
-  if (!MsContext::GetInstance()->get_param<bool>(MS_CTX_ENABLE_MINDRT)) {
-    FuncGraphManagerPtr manager = MakeManager({graph}, false);
-    if (manager) {
-      manager->AddFuncGraph(graph);
-      graph->set_manager(manager);
-    }
-    UnifyMindIR(graph);
-    graph->UpdateGraphAquireGilAttr();
-    if (common_opt) {
-      opt::BackendCommonOptimization(graph);
-    }
-    graph->SetInputNodes();
-    SetInputNodeUsage(graph, manager);
-    graph->SetOptimizerFlag();
   }
   graph->set_parameters(graph->inputs());
   return graph;
@@ -2987,8 +3001,11 @@ void KernelGraphMgr::BuildGraphAndAttrForSingleCache(
   MS_EXCEPTION_IF_NULL(all_out_graph);
   MS_EXCEPTION_IF_NULL(name_to_node);
   auto &context = CompileCacheContext::GetInstance();
-  for (auto iter = model_json.begin(); iter != model_json.end(); ++iter) {
-    if (!IsValidGraphKey(iter.key())) {
+  for (const auto &pair : model_json.items()) {
+    const auto &graph_name = pair.key();
+    const auto &graph_json = pair.value();
+    MS_LOG(DEBUG) << "Backend single cache graph_name:" << graph_name << ", graph_id:" << graph_json[kGraphId];
+    if (!IsValidGraphKey(graph_name)) {
       continue;
     }
     KernelGraphPtr kernel_graph = nullptr;
@@ -2997,24 +3014,23 @@ void KernelGraphMgr::BuildGraphAndAttrForSingleCache(
       kernel_graph->set_is_from_cache(true);
       MS_LOG(DEBUG) << "kernel_graph:" << kernel_graph->ToString();
     } else {
-      auto kernel_graph_iter = graphid_to_graph.find(iter.value()[kGraphId]);
+      auto kernel_graph_iter = graphid_to_graph.find(graph_json[kGraphId]);
       if (kernel_graph_iter == graphid_to_graph.end()) {
-        MS_LOG(EXCEPTION) << "Failed find kernel graph, graph id:" << iter.value()[kGraphId];
+        MS_LOG(EXCEPTION) << "Failed find kernel graph, graph id:" << graph_json[kGraphId];
       }
       kernel_graph = kernel_graph_iter->second;
       MS_EXCEPTION_IF_NULL(kernel_graph);
-      graphs_[graph_sum_++] = kernel_graph;
+      graph_sum_ = std::max(graph_sum_, static_cast<uint32_t>(graph_json[kGraphId]) + 1);
+      graphs_[graph_json[kGraphId]] = kernel_graph;
       MS_LOG(DEBUG) << "Build new kernel graph:" << kernel_graph->ToString() << " success.";
     }
     all_out_graph->push_back(kernel_graph);
-    const auto &graph_name = kernel_graph->ToString();
     if (!model_json.contains(graph_name)) {
       for (auto error_iter = model_json.begin(); error_iter != model_json.end(); ++error_iter) {
         MS_LOG(WARNING) << "Json contain key:" << error_iter.key();
       }
       MS_LOG(EXCEPTION) << "Load graph " << graph_name << " from json failed, json.";
     }
-    auto &graph_json = model_json[graph_name];
     if (!graph_json.contains(kCorrespondFrontendGraph)) {
       continue;
     }
@@ -3102,6 +3118,7 @@ std::vector<KernelGraphPtr> KernelGraphMgr::ConstructSingleKernelGraphByCache(
     }
   }
 #endif
+  AddRealBackendAttrCompileCache(model_json);
   MS_LOG(WARNING)
     << "Use the compile cache to construct kernel graph success, and will execute the preprocess before run directly.";
   return {all_out_graph->front()};

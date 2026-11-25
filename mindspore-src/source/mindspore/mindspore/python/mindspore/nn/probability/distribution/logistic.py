@@ -143,7 +143,7 @@ class Logistic(Distribution):
         valid_dtype = mstype.float_type
         Validator.check_type_name(
             "dtype", dtype, valid_dtype, type(self).__name__)
-        super(Logistic, self).__init__(seed, dtype, name, param)
+        super().__init__(seed, dtype, name, param)
 
         self._loc = self._add_parameter(loc, 'loc')
         self._scale = self._add_parameter(scale, 'scale')
@@ -172,7 +172,7 @@ class Logistic(Distribution):
         self.neg = P.Neg()
 
         self.threshold = np.log(np.finfo(np.float32).eps) + 1.
-        self.tiny = np.finfo(np.float_).tiny
+        self.tiny = np.finfo(np.float64).tiny
         self.sd_const = np.pi / np.sqrt(3)
 
     def _softplus(self, x):

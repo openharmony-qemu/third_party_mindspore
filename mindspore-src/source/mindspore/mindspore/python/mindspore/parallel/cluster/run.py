@@ -16,43 +16,106 @@
 import ast
 import re
 import json
+import os
+import hashlib
 from argparse import REMAINDER, ArgumentParser, ArgumentTypeError
 from .process_entity import _ProcessManager
 
 
-def parse_and_validate_bind_core(value):
-    """
-    Parse input argument of --bind_core.
+def _parse_and_validate_bind_generic(value, resource):
+    """Generic parsing and validation function for bind parameters."""
+    if resource == "CPU":
+        desc = "cpuidX"
+    elif resource == "NUMA":
+        desc = "numaidX"
+    else:
+        raise ValueError(f"Unsupported bind {resource}.")
 
-    """
-    if value.lower() == "true":
-        return True
-    if value.lower() == "false":
-        return False
-
-    try:
-        value_dict = json.loads(value)
-    except json.JSONDecodeError as e:
-        raise ArgumentTypeError("Failed to parse JSON into a dictionary") from e
+    if isinstance(value, str):
+        if value.lower() == "true":
+            return True
+        if value.lower() == "false":
+            return False
+        try:
+            value_dict = json.loads(value)
+        except json.JSONDecodeError as e:
+            raise ArgumentTypeError("Failed to parse JSON into a dictionary") from e
+    elif isinstance(value, dict):
+        value_dict = value
+    else:
+        raise ArgumentTypeError(f"Type of {value} should be bool or dict, but got {type(value)}.")
 
     if isinstance(value_dict, dict):
-        range_pattern = re.compile(r'^\d+-\d+$')
-        for device_id, affinity_cpu_list in value_dict.items():
-            if not re.fullmatch(r"device\d+", device_id):
-                raise ArgumentTypeError(f"Key '{device_id}' must be in format 'deviceX' (X ≥ 0).")
-            if not isinstance(affinity_cpu_list, list):
-                raise ArgumentTypeError(f"Value for '{device_id}':{affinity_cpu_list} should be a list, "
-                                        f"but got {type(affinity_cpu_list)}.")
+        # New-style bind file uses dedicated keys, skip per-device validation here.
+        if any(k in value_dict for k in ("bind_config", "bind_cpu", "bind_memory")):
+            return value_dict
+        resource_pattern = re.compile(r'^(\d+-\d+|\d+(?:,\d+)*)$')
 
-            for cpu_range in affinity_cpu_list:
-                if not isinstance(cpu_range, str):
-                    raise ArgumentTypeError(f"CPU range '{cpu_range}' in '{affinity_cpu_list}' should be a string.")
-                if not range_pattern.match(cpu_range):
-                    raise ArgumentTypeError(f"CPU range '{cpu_range}' in '{affinity_cpu_list}' should be "
-                                            "in format 'cpuidX-cpuidY'.")
+        for device, affinity_list in value_dict.items():
+            if not re.fullmatch(r"device\d+|scheduler", device):
+                raise ArgumentTypeError(f"Key {device} must be in format 'scheduler' or 'deviceX'.")
+
+            if not isinstance(affinity_list, list):
+                raise ArgumentTypeError(
+                    f"Type of value for {device}:{affinity_list} should be a list, but got {type(affinity_list)}."
+                )
+
+            normalized_list = []
+            for item in affinity_list:
+                if not isinstance(item, str):
+                    raise ArgumentTypeError(
+                        f"{resource} {item} in {affinity_list} should be a string."
+                    )
+                cleaned_item = re.sub(r'\s+', '', item)
+                if not resource_pattern.match(cleaned_item):
+                    raise ArgumentTypeError(
+                        f"{resource} {item} in {affinity_list} should be in format "
+                        f"'{desc}', '{desc},{desc[0:-1]}Y' or '{desc}-{desc[0:-1]}Y'."
+                    )
+                normalized_list.append(cleaned_item)
+            value_dict[device] = normalized_list
         return value_dict
 
-    raise ArgumentTypeError(f"Type of {value} should be bool or dict, but got {type(value)}.")
+    raise ArgumentTypeError(f"Type of {value} should be bool or dict, but got {type(value_dict)}.")
+
+
+def _parse_and_validate_bind_core(value):
+    """Parse input argument of --bind_core."""
+    return _parse_and_validate_bind_generic(value, "CPU")
+
+
+def _parse_and_validate_bind_numa(value):
+    """Parse input argument of --bind_numa."""
+    if isinstance(value, str):
+        if value.lower() in ("true", "false"):
+            return _parse_and_validate_bind_generic(value, "NUMA")
+        if value.lower().endswith(".json") and not os.path.exists(value):
+            raise ArgumentTypeError(f"bind_numa json file '{value}' does not exist.")
+        if value.lower().endswith(".json") and not os.path.isfile(value):
+            raise ArgumentTypeError(f"bind_numa json path '{value}' is not a file.")
+    if isinstance(value, str) and os.path.isfile(value):
+        abs_path = os.path.abspath(value)
+        try:
+            with open(abs_path, "r", encoding="utf-8") as f:
+                raw = f.read()
+                config = json.loads(raw)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ArgumentTypeError(f"Failed to load bind_numa json file: {value}.") from exc
+        if not isinstance(config, dict):
+            raise ArgumentTypeError(f"bind_numa json file '{value}' should be a json object.")
+        bind_config = config.get("bind_config", {})
+        if not isinstance(bind_config, dict):
+            raise ArgumentTypeError("bind_config must be a json object.")
+        cpu_mode = str(bind_config.get("bind_cpu_mode", "none")).lower()
+        if cpu_mode not in ("cpu", "numa", "none"):
+            raise ArgumentTypeError("'bind_cpu_mode' only supports 'cpu'/'numa'/'none'.")
+        mem_mode = str(bind_config.get("bind_memory_mode", "none")).lower()
+        if mem_mode not in ("numa", "none"):
+            raise ArgumentTypeError("'bind_memory_mode' only supports 'numa'/'none'.")
+        os.environ["MSRUN_BIND_FILE"] = abs_path
+        os.environ["MSRUN_BIND_FILE_HASH"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        return config
+    return _parse_and_validate_bind_generic(value, "NUMA")
 
 
 def get_args():
@@ -115,10 +178,18 @@ def get_args():
     parser.add_argument(
         "--bind_core",
         default=False,
-        type=parse_and_validate_bind_core,
+        type=_parse_and_validate_bind_core,
         help="specifies whether msrun should bind CPU cores to spawned processes. "
              "If set to True, msrun will bind core based on the environment automatically, "
              "and if passed a dict, msrun will bind core based on this dict information."
+    )
+    parser.add_argument(
+        "--bind_numa",
+        default=False,
+        type=_parse_and_validate_bind_numa,
+        help="specifies whether msrun should bind NUMA to spawned processes. "
+             "If set to True, msrun will bind NUMA based on the environment automatically, "
+             "and if passed a dict, msrun will bind NUMA based on this dict information."
     )
     parser.add_argument(
         "--sim_level",

@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 #include <numeric>
-#include "mindspore/ccsrc/pyboost/pyboost_utils.h"
+#include "include/pynative/utils/pyboost/pyboost_utils.h"
 #include "kernel/ascend/hccl/hcom_util.h"
 #include "plugin/ascend/res_manager/hccl_adapter/hccl_adapter.h"
 #include "kernel/ascend/hccl/pyboost/comm_common.h"
@@ -59,15 +59,18 @@ inline void CheckSplitSizes(const std::vector<int64_t> &split_sizes, int64_t ran
 void DistCommAllGatherIntoTensorUnevenAscendCustomize(const std::shared_ptr<OpRunner> &op,
                                                       const TensorPtr &other_tensor, const TensorPtr &input_tensor,
                                                       const ValueTuplePtr &output_split_sizes,
-                                                      const Int64ImmPtr &rank_size, const StringImmPtr &group) {
-  OpRunner::InferOpOutput(op, other_tensor, input_tensor, output_split_sizes, rank_size, group);
+                                                      const Int64ImmPtr &rank_size, const StringImmPtr &group,
+                                                      const BoolImmPtr &async_op) {
+  OpRunner::InferOpOutput(op, other_tensor, input_tensor, output_split_sizes, rank_size, group, async_op);
 
   PyBoostUtils::PrepareOpInputs(op->device_context(), kDefaultStreamIndex, other_tensor, input_tensor);
   op->set_outputs({other_tensor});
 
+  const bool is_async_op = GetValue<bool>(async_op);
+
   auto run_func = [op, other_tensor, input_tensor, output_split_sizes, rank_size, group]() {
-    PyBoostUtils::MallocOpInputs(op->device_context(), input_tensor);
-    PyBoostUtils::MallocOpOutputs(op->device_context(), {other_tensor});
+    PyBoostUtils::MallocOpInputsWithStream(op->device_context(), kDefaultStreamIndex, input_tensor);
+    PyBoostUtils::MallocOpOutputsWithStream(op->device_context(), kDefaultStreamIndex, {other_tensor});
     auto [hccl_count, hccl_data_type] = HcomUtil::GetHcclCountAndTypeFromTensor(op->primitive(), input_tensor);
 
     auto output_split_sizes_vec = ConvertValueTupleToVector<int64_t>(output_split_sizes);
@@ -110,6 +113,10 @@ void DistCommAllGatherIntoTensorUnevenAscendCustomize(const std::shared_ptr<OpRu
     CommonCommAscendFunc(op, input_tensor, group, launch_func, nullptr);
   };
   CommonCommRunTask(run_func);
+
+  if (!is_async_op) {
+    op->comm_handle()->Wait();
+  }
 }
 }  // namespace pyboost
 }  // namespace kernel

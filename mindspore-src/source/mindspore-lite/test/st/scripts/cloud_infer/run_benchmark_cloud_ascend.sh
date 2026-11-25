@@ -17,7 +17,7 @@
 source ${benchmark_test}/run_benchmark_python.sh
 
 # Example:sh run_remote_ascend.sh -v version -b backend
-while getopts "v:b:d:a:c:" opt; do
+while getopts "v:b:d:a:c:s:" opt; do
     case ${opt} in
         v)
             version=${OPTARG}
@@ -38,6 +38,9 @@ while getopts "v:b:d:a:c:" opt; do
         c)
             compile_type=${OPTARG}
             echo "compile type is ${compile_type}"
+            ;;
+        s)
+            skip_benchmark=${OPTARG}
             ;;
         ?)
         echo "unknown para"
@@ -208,7 +211,6 @@ function Run_Benchmark() {
             enableFp16="true"
         fi
 
-        # different tensorrt run mode use different cuda command
         echo './benchmark --modelFile='${model_file}' --inputShape="'${spec_shapes}'" --inDataFile='${input_files}' --benchmarkDataFile='${output_file}' --enableFp16='${enableFp16}' --accuracyThreshold='${acc_limit}' --device='${ascend_device} >> "${run_ascend_log_file}"
         elapsed_time=$(date +%s.%N)
         ./benchmark --modelFile=${model_file} --inputShape="${spec_shapes}" --inDataFile=${input_files} --benchmarkDataFile=${output_file} --enableFp16=${enableFp16} --accuracyThreshold=${acc_limit} --device=${ascend_device} >> ${run_ascend_log_file}
@@ -260,6 +262,12 @@ if [[ ${Run_java_status} = 0 ]];then
 else
     echo "Run java benchmark failed"
     exit 1
+fi
+
+# When sourced with skip_benchmark, only Java runs — C++ benchmark is handled externally
+if [[ ${skip_benchmark} == "skip_benchmark" ]]; then
+    echo "Skip cloud C++ benchmark (parallel mode)"
+    return ${Run_java_status}
 fi
 
 Run_Benchmark

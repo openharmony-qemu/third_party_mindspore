@@ -1,7 +1,7 @@
 /**
  * This is the C++ adaptation and derivative work of Myia (https://github.com/mila-iqia/myia/).
  *
- * Copyright 2023 Huawei Technologies Co., Ltd
+ * Copyright 2023-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,29 +22,29 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "include/common/utils/python_adapter.h"
+#include "include/utils/python_adapter.h"
 #include "frontend/jit/pi/python_adapter/pydef.h"
 #include "frontend/jit/pi/utils/opcode_declare.h"
 #include "abstract/ops/primitive_infer_map.h"
 #include "frontend/operator/ops.h"
-#include "mindspore/ops/op_def/sparse_tensor_ops.h"
-#include "mindspore/ops/op_def/sequence_ops.h"
-#include "mindspore/ops/op_def/comparison_ops.h"
-#include "mindspore/ops/op_def/array_ops.h"
-#include "mindspore/ops/op_def/math_ops.h"
-#include "mindspore/ops/op_def/structure_ops.h"
-#include "mindspore/ops/op_def/arithmetic_ops.h"
-#include "mindspore/ops/op_def/framework_ops.h"
+#include "primitive/sparse_tensor_ops.h"
+#include "primitive/sequence_ops.h"
+#include "primitive/comparison_ops.h"
+#include "primitive/array_ops.h"
+#include "primitive/math_ops.h"
+#include "primitive/structure_ops.h"
+#include "primitive/arithmetic_ops.h"
+#include "primitive/framework_ops.h"
 #include "frontend/jit/ps/parse/data_converter.h"
 #include "frontend/jit/ps/resource.h"
 #include "frontend/jit/ps/static_analysis/static_analysis.h"
-#include "include/common/utils/tensor_py.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_g.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_i.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_l.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_m.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_r.h"
-#include "mindspore/ops/op_def/auto_generate/gen_ops_primitive_s.h"
+#include "include/utils/tensor_py.h"
+#include "primitive/auto_generate/gen_ops_primitive_g.h"
+#include "primitive/auto_generate/gen_ops_primitive_i.h"
+#include "primitive/auto_generate/gen_ops_primitive_l.h"
+#include "primitive/auto_generate/gen_ops_primitive_m.h"
+#include "primitive/auto_generate/gen_ops_primitive_r.h"
+#include "primitive/auto_generate/gen_ops_primitive_s.h"
 
 namespace mindspore {
 namespace pijit {
@@ -70,8 +70,7 @@ bool IsMetaTensorTuple(const ValuePtr &value) {
 
 bool EnableArgBroaden(const py::object &obj, const ValuePtr &value, bool enable_tuple_broaden) {
   return IsMutableArg(obj, value) || value->isa<tensor::MetaSparseTensor>() ||
-         (value->isa<Scalar>() && (MsContext::GetInstance()->get_param<bool>(MS_CTX_GRAD_FOR_SCALAR) ||
-                                   common::GetCompileConfig("GRAD_FOR_SCALAR") == "1")) ||
+         (value->isa<Scalar>() && (common::GetCompileConfig("GRAD_FOR_SCALAR") == "1")) ||
          (enable_tuple_broaden && IsMetaTensorTuple(value));
 }
 
@@ -103,8 +102,7 @@ bool GraphUtils::IsTupleCanBroaden(const py::object &obj) {
 }
 
 bool GraphUtils::IsGradForScalar(const py::object &obj) {
-  return (MsContext::GetInstance()->get_param<bool>(MS_CTX_GRAD_FOR_SCALAR) ||
-          common::GetCompileConfig("GRAD_FOR_SCALAR") == "1") &&
+  return (common::GetCompileConfig("GRAD_FOR_SCALAR") == "1") &&
          (py::isinstance<py::int_>(obj) || py::isinstance<py::float_>(obj));
 }
 
@@ -210,15 +208,10 @@ std::string GraphUtils::OpCodeToGraphName(int op_code) {
 
 std::string GraphUtils::OpCompareArgToGraphName(int oparg) {
   static std::map<int, std::string> compare_arg_2_graph_name = {
-    {Py_LT, "less"},
-    {Py_LE, "less_equal"},
-    {Py_EQ, "equal"},
-    {Py_NE, "not_equal"},
-    {Py_GT, "greater"},
-    {Py_GE, "greater_equal"},
+    {Py_LT, "less"},      {Py_LE, "less_equal"},     {Py_EQ, "equal"},
+    {Py_NE, "not_equal"}, {Py_GT, "greater"},        {Py_GE, "greater_equal"},
 #if (PY_MAJOR_VERSION == 3 && PY_MINOR_VERSION < 9)
-    {PyCmp_IN, "in_"},
-    {PyCmp_NOT_IN, "not_in_"},
+    {PyCmp_IN, "in_"},    {PyCmp_NOT_IN, "not_in_"},
 #endif
   };
   auto iter = compare_arg_2_graph_name.find(oparg);

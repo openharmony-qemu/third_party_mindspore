@@ -21,15 +21,15 @@
 #include <tuple>
 #include "ir/tensor.h"
 #include "ir/value.h"
-#include "runtime/hardware_abstract/device_context/device_context_manager.h"
-#include "mindspore/ccsrc/pyboost/op_runner.h"
+#include "include/runtime/hardware_abstract/device_context/device_context_manager.h"
+#include "include/pynative/utils/pyboost/op_runner.h"
 
 namespace mindspore {
 namespace kernel {
 namespace pyboost {
 void DistCommAllGatherAscendCustomize(const std::shared_ptr<OpRunner> &op, const ValueTuplePtr &gather_list,
                                       const TensorPtr &input_tensor, const Int64ImmPtr &rank_size,
-                                      const StringImmPtr &group);
+                                      const StringImmPtr &group, const BoolImmPtr &async_op);
 }  // namespace pyboost
 }  // namespace kernel
 }  // namespace mindspore

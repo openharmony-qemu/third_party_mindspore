@@ -32,8 +32,8 @@ int GatherNdInferShape(const TensorC *const *inputs, size_t inputs_size, TensorC
   if (!InferFlag(inputs, inputs_size)) {
     return NNACL_INFER_INVALID;
   }
-  if (input->shape_size_ > MAX_SHAPE_SIZE || indices->shape_size_ > MAX_SHAPE_SIZE) {
-    NNACL_LOG_ERROR("input->shape_size_ or indices->shape_size_ is invalid,too large");
+  if (input->shape_size_ > MAX_SHAPE_SIZE || indices->shape_size_ == 0 || indices->shape_size_ > MAX_SHAPE_SIZE) {
+    NNACL_LOG_ERROR("input or indices rank is invalid");
     return NNACL_INPUT_TENSOR_ERROR;
   }
   int in_rank = (int)(input->shape_size_);

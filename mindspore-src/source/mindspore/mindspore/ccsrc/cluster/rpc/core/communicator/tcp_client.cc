@@ -14,26 +14,73 @@
  * limitations under the License.
  */
 
-#include "cluster/rpc/core/communicator/tcp_client.h"
-
 #include <arpa/inet.h>
 #include <event2/buffer.h>
 #include <event2/buffer_compat.h>
 #include <event2/bufferevent.h>
+#include <event2/bufferevent_ssl.h>
 #include <event2/event.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <memory>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
 #include <utility>
 #include "utils/convert_utils_base.h"
+#include "include/cluster/rpc/libevent_tcp_client.h"
+#include "cluster/rpc/core/communicator/ssl_client.h"
 
 namespace mindspore {
 namespace ps {
 namespace core {
+namespace {
+// Returns the interface index for the given IPv6 address. For link-local, finds the interface that has this address.
+// Falls back to first link-local interface if address not found. Returns 0 on failure.
+uint32_t GetIPv6ScopeId(const struct in6_addr *addr) {
+  struct ifaddrs *if_address = nullptr;
+  if (getifaddrs(&if_address) != 0) {
+    MS_LOG(DEBUG) << "GetIPv6ScopeId: getifaddrs failed.";
+    return 0;
+  }
+
+  uint32_t scope_id = 0;
+  uint32_t fallback_scope_id = 0;
+  std::string fallback_if_name;
+  char addr_str[INET6_ADDRSTRLEN];
+  inet_ntop(AF_INET6, addr, addr_str, sizeof(addr_str));
+
+  for (struct ifaddrs *ifa = if_address; ifa != nullptr && scope_id == 0; ifa = ifa->ifa_next) {
+    if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET6) {
+      continue;
+    }
+    // Safe to cast since we verified sa_family is AF_INET6
+    auto *addr_in6 = reinterpret_cast<struct sockaddr_in6 *>(ifa->ifa_addr);
+    if (memcmp(&addr_in6->sin6_addr, addr, sizeof(struct in6_addr)) == 0) {
+      scope_id = if_nametoindex(ifa->ifa_name);
+      MS_LOG(DEBUG) << "GetIPv6ScopeId: found exact match for " << addr_str << ", interface " << ifa->ifa_name
+                    << ", scope_id=" << scope_id;
+      continue;
+    }
+    if (IN6_IS_ADDR_LINKLOCAL(&addr_in6->sin6_addr) && fallback_scope_id == 0) {
+      fallback_scope_id = if_nametoindex(ifa->ifa_name);
+      fallback_if_name = ifa->ifa_name;
+    }
+  }
+  freeifaddrs(if_address);
+  if (scope_id == 0 && fallback_scope_id != 0) {
+    MS_LOG(DEBUG) << "GetIPv6ScopeId: no exact match for " << addr_str << ", using fallback interface "
+                  << fallback_if_name << ", scope_id=" << fallback_scope_id;
+  } else if (scope_id == 0) {
+    MS_LOG(DEBUG) << "GetIPv6ScopeId: no interface found for " << addr_str << ", scope_id=0";
+  }
+  return (scope_id != 0) ? scope_id : fallback_scope_id;
+}
+}  // namespace
 event_base *TcpClient::event_base_ = nullptr;
 std::mutex TcpClient::event_base_mutex_;
 bool TcpClient::is_started_ = false;
@@ -64,12 +111,6 @@ TcpClient::~TcpClient() {
   }
 }
 
-std::string TcpClient::GetServerAddress() const { return server_address_; }
-
-void TcpClient::set_disconnected_callback(const OnDisconnected &disconnected) { disconnected_callback_ = disconnected; }
-
-void TcpClient::set_connected_callback(const OnConnected &connected) { connected_callback_ = connected; }
-
 std::string TcpClient::PeerRoleName() const {
   switch (peer_role_) {
     case SERVER:
@@ -83,13 +124,6 @@ std::string TcpClient::PeerRoleName() const {
   }
 }
 
-bool TcpClient::WaitConnected(const uint32_t &connected_timeout) {
-  std::unique_lock<std::mutex> lock(connection_mutex_);
-  bool res = connection_cond_.wait_for(lock, std::chrono::seconds(connected_timeout),
-                                       [this] { return this->connection_status_ == 1; });
-  return res;
-}
-
 void TcpClient::Init() {
   std::lock_guard<std::mutex> lock(connection_mutex_);
   if (connection_status_ != -1) {
@@ -100,9 +134,8 @@ void TcpClient::Init() {
     bufferevent_free(buffer_event_);
     buffer_event_ = nullptr;
   }
-  if (!CommUtil::CheckIp(server_address_)) {
-    MS_LOG(EXCEPTION) << "The tcp client ip:" << server_address_ << " is illegal!";
-  }
+
+  MS_LOG(INFO) << "server_address_:" << server_address_;
 
   int result = evthread_use_pthreads();
   if (result != 0) {
@@ -131,38 +164,62 @@ void TcpClient::Init() {
   }
 
   if (server_port_ > 0) {
-    sockaddr_in sin{};
-    if (memset_s(&sin, sizeof(sin), 0, sizeof(sin)) != EOK) {
-      MS_LOG(EXCEPTION) << "Initialize sockaddr_in failed!";
-    }
-    sin.sin_family = AF_INET;
-    sin.sin_addr.s_addr = inet_addr(server_address_.c_str());
-    sin.sin_port = htons(server_port_);
+    struct sockaddr_storage addr_storage {};
+    struct sockaddr *sa = reinterpret_cast<struct sockaddr *>(&addr_storage);
+    socklen_t sa_len;
 
-    int result_code = bufferevent_socket_connect(buffer_event_, reinterpret_cast<struct sockaddr *>(&sin), sizeof(sin));
+    if (memset_s(&addr_storage, sizeof(addr_storage), 0, sizeof(addr_storage)) != EOK) {
+      MS_LOG(EXCEPTION) << "Initialize sockaddr_storage failed!";
+    }
+
+    // Try IPv4 first
+    int parse_result =
+      inet_pton(AF_INET, server_address_.c_str(), &(reinterpret_cast<struct sockaddr_in *>(sa)->sin_addr));
+    if (parse_result > 0) {
+      struct sockaddr_in *sin = reinterpret_cast<struct sockaddr_in *>(sa);
+      sin->sin_family = AF_INET;
+      sin->sin_port = htons(server_port_);
+      sa_len = sizeof(struct sockaddr_in);
+    } else {
+      // Try IPv6: strip zone id (e.g. fe80::1%eth0) for inet_pton, then set sin6_scope_id from zone or GetIPv6ScopeId.
+      std::string addr_str = server_address_;
+      std::string zone_str;
+      size_t zone_pos = server_address_.find('%');
+      if (zone_pos != std::string::npos) {
+        addr_str = server_address_.substr(0, zone_pos);
+        zone_str = server_address_.substr(zone_pos + 1);
+      }
+      parse_result = inet_pton(AF_INET6, addr_str.c_str(), &(reinterpret_cast<struct sockaddr_in6 *>(sa)->sin6_addr));
+      if (parse_result <= 0) {
+        MS_LOG(EXCEPTION) << "Invalid IP address format: " << server_address_;
+        return;
+      }
+
+      struct sockaddr_in6 *sin6 = reinterpret_cast<struct sockaddr_in6 *>(sa);
+      sin6->sin6_family = AF_INET6;
+      sin6->sin6_port = htons(server_port_);
+      sa_len = sizeof(struct sockaddr_in6);
+
+      // Link-local IPv6 (fe80::/10) requires sin6_scope_id; otherwise connect() returns EINVAL (errno 22).
+      if (IN6_IS_ADDR_LINKLOCAL(&sin6->sin6_addr)) {
+        if (!zone_str.empty()) {
+          sin6->sin6_scope_id = if_nametoindex(zone_str.c_str());
+          MS_LOG(DEBUG) << "TcpClient: IPv6 link-local zone " << zone_str << ", sin6_scope_id=" << sin6->sin6_scope_id;
+        }
+        if (sin6->sin6_scope_id == 0) {
+          sin6->sin6_scope_id = GetIPv6ScopeId(&sin6->sin6_addr);
+          MS_LOG(DEBUG) << "TcpClient: IPv6 link-local, sin6_scope_id=" << sin6->sin6_scope_id;
+        }
+        if (sin6->sin6_scope_id == 0) {
+          MS_LOG(WARNING) << "IPv6 link-local address but no scope_id set and no link-local interface found.";
+        }
+      }
+    }
+
+    int result_code = bufferevent_socket_connect(buffer_event_, sa, sa_len);
     if (result_code < 0) {
       MS_LOG(WARNING) << "Connect server ip:" << server_address_ << " and port: " << server_port_ << " is failed!";
     }
-  }
-}
-
-void TcpClient::StartWithDelay(int seconds) {
-  std::lock_guard<std::mutex> lock(connection_mutex_);
-  if (buffer_event_) {
-    return;
-  }
-
-  event_base_ = event_base_new();
-  MS_EXCEPTION_IF_NULL(event_base_);
-
-  timeval timeout_value{};
-  timeout_value.tv_sec = seconds;
-  timeout_value.tv_usec = 0;
-
-  event_timeout_ = evtimer_new(event_base_, TimeoutCallback, this);
-  MS_EXCEPTION_IF_NULL(event_timeout_);
-  if (evtimer_add(event_timeout_, &timeout_value) == -1) {
-    MS_LOG(EXCEPTION) << "Event timeout failed!";
   }
 }
 
@@ -186,16 +243,6 @@ void TcpClient::SetTcpNoDelay(const evutil_socket_t &fd) {
   int ret = setsockopt(fd, static_cast<int>(IPPROTO_TCP), static_cast<int>(TCP_NODELAY), &one, sizeof(int));
   if (ret < 0) {
     MS_LOG(EXCEPTION) << "Set socket no delay failed!";
-  }
-}
-
-void TcpClient::TimeoutCallback(evutil_socket_t, std::int16_t, void *const arg) {
-  try {
-    MS_EXCEPTION_IF_NULL(arg);
-    auto tcp_client = reinterpret_cast<TcpClient *>(arg);
-    tcp_client->Init();
-  } catch (const std::exception &e) {
-    MS_LOG(ERROR) << "Catch exception: " << e.what();
   }
 }
 
@@ -228,14 +275,6 @@ void TcpClient::OnReadHandler(const void *buf, size_t num) {
   message_handler_.ReceiveMessage(buf, num);
 }
 
-void TcpClient::TimerCallback(evutil_socket_t, int16_t, void *arg) {
-  MS_EXCEPTION_IF_NULL(arg);
-  auto tcp_client = reinterpret_cast<TcpClient *>(arg);
-  if (tcp_client->on_timer_callback_) {
-    tcp_client->on_timer_callback_();
-  }
-}
-
 void TcpClient::NotifyConnected() {
   MS_LOG(INFO) << "Client connected to the server! Peer " << PeerRoleName() << " ip: " << server_address_
                << ", port: " << server_port_;
@@ -249,6 +288,15 @@ bool TcpClient::EstablishSSL() {
   SSL *ssl = SSL_new(SSLClient::GetInstance().GetSSLCtx());
   MS_ERROR_IF_NULL_W_RET_VAL(ssl, false);
   MS_ERROR_IF_NULL_W_RET_VAL(event_base_, false);
+
+  const auto &expected_hostname = SSLClient::GetInstance().GetExpectedHostname();
+  if (!expected_hostname.empty()) {
+    if (SSL_set1_host(ssl, expected_hostname.c_str()) != 1) {
+      MS_LOG(WARNING) << "SSL_set1_host failed for: " << expected_hostname;
+      SSL_free(ssl);
+      return false;
+    }
+  }
 
   buffer_event_ = bufferevent_openssl_socket_new(event_base_, -1, ssl, BUFFEREVENT_SSL_CONNECTING,
                                                  BEV_OPT_CLOSE_ON_FREE | BEV_OPT_THREADSAFE);
@@ -323,18 +371,6 @@ void TcpClient::Start() {
     << "Event base dispatch failed with error occurred!";
   MSLOG_IF(MsLogLevel::kException, ret < -1, AbortedError, nullptr)
     << "Event base dispatch with unexpected error code!";
-}
-
-void TcpClient::StartWithNoBlock() {
-  std::lock_guard<std::mutex> lock(connection_mutex_);
-  MS_LOG(INFO) << "Start tcp client with no block!";
-  MS_EXCEPTION_IF_NULL(event_base_);
-  int ret = event_base_loop(event_base_, EVLOOP_NONBLOCK);
-  MSLOG_IF(MsLogLevel::kInfo, ret == 0, NoExceptionType, nullptr) << "Event base loop success!";
-  MSLOG_IF(MsLogLevel::kError, ret == 1, NoExceptionType, nullptr)
-    << "Event base loop failed with no events pending or active!";
-  MSLOG_IF(MsLogLevel::kError, ret == -1, NoExceptionType, nullptr) << "Event base loop failed with error occurred!";
-  MSLOG_IF(MsLogLevel::kException, ret < -1, AbortedError, nullptr) << "Event base loop with unexpected error code!";
 }
 
 void TcpClient::SetMessageCallback(const OnMessage &cb) { message_callback_ = cb; }

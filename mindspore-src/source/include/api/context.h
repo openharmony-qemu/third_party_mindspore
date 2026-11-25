@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2023 Huawei Technologies Co., Ltd
+ * Copyright 2025 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,6 +28,7 @@ enum DelegateMode {
   kNoDelegate = 0,
   kCoreML = 1,
   kNNAPI = 2,
+  kPNNA = 3,
 };
 
 enum DeviceType {
@@ -37,6 +38,7 @@ enum DeviceType {
   kAscend,
   kAscend910,
   kAscend310,
+  kDSP,
   kCustomDevice,
   kAllDevice,
   //ohos-only device range[60,80)
@@ -136,7 +138,9 @@ class MS_API Context {
   /// \param[in] delegate the custom delegate.
   void set_delegate(const std::shared_ptr<AbstractDelegate> &delegate);
 
-  // deprecated
+  /// \brief Set Delegate to access third-party AI framework.
+  ///
+  /// \param[in] delegate the custom delegate.
   void SetDelegate(const std::shared_ptr<Delegate> &delegate);
 
   /// \brief Get the delegate of the third-party AI framework.
@@ -663,5 +667,26 @@ class MS_API NNRTDeviceInfo : public DeviceInfoContext {
   /// \return extension array.
   std::vector<Extension> GetExtensions() const;
 };
+
+/// \brief Derived from DeviceInfoContext, The configuration of the model running on the dsp. This option is
+/// invalid for MindSpore Lite.
+class MS_API DSPDeviceInfo : public DeviceInfoContext {
+ public:
+  /// \brief Get the type of this DeviceInfoContext.
+  ///
+  /// \return Type of this DeviceInfoContext.
+  enum DeviceType GetDeviceType() const override { return DeviceType::kDSP; };
+
+  /// \brief Set device id.
+  ///
+  /// \param[in] device_id The device id.
+  void SetDeviceID(uint32_t device_id);
+
+  /// \brief Get the device id.
+  ///
+  /// \return The device id.
+  uint32_t GetDeviceID() const;
+};
+
 }  // namespace mindspore
 #endif  // MINDSPORE_INCLUDE_API_CONTEXT_H

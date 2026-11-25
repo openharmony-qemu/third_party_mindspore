@@ -1,5 +1,5 @@
 /**
- * Copyright 2022-2023 Huawei Technologies Co., Ltd
+ * Copyright 2022-2026 Huawei Technologies Co., Ltd
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,11 +18,10 @@
 #include <cxxabi.h>
 #include <utility>
 #include <vector>
-#include "include/common/utils/scoped_long_running.h"
+#include "include/utils/scoped_long_running.h"
 #include "include/api/context.h"
 #include "include/api/status.h"
-#include "mindspore/ccsrc/include/backend/common/ms_device_shape_transfer.h"
-#include "backend/ge_backend/graph_ir/utils.h"
+#include "tools/converter/adapter/acl/backend/ge_backend/graph_ir/utils.h"
 #include "ge/ge_api.h"
 #include "common/config_infos.h"
 #include "common/common.h"
@@ -125,6 +124,25 @@ bool InitHcclExec(const std::string &rank_table_path, const std::string &identif
   init_hccl_exec_ = true;
   MS_LOG(INFO) << "InitHcclExec success";
   return true;
+}
+
+static std::string ParseRankTableFile(const ConfigInfos &config_info) {
+  std::string rank_table_file = "";
+  if (config_info.empty() || config_info.find(lite::kAscendContextSection) == config_info.end()) {
+    MS_LOG(INFO) << "There is no ascend context info in config file.";
+  } else {
+    auto config_info_ascend = config_info.at(lite::kAscendContextSection);
+    if (config_info_ascend.find(lite::kRankTableFilePathKey) == config_info_ascend.end()) {
+      MS_LOG(INFO)
+        << "There is no rank table file in Ascend section of config file, distributed inference is not enabled."
+        << " If using distributed inference, make sure rank_table_file in the config file,"
+        << " device_id and rank_id are set in AscendDeviceInfo.";
+    } else {
+      rank_table_file = config_info_ascend[lite::kRankTableFilePathKey];
+      MS_LOG(INFO) << "Distributed inference is enabled, rank table file: " << rank_table_file;
+    }
+  }
+  return rank_table_file;
 }
 
 bool FinalizeHcclExec() {
@@ -235,21 +253,7 @@ Status GeDeviceContext::InitHccl(const std::shared_ptr<Context> &context, const 
     return kCoreFailed;
   }
   uint32_t device_id = ascend_info->GetDeviceID();
-  std::string rank_table_file = "";
-  if (config_info.empty() || config_info.find(lite::kAscendContextSection) == config_info.end()) {
-    MS_LOG(INFO) << "There is no ascend context info in config file.";
-  } else {
-    auto config_info_ascend = config_info.at(lite::kAscendContextSection);
-    if (config_info_ascend.find(lite::kRankTableFilePathKey) == config_info_ascend.end()) {
-      MS_LOG(INFO)
-        << "There is no rank table file in Ascend section of config file, distributed inference is not enabled."
-        << " If using distributed inference, make sure rank_table_file in the config file,"
-        << " device_id and rank_id are set in AscendDeviceInfo.";
-    } else {
-      rank_table_file = config_info_ascend[lite::kRankTableFilePathKey];
-      MS_LOG(INFO) << "Distributed inference is enabled, rank table file: " << rank_table_file;
-    }
-  }
+  std::string rank_table_file = ParseRankTableFile(config_info);
   auto device_id_s = std::to_string(device_id);
   InitHcclExec(rank_table_file, device_id_s);
 
@@ -353,24 +357,9 @@ void GeDeviceContext::SetHcclOptions(const std::shared_ptr<Context> &context,
     MS_LOG(ERROR) << "Failed to Get AscendDeviceInfo from context";
     return;
   }
-  std::string rank_table_file = "";
+  std::string rank_table_file = ParseRankTableFile(config_info);
   uint32_t device_id = ascend_info->GetDeviceID();
   uint32_t rank_id = ascend_info->GetRankID();
-
-  if (config_info.empty() || config_info.find(lite::kAscendContextSection) == config_info.end()) {
-    MS_LOG(INFO) << "There is no ascend context info in config file.";
-  } else {
-    auto config_info_ascend = config_info.at(lite::kAscendContextSection);
-    if (config_info_ascend.find(lite::kRankTableFilePathKey) == config_info_ascend.end()) {
-      MS_LOG(INFO)
-        << "There is no rank table file in Ascend section of config file, distributed inference is not enabled."
-        << " If using distributed inference, make sure rank_table_file in the config file,"
-        << " device_id and rank_id are set in AscendDeviceInfo.";
-    } else {
-      rank_table_file = config_info_ascend[lite::kRankTableFilePathKey];
-      MS_LOG(INFO) << "Distributed inference is enabled, rank table file: " << rank_table_file;
-    }
-  }
 
   MS_LOG(INFO) << "Set ge_options for rank table file " << rank_table_file << " device id " << device_id << " rank id "
                << rank_id;

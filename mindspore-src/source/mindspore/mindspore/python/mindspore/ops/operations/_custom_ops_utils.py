@@ -77,7 +77,7 @@ class VersionManager:
     def _update_sources_hash(self, hash_value, sources):
         """hash source files"""
         for filename in sources:
-            with open(filename) as file:
+            with open(filename, 'r', encoding='utf-8') as file:
                 hash_value = self._update_hash(hash_value, file.read())
         return hash_value
 
@@ -167,8 +167,12 @@ class ExtensionBuilder:
         try:
             subprocess.check_output('ninja --version'.split())
         except Exception as e:
-            logger.error("Ninja is required to load C++ extensions")
-            raise RuntimeError("Ninja is required to load C++ extensions") from e
+            msg = (
+                "Ninja is required to load C++ extensions. "
+                "You can install it with: pip install ninja"
+            )
+            logger.error(msg)
+            raise RuntimeError(msg) from e
 
     def _write_ninja_file_and_build_library(self, module_name, sources, cflags, ldflags, include_paths):
         """Write ninja file and build library."""
@@ -219,12 +223,12 @@ class ExtensionBuilder:
         content = "\n\n".join("\n".join(b) for b in blocks) + "\n"
 
         if os.path.exists(fname):
-            with open(fname) as f:
+            with open(fname, 'r', encoding='utf-8') as f:
                 old_content = f.read()
             if old_content == content:
                 return
 
-        with open(fname, 'w') as source_file:
+        with open(fname, 'w', encoding='utf-8') as source_file:
             source_file.write(content)
 
     def _run_ninja_build(self, module_name):
@@ -278,7 +282,7 @@ typedef struct aclScalarList aclScalarList;
 
         self.supported_input_scalar_type = ['int64_t', 'uint64_t', 'float', 'double', 'bool', 'aclDataType']
         self.supported_input_pointer_type = ['aclTensor*', 'aclScalar*', 'aclIntArray*', 'aclFloatArray*',
-                                             'aclBoolArray*',
+                                             'aclBoolArray*', 'char*',
                                              'aclTensorList*']
         self.supported_input_type = self.supported_input_pointer_type + self.supported_input_scalar_type
         self.supported_output_type = ["aclTensor*", "aclTensorList*"]
@@ -368,13 +372,14 @@ typedef struct aclScalarList aclScalarList;
         func_params_len = input_size + output_size + 2
         if func_params_len != len(input_output_types):
             raise RuntimeError(
-                f"Reg info input size: {func_params_len} is not equal to aclnn api input size {aclnn_api_input_size}")
+                f"Reg info input size: {func_params_len} is not equal to aclnn api input size "
+                f"{aclnn_api_input_size}, func name: {func_name}")
         reg_info_input_output_type = inputs_types + outputs_types
         for i, typ in enumerate(reg_info_input_output_type):
             if typ != input_output_types[i]:
-                logger.warning(
-                    "Reg info type {} is not  same with function prototype {}".format(typ,
-                                                                                      input_output_types[i]))
+                logger.info(
+                    "Reg info type {} is not same with function prototype {}, func name: {}".format(
+                        typ, input_output_types[i], func_name))
 
         return self._generate_callback(func_name, input_output_types[:input_size],
                                        input_output_types[input_size:output_size + input_size])
@@ -513,6 +518,7 @@ extern "C" int {func_name}GetWorkSpaceSize(void *func_ptr, std::vector<void *> i
             "float": "float",
             "double": "double",
             "bool": "bool",
+            "str": "char*",
             "number": "aclScalar*",
             "listInt": "aclIntArray*",
             "listBool": "aclBoolArray*",
@@ -598,21 +604,35 @@ class CustomInfoGenerator:
         if not os.path.exists(file_path):
             return False
 
-        with open(file_path, 'r') as file:
+        with open(file_path, 'r', encoding='utf-8') as file:
             content = file.read()
 
-            start_marker = "aclnnStatus " + self.prefix_op_name + "GetWorkspaceSize("
+            func_marker = self.prefix_op_name + "GetWorkspaceSize("
             end_marker = ");"
 
-            start_pos = content.find(start_marker)
-            if start_pos == -1:
-                raise ValueError(f"Can not find function [{start_marker}] in file [{file_path}]")
+            start_pos = 0
+            func_pos = -1
+            while True:
+                func_pos = content.find(func_marker, start_pos)
+                if func_pos == -1:
+                    break
 
-            end_pos = content.find(end_marker, start_pos)
+                if re.search(r'(\s+|\n|^)\baclnnStatus\b\s*$', content[:func_pos]):
+                    break
+
+                start_pos = func_pos + 1
+
+            if func_pos == -1:
+                raise ValueError(
+                    f"Can not find 'aclnnStatus' followed by function "
+                    f"[{func_marker}] in file [{file_path}]"
+                )
+
+            end_pos = content.find(end_marker, func_pos)
             if end_pos == -1:
-                raise ValueError(f"Can not find function [{start_marker}] in file [{file_path}]")
+                raise ValueError(f"Can not find function end marker [{end_marker}] in file [{file_path}]")
 
-            self.aclnn_api = content[start_pos:end_pos + len(end_marker)]
+            self.aclnn_api = content[func_pos:end_pos + len(end_marker)]
             return True
 
     def _get_aclnn_api_params(self):
@@ -637,8 +657,7 @@ class CustomInfoGenerator:
                 aclnn_api_file_path = os.path.join(opp_vendors_path, priority.strip(), "op_api/include/")
                 if self._get_aclnn_api_from_file(aclnn_api_file_path):
                     return
-        aclnn_api_file_path = os.path.join(self.env_ascend_opp_path,
-                                           "built-in/op_impl/ai_core/tbe/op_api/include/aclnnop")
+        aclnn_api_file_path = os.path.join(self.env_ascend_opp_path, "../include/aclnnop")
         if self._get_aclnn_api_from_file(aclnn_api_file_path):
             return
 
@@ -749,13 +768,13 @@ class CustomInfoGenerator:
         """
 
         soc_version = MSContext.get_instance().get_ascend_soc_version()
-        op_info_json = f"aic-{soc_version}-ops-info.json"
-        op_info_json_path = os.path.join("op_impl/ai_core/tbe/config", soc_version, op_info_json)
+        op_info_json_prefix = f"aic-{soc_version}-ops-info"
+        op_info_json_subdir = os.path.join("op_impl/ai_core/tbe/config", soc_version)
 
         if self.env_ascend_custom_opp_path is not None:
             custom_opp_paths = self.env_ascend_custom_opp_path.split(":")
             for custom_opp_path in custom_opp_paths:
-                op_info_path = os.path.join(custom_opp_path, op_info_json_path)
+                op_info_path = os.path.join(custom_opp_path, op_info_json_subdir, f"{op_info_json_prefix}.json")
                 if self._get_op_info_from_file(op_info_path):
                     return
 
@@ -764,12 +783,17 @@ class CustomInfoGenerator:
         if os.path.exists(opp_vendors_config_path):
             priorities = CustomInfoGenerator._parse_load_priority(opp_vendors_config_path)
             for priority in priorities:
-                op_info_path = os.path.join(opp_vendors_path, priority.strip(), op_info_json_path)
+                op_info_path = os.path.join(opp_vendors_path, priority.strip(), op_info_json_subdir,
+                                            f"{op_info_json_prefix}.json")
                 if self._get_op_info_from_file(op_info_path):
                     return
-        opp_info_path = os.path.join(self.env_ascend_opp_path, "built-in", op_info_json_path)
-        if self._get_op_info_from_file(opp_info_path):
-            return
+
+        builtin_dir = os.path.join(self.env_ascend_opp_path, "built-in", op_info_json_subdir)
+        for fname in os.listdir(builtin_dir):
+            if fname.startswith(op_info_json_prefix) and fname.endswith(".json"):
+                op_info_path = os.path.join(builtin_dir, fname)
+                if self._get_op_info_from_file(op_info_path):
+                    return
 
         paths = ",".join(str(item) for item in self.op_info_paths)
         raise RuntimeError(f"Cannot find operator [{self.pure_op_name}] in JSON files [{paths}]")
@@ -880,18 +904,20 @@ class CustomInfoGenerator:
         for dtype_format_index in range(len(inputs_types[0])):
             op_dtypes_formats = []
             # Process input data types and formats
-            for input_index, _ in enumerate(inputs_types):
-                dtype = inputs_types[input_index][dtype_format_index]
-                format_str = inputs_formats[input_index][dtype_format_index] if dtype_format_index < len(
-                    inputs_formats[input_index]) else "DefaultFormat"
+            for input_index, input_type_list in enumerate(inputs_types):
+                dtype = input_type_list[dtype_format_index]
+                input_format_list = inputs_formats[input_index]
+                format_str = input_format_list[dtype_format_index] if dtype_format_index < len(
+                    input_format_list) else "DefaultFormat"
                 dtype_format = CustomInfoGenerator._get_dtype_format(dtype, format_str)
                 op_dtypes_formats.append(dtype_format)
 
             # Process output data types and formats
-            for output_index, _ in enumerate(outputs_types):
-                dtype = outputs_types[output_index][dtype_format_index]
-                format_str = outputs_formats[output_index][dtype_format_index] if dtype_format_index < len(
-                    outputs_formats[output_index]) else "DefaultFormat"
+            for output_index, output_type_list in enumerate(outputs_types):
+                dtype = output_type_list[dtype_format_index]
+                output_format_list = outputs_formats[output_index]
+                format_str = output_format_list[dtype_format_index] if dtype_format_index < len(
+                    output_format_list) else "DefaultFormat"
                 dtype_format = CustomInfoGenerator._get_dtype_format(dtype, format_str)
                 op_dtypes_formats.append(dtype_format)
 

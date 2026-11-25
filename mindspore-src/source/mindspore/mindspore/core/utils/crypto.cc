@@ -16,6 +16,7 @@
 
 #include "utils/crypto.h"
 #include <regex>
+#include <array>
 #include <vector>
 #include <unordered_set>
 #include <fstream>
@@ -426,6 +427,10 @@ bool BlockEncrypt(Byte *encrypt_data, size_t *encrypt_data_len, const std::vecto
 
 bool BlockDecrypt(Byte *plain_data, int32_t *plain_len, const Byte *encrypt_data, size_t encrypt_len, const Byte *key,
                   int32_t key_len, const std::string &dec_mode, unsigned char *tag) {
+  if (encrypt_len > DECRYPT_BLOCK_BUF_SIZE) {
+    MS_LOG(ERROR) << "encrypt_len " << encrypt_len << " exceeds DECRYPT_BLOCK_BUF_SIZE " << DECRYPT_BLOCK_BUF_SIZE;
+    return false;
+  }
   std::string alg_mode;
   std::string work_mode;
   if (!ParseMode(dec_mode, &alg_mode, &work_mode)) {
@@ -618,8 +623,8 @@ std::unique_ptr<Byte[]> Decrypt(size_t *decrypt_len, const std::string &encrypt_
   std::vector<std::vector<char> > int_bufs;
   std::vector<std::vector<Byte> > decrypt_block_bufs;
   int32_t decrypt_block_lens[MAX_DEC_THREAD_NUM];
-  unsigned char tags[num_threads][Byte16];
-  std::future<bool> thread_rets[num_threads];
+  std::vector<std::array<unsigned char, Byte16> > tags(num_threads);
+  std::vector<std::future<bool> > thread_rets(num_threads);
   bool init_ret = InitSharedBuffs(&block_bufs, &int_bufs, &decrypt_block_bufs, num_threads);
   if (!init_ret) {
     MS_LOG(ERROR) << "Init shared buffers failed!";
@@ -637,24 +642,25 @@ std::unique_ptr<Byte[]> Decrypt(size_t *decrypt_len, const std::string &encrypt_
           return nullptr;
         }
         if (dec_mode == "AES-GCM") {
-          (void)fid.read(reinterpret_cast<char *>(tags[i]), SizeToLong(Byte16));
+          (void)fid.read(reinterpret_cast<char *>(tags[i].data()), SizeToLong(Byte16));
         }
         fid.read(int_bufs[i].data(), static_cast<int64_t>(sizeof(int32_t)));
         auto block_size = ByteToInt(reinterpret_cast<Byte *>(int_bufs[i].data()), int_bufs[i].size());
-        if (block_size < 0) {
-          MS_LOG(ERROR) << "The block_size read from the cipher file must be not negative, but got " << block_size;
+        if (block_size < 0 || IntToSize(block_size) > DECRYPT_BLOCK_BUF_SIZE) {
+          MS_LOG(ERROR) << "The block_size read from the cipher file must be in range [0, " << DECRYPT_BLOCK_BUF_SIZE
+                        << "], but got " << block_size;
           return nullptr;
         }
         fid.read(block_bufs[i].data(), static_cast<int64_t>(block_size));
         thread_rets[i] = async(std::launch::async, BlockDecrypt, decrypt_block_bufs[i].data(), &decrypt_block_lens[i],
                                reinterpret_cast<Byte *>(block_bufs[i].data()), IntToSize(block_size), key,
-                               static_cast<int32_t>(key_len), dec_mode, tags[i]);
+                               static_cast<int32_t>(key_len), dec_mode, tags[i].data());
       } else {
         break;
       }
       real_thread_used++;
     }
-    auto ret = WaitParallelDecryption(real_thread_used, thread_rets, num_threads);
+    auto ret = WaitParallelDecryption(real_thread_used, thread_rets.data(), num_threads);
     if (!ret) {
       MS_LOG(ERROR) << "Parallel decryption failed!";
       return nullptr;
@@ -719,8 +725,9 @@ std::unique_ptr<Byte[]> Decrypt(size_t *decrypt_len, const std::string &encrypt_
     }
     fid.read(int_buf.data(), static_cast<int64_t>(sizeof(int32_t)));
     auto block_size = ByteToInt(reinterpret_cast<Byte *>(int_buf.data()), int_buf.size());
-    if (block_size < 0) {
-      MS_LOG(ERROR) << "The block_size read from the cipher file must be not negative, but got " << block_size;
+    if (block_size < 0 || IntToSize(block_size) > DECRYPT_BLOCK_BUF_SIZE) {
+      MS_LOG(ERROR) << "The block_size read from the cipher file must be in range [0, " << DECRYPT_BLOCK_BUF_SIZE
+                    << "], but got " << block_size;
       return nullptr;
     }
     fid.read(block_buf.data(), static_cast<int64_t>(block_size));
@@ -795,8 +802,9 @@ std::unique_ptr<Byte[]> Decrypt(size_t *decrypt_len, const Byte *model_data, siz
     int_buf.assign(model_data + offset, model_data + offset + sizeof(int32_t));
     offset += int_buf.size();
     auto block_size = ByteToInt(reinterpret_cast<Byte *>(int_buf.data()), int_buf.size());
-    if (block_size <= 0) {
-      MS_LOG(ERROR) << "The block_size read from the cipher data must be not negative, but got " << block_size;
+    if (block_size <= 0 || IntToSize(block_size) > DECRYPT_BLOCK_BUF_SIZE) {
+      MS_LOG(ERROR) << "The block_size read from the cipher data must be in range (0, " << DECRYPT_BLOCK_BUF_SIZE
+                    << "], but got " << block_size;
       return nullptr;
     }
     if (offset + IntToSize(block_size) > data_size) {
