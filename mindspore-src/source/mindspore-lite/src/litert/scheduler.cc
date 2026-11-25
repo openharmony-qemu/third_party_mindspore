@@ -523,6 +523,10 @@ int Scheduler::ReplaceDelegateKernels(std::vector<kernel::KernelExec *> *dst_ker
       const_cast<mindspore::schema::MetaGraph *>(mindspore::schema::GetMetaGraph(this->src_model_->buf)));
     delegate->SetMetaGraph(meta_graph);
     delegate->SetDequantTensors(this->src_tensors_);
+    auto *lite_model = static_cast<LiteModel *>(this->src_model_);
+    if (lite_model != nullptr) {
+      delegate->SetModelPath(lite_model->GetModelPath());
+    }
     delegate->xpu_backend_set_ = xpu_backend_set_;
     if (hete_execution_plan_ != nullptr && !hete_execution_plan_->empty()) {
       delegate->enable_hete_ = true;

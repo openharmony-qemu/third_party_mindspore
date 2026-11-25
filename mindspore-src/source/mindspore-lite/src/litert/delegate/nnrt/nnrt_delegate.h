@@ -53,6 +53,9 @@ class NNRTDelegate : public Delegate {
   void SetDequantTensors(std::vector<Tensor *> *src_tensors) {
     dequant_src_tensors_ = src_tensors;
   }
+  void SetModelPath(const std::string &modelPath) {
+    model_path_ = modelPath;
+  }
   static std::vector<NNRTOpRange> GetNNRTSubgraphRanges(DelegateModel<schema::Primitive> *model,
                                                         const std::vector<bool> &op_supports);
   bool IsBuildOffline() const { return build_offline_; }
@@ -99,6 +102,7 @@ class NNRTDelegate : public Delegate {
 #endif
 
   NNRtDeviceInfo nnrt_device_info_;
+  std::string model_path_;
   LiteGraph *lite_graph_ = nullptr;
   const void *meta_graph_ = nullptr;
   nnrt::ExtensionOptions extension_options_;

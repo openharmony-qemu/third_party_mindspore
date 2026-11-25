@@ -28,9 +28,27 @@
 #include "litert/tensor_category.h"
 #include "src/litert/delegate/nnrt/nnrt_wrapper.h"
 #include "src/common/utils.h"
+#include "securec.h"
 
 namespace mindspore {
 namespace lite {
+namespace {
+void AddModelPathExtension(const std::string &modelPath, std::vector<OH_NN_Extension> *extensions) {
+  if (modelPath.empty() || extensions == nullptr) {
+    return;
+  }
+  constexpr size_t kExtensionNameMax = 128;
+  OH_NN_Extension extension{};
+  if (strncpy_s(extension.name, kExtensionNameMax, "ModelPath", kExtensionNameMax - 1) != EOK) {
+    MS_LOG(ERROR) << "strncpy_s ModelPath key failed.";
+    return;
+  }
+  extension.value = const_cast<char *>(modelPath.c_str());
+  extension.valueSize = modelPath.size();
+  extensions->push_back(extension);
+}
+} // namespace
+
 Status NNRTDelegate::Init() {
 #ifdef SUPPORT_NNRT_METAGRAPH
   auto ret = mindspore::lite::LoadHiaiFLibraryFromPath(&hiai_handle_);
@@ -206,6 +224,8 @@ Status NNRTDelegate::BuildKirinNPUModel(DelegateModel<schema::Primitive> *model)
     extensions.push_back(dst_extension);
     MS_LOG_DEBUG << "set extension, item name: " << dst_extension.name << ", value size: " << dst_extension.valueSize;
   }
+
+  AddModelPathExtension(model_path_, &extensions);
 
   auto ret = nnrtWrapper.BuildFromLiteGraph(nn_model, lite_graph_, extensions.data(), extensions.size());
 
@@ -489,7 +509,10 @@ OH_NNModel *NNRTDelegate::CreateFullNNModel() {
 
   MS_LOG(INFO) << "NNRTDelegate starts building the NNRT Model from LiteGraph";
 
-  auto ret = nnrtWrapper.BuildFromLiteGraph(nn_model, lite_graph_, nullptr, 0);
+  std::vector<OH_NN_Extension> extensions;
+  // Note: this modelPath is to nnrt report.
+  AddModelPathExtension(model_path_, &extensions);
+  auto ret = nnrtWrapper.BuildFromLiteGraph(nn_model, lite_graph_, extensions.data(), extensions.size());
   
   MS_LOG(INFO) << "NNRTDelegate has successfully built the NNRT Model from LiteGraph";
   
