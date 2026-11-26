@@ -198,6 +198,7 @@ int CacheSession::ParseInputOutputFromModelBuffer(const char *model_buf, LiteMod
 }
 
 int CacheSession::LoadModelAndCompileByPath(const std::string &model_path, mindspore::ModelType model_type) {
+  model_path_ = model_path;
   size_t model_size;
   bool use_mmap = IsMmapEnable();
   auto model_buf = LoadModelByPath(model_path, model_type, &model_size, use_mmap);
@@ -296,7 +297,10 @@ Status CacheSession::CreateFullModelKernel() {
     MS_LOG(ERROR) << "Construct NNCompilation failed";
     return kLiteError;
   }
-  MS_LOG(DEBUG) << "NNRTDelegate creates NNCompilation success.";
+
+  if (!model_path_.empty()) {
+    nnrtWrapper.NNCompilationAddExtensionConfig(nn_compilation, "ModelPath", model_path_.c_str(), model_path_.size());
+  }
 
   auto ret_code = InitNNCompilation(nn_compilation);
   if (ret_code != kSuccess) {
@@ -305,14 +309,13 @@ Status CacheSession::CreateFullModelKernel() {
     return kLiteError;
   }
 
-  OH_NNExecutor *nn_executor = nullptr;
-  nn_executor = nnrtWrapper.NNExecutorConstruct(nn_compilation);
+  OH_NNExecutor *nn_executor = nnrtWrapper.NNExecutorConstruct(nn_compilation);
   if (nn_executor == nullptr) {
     MS_LOG(ERROR) << "Construct NNExecutor failed, ret: " << ret_code;
     nnrtWrapper.NNCompilationDestroy(&nn_compilation);
     return kLiteError;
   }
-  
+
   nnrtWrapper.NNCompilationDestroy(&nn_compilation);
   ms_inputs_ = LiteTensorsToMSTensors(inputs_);
   ms_outputs_ = LiteTensorsToMSTensors(outputs_);

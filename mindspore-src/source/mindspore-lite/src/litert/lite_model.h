@@ -41,6 +41,8 @@ class MS_API LiteModel : public Model {
  public:
   explicit LiteModel(std::string model_path = "") : model_path_(std::move(model_path)) {}
 
+  const std::string &GetModelPath() const { return model_path_; }
+
 #ifdef ENABLE_LITE_HELPER
   int ConstructModel(const char *model_buf, size_t size, bool take_buf,
                      mindspore::infer::helper::InferHelpers *infer_helpers = nullptr);

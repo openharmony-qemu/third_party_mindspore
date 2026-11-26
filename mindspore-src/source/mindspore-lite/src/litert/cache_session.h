@@ -119,6 +119,7 @@ class CacheSession : public LiteSession {
 
  private:
   NNRtDeviceInfo nnrt_device_info_;
+  std::string model_path_;
   OH_NNExecutor *nn_executor_{nullptr};
   nnrt::ExtensionOptions extension_options_;
   bool cache_restore_failed_ = false;
